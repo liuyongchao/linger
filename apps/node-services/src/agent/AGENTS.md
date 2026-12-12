@@ -210,6 +210,27 @@ take precedence.
   Daemons can publish `available_version` on `RuntimeDiagnostic` rows and
   `status.runtime: "antigravity"` on `ModelSourceStatus` after welcome without
   breaking older Agent Services.
+- FreeHand Agent runs require Computer 0.80.0 or later
+  (`FIRST_FREEHAND_COMPUTER_VERSION`). Computer 0.80.0+ sends its omitted
+  FreeHand operation inventory once in
+  `runner.active_operations` after welcome. The Gateway validates the current
+  connection epoch, tenant scope, identities, and unique operation IDs, then
+  merges it with hello. Operation recovery waits for this inventory and Agent
+  Runner reconciliation in either arrival order; older Computers retain the
+  hello-only path. There is no additional request/response round trip or file
+  walk on the user-message path.
+  Welcome advertises `freehand_runtime`
+  only at that floor; initial hello stays compatible with older services and
+  the Computer sends its FreeHand inventory after negotiation. Setup and
+  model-source commands use the same floor. Sessions keep the provider-owned
+  `threadId`; no prewarm process, native history inspection, idle compaction,
+  live steering, or background `model_invoke` is advertised. Background calls
+  remain unsupported without selecting another vendor. When a FreeHand sponsor
+  cannot run the automatic permission judge, TeamHub retains its existing
+  exact-action Human approval fallback; a missing or expired approval denies
+  execution. The configured/default
+  model has no synthetic effort or usage data. These service-side checks add
+  no network round trip or file walk before `provider_ready`.
 - Runtime stop-hook bridging (`stop_hook` on `provider.prepare`,
   `operation.prepare`, and `operation.start`) goes only to Computer 0.57.0 or
   later (`FIRST_STOP_HOOK_COMPUTER_VERSION`), because an older Computer rejects

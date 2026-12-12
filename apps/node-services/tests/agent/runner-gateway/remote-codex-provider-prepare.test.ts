@@ -88,7 +88,7 @@ class RecordingDispatcher implements RunnerOperationDispatcher {
 
 const createProvider = (
   dispatcher: RunnerOperationDispatcher,
-  runtime: { type: "codex" | "claude" | "pi" | "antigravity" } = {
+  runtime: { type: "codex" | "claude" | "pi" | "antigravity" | "freehand" } = {
     type: "codex",
   },
   resolveGate?: Promise<void>,
@@ -132,6 +132,15 @@ const reviewedRun = {
 };
 
 describe("RemoteCodexProvider provider prepare", () => {
+  it("does not prewarm a FreeHand process before an accepted Run", async () => {
+    const dispatcher = new RecordingDispatcher();
+    const provider = createProvider(dispatcher, { type: "freehand" });
+    const session = await provider.createSession(sessionOptions());
+    provider.prepareForAcceptedInput(session, { acceptedInputSinceMs: 0 });
+    expect(dispatcher.prepares).toEqual([]);
+    expect(dispatcher.starts).toEqual([]);
+  });
+
   it("sends exactly one prepare whose identity matches the following run.start", async () => {
     const dispatcher = new RecordingDispatcher();
     const provider = createProvider(dispatcher);

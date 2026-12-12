@@ -18,7 +18,6 @@ func (*windowShareWatcher) helperPID() int                                      
 func (*windowShareWatcher) sendActivity(uint32, string, float64, float64, float64, float64, bool) {
 }
 func (*windowShareWatcher) watchWindow(uint32, int, string, string) {}
-func (*windowShareWatcher) stopWindow(uint32)                       {}
 func (*windowShareWatcher) stopApp(string, int)                     {}
 func (*windowShareWatcher) stopAll()                                {}
 func (*windowShareWatcher) close()                                  {}

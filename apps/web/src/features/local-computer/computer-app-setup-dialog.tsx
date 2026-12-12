@@ -78,7 +78,11 @@ export function AppSetupDialog({
   );
   const [managedUnsupported, setManagedUnsupported] = useState(false);
   const online = computer.status === "online";
+  const unsupportedPlatform =
+    app === "freehand" && computer.platform === "win32";
   const useManagedSetup =
+    !unsupportedPlatform &&
+    appSupported(computer, app) &&
     isManagedSetupRuntime(app) &&
     Boolean(tenantId) &&
     online &&
@@ -137,6 +141,21 @@ export function AppSetupDialog({
     ? updateCommand(app, computer.platform)
     : installCommand(app, computer.platform);
   const current = ready ? null : installed ? "signIn" : "install";
+
+  if (app === "freehand" && !useManagedSetup)
+    return (
+      <ModalDialog title={appNames[app]} onClose={onClose}>
+        <p className="px-5 py-4 text-sm text-muted-foreground">
+          {t(
+            unsupportedPlatform
+              ? computersMessages.unsupportedWindows
+              : !appSupported(computer, app) || managedUnsupported
+                ? computersMessages.needsNewerLinger
+                : computersMessages.freehandManagedSetupRequired,
+          )}
+        </p>
+      </ModalDialog>
+    );
 
   return (
     <ModalDialog
@@ -246,6 +265,11 @@ export function AppSetupDialog({
       }
     >
       <div className="px-5 py-4">
+        {app === "freehand" ? (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {t(computersMessages.freehandManagedLogin)}
+          </p>
+        ) : null}
         {choosable ? (
           <div className="mb-4 inline-flex flex-wrap rounded-full bg-muted p-0.5">
             {subscriptionAppOrder

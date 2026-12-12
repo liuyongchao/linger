@@ -119,6 +119,9 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/RunnerHeartbeat",
         },
         {
+          $ref: "#/$defs/RunnerActiveOperations",
+        },
+        {
           $ref: "#/$defs/RunnerRuntimeDiagnostics",
         },
         {
@@ -334,6 +337,7 @@ export const runnerGatewayEnvelopeSchema = {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "freehand_runtime",
       ],
     },
     ReasoningEffort: {
@@ -364,7 +368,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["type", "status", "protocol", "checked_at", "models"],
       properties: {
         type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         status: {
           enum: [
@@ -487,8 +491,8 @@ export const runnerGatewayEnvelopeSchema = {
     },
     RuntimeDiagnostics: {
       type: "array",
-      minItems: 1,
-      maxItems: 4,
+      minItems: 0,
+      maxItems: 5,
       items: {
         $ref: "#/$defs/RuntimeDiagnostic",
       },
@@ -598,7 +602,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         provider_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         status: {
           enum: ["online", "offline", "unavailable"],
@@ -981,7 +985,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         kind: {
           const: "run.start",
@@ -2040,7 +2044,7 @@ export const runnerGatewayEnvelopeSchema = {
         runtime: {
           description:
             'Active runtime for the model source; "antigravity" is sent only after a runner.welcome whose service_features names antigravity_model_source.',
-          enum: ["claude", "codex", "pi", "antigravity"],
+          enum: ["claude", "codex", "pi", "antigravity", "freehand"],
         },
         runtime_model: {
           description:
@@ -2156,7 +2160,7 @@ export const runnerGatewayEnvelopeSchema = {
               enum: ["local", "subscription", "byok"],
             },
             runtime: {
-              enum: ["claude", "codex", "pi", "antigravity"],
+              enum: ["claude", "codex", "pi", "antigravity", "freehand"],
             },
             local_model_id: {
               $ref: "#/$defs/LocalModelId",
@@ -2366,7 +2370,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["runtime", "phase"],
       properties: {
         runtime: {
-          enum: ["codex", "claude", "antigravity"],
+          enum: ["codex", "claude", "antigravity", "freehand"],
         },
         phase: {
           enum: [
@@ -2419,7 +2423,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity"],
+              enum: ["codex", "claude", "antigravity", "freehand"],
             },
             action: {
               enum: [
@@ -2461,7 +2465,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity"],
+              enum: ["codex", "claude", "antigravity", "freehand"],
             },
             action: {
               enum: [
@@ -2501,7 +2505,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity"],
+              enum: ["codex", "claude", "antigravity", "freehand"],
             },
             action: {
               enum: [
@@ -6160,7 +6164,7 @@ export const runnerGatewayEnvelopeSchema = {
           minItems: 0,
           uniqueItems: true,
           items: {
-            enum: ["codex", "claude", "pi", "antigravity"],
+            enum: ["codex", "claude", "pi", "antigravity", "freehand"],
           },
         },
         runtime_diagnostics: {
@@ -6263,6 +6267,39 @@ export const runnerGatewayEnvelopeSchema = {
         },
       },
     },
+    RunnerActiveOperations: {
+      type: "object",
+      additionalProperties: false,
+      description:
+        "The exact FreeHand operation inventory omitted from runner.hello, sent once after a welcome advertising freehand_runtime and before retained operation events.",
+      required: [
+        "type",
+        "protocol_version",
+        "runner_id",
+        "connection_epoch",
+        "active_operations",
+      ],
+      properties: {
+        type: {
+          const: "runner.active_operations",
+        },
+        protocol_version: {
+          $ref: "#/$defs/ProtocolVersion",
+        },
+        runner_id: {
+          $ref: "#/$defs/Id",
+        },
+        connection_epoch: {
+          $ref: "#/$defs/PositiveInteger",
+        },
+        active_operations: {
+          type: "array",
+          items: {
+            $ref: "#/$defs/ActiveOperation",
+          },
+        },
+      },
+    },
     RunnerHeartbeat: {
       type: "object",
       additionalProperties: false,
@@ -6327,6 +6364,8 @@ export const runnerGatewayEnvelopeSchema = {
         },
         runtime_diagnostics: {
           $ref: "#/$defs/RuntimeDiagnostics",
+          type: "array",
+          minItems: 1,
         },
         windows_git_bash: {
           description:
@@ -6471,7 +6510,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["type"],
       properties: {
         type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         model: {
           type: "string",
@@ -7083,7 +7122,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["provider_type", "session_id"],
       properties: {
         provider_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         session_id: {
           type: "string",
@@ -7220,7 +7259,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         host_access: {
           const: "trusted",
@@ -7356,7 +7395,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
       },
     },
@@ -7684,7 +7723,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         execution_context_key: {
           $ref: "#/$defs/ExecutionContextKey",
@@ -7767,7 +7806,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         execution_context_key: {
           $ref: "#/$defs/ExecutionContextKey",
@@ -7833,7 +7872,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         model: {
           description:
@@ -9010,7 +9049,7 @@ export const runnerGatewayEnvelopeSchema = {
           ],
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity"],
+          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
         },
         runtime_version: {
           type: "string",

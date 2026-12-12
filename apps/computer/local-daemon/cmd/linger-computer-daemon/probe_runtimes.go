@@ -82,7 +82,7 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 	var asJSON bool
 	var includeBundled bool
 	var runtimes repeatedStringFlag
-	var codexPath, claudePath, piPath, antigravityPath, harnessRoot string
+	var codexPath, claudePath, piPath, antigravityPath, freehandPath, harnessRoot string
 	var timeoutMs int
 	flags.BoolVar(&asJSON, "json", true, "emit JSON output")
 	flags.BoolVar(&includeBundled, "include-bundled", false, "include bundled runtimes such as Pi when absent from PATH")
@@ -91,6 +91,7 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 	flags.StringVar(&claudePath, "claude-path", "", "explicit claude executable path")
 	flags.StringVar(&piPath, "pi-path", "", "explicit pi executable path")
 	flags.StringVar(&antigravityPath, "antigravity-path", "", "explicit antigravity executable path")
+	flags.StringVar(&freehandPath, "freehand-path", "", "explicit FreeHand executable path")
 	flags.StringVar(&harnessRoot, "harness-root", "", "managed harness root directory scanned after user PATH")
 	flags.IntVar(&timeoutMs, "timeout-ms", 0, "per-stage probe timeout in milliseconds")
 	if err := flags.Parse(args); err != nil {
@@ -130,7 +131,9 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 			"claude":      claudePath,
 			"pi":          piPath,
 			"antigravity": antigravityPath,
+			"freehand":    freehandPath,
 		},
+		HarnessRoot:          harnessRoot,
 		ManagedPaths:         managedPaths,
 		BundledPaths:         bundledPaths,
 		Environment:          environment,

@@ -66,6 +66,42 @@ const wirePlanSteps: Extract<WireRunEvent, { type: "plan.updated" }>["steps"] =
   ];
 
 describe("RemoteCodexProvider", () => {
+  it("returns the queueable non-applied result for FreeHand busy follow-up input", async () => {
+    const dispatcher = new ScriptedDispatcher();
+    const provider = createProvider(dispatcher, "freehand");
+    const session = await provider.createSession(sessionOptions());
+    const run = await provider.startRun(
+      session,
+      { type: "text", text: "Work" },
+      runSpec,
+    );
+    await expect(
+      provider.steer(run, { input: { type: "text", text: "Follow up" } }),
+    ).rejects.toMatchObject({
+      effect: "definitely_not_applied",
+      reason: "runtime_unsupported",
+    });
+    expect(dispatcher.runInputs).toEqual([]);
+    await run.wait();
+    await provider.close();
+  });
+
+  it("defers FreeHand session creation and preserves its owned ID on resume", async () => {
+    const dispatcher = new ScriptedDispatcher();
+    const provider = createProvider(dispatcher, "freehand");
+    expect(await provider.createSession(sessionOptions())).toEqual({
+      threadId: "",
+    });
+    const retained = { threadId: "freehand-session", provider: "freehand" };
+    expect(await provider.resumeSession(retained, sessionOptions())).toEqual(
+      retained,
+    );
+    expect(provider.inspectHistory).toBeUndefined();
+    expect(provider.compactSession).toBeUndefined();
+    expect(dispatcher.requests).toEqual([]);
+    await provider.close();
+  });
+
   it.each([
     ["the judge's verdict", false, false],
     ["unavailable when the judge fails", true, false],
@@ -2063,7 +2099,7 @@ describe("RemoteCodexProvider session compaction", () => {
 
 const createProvider = (
   dispatcher: RunnerOperationDispatcher,
-  runtimeType: "codex" | "claude" | "pi" | "antigravity" = "codex",
+  runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand" = "codex",
 ) =>
   new RemoteCodexProvider({
     dispatcher,

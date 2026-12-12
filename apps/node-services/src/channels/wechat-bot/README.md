@@ -1,0 +1,85 @@
+# Native WeChat Bot
+
+The Channels role uses the existing HTTP listener and one PostgreSQL-backed
+receiver. TeamHub authenticates the owner and the Agent. The separate WeChat
+ClawBot pairing still uses iLink. Native owns login, protocol and media on its
+own HTTPS endpoint. The Agent's Computer still runs any Skills bound to it.
+
+## Provision one account
+
+1. Upgrade TeamHub through migration 00925. Use one active Channels replica
+   with the shared Linger service credentials and `TEAMHUB_DATABASE_URL`.
+   The database role needs read/write access to the three `wechat_bot_*`
+   tables and usage of the event sequence. Use a session-capable PostgreSQL
+   connection for the receiver advisory lock.
+2. Bind a dedicated private Room and the intended Agent. Ordinary replies
+   need no communication Skill. For business tasks, install compatible Skills
+   that use the authenticated Agent endpoint `/api/agent/v1/wechat-bot` for
+   Run-scoped claim, same-chat archive and explicit publication. A Skill
+   reading only a local queue cannot process server requests.
+3. Pause and drain the previous receiver. Resolve any incomplete or uncertain
+   sends and pending event, stop that receiver, and retain a consistent backup
+   of its cursor, deduplication IDs, policy, archive and receipts. Never run
+   two receivers against a single account. For a new account obtain a fresh
+   Native event cursor before starting. Preserve historical archives separately.
+4. Mount a private read-only JSON file and a trusted CA file in Node Services.
+   Set `LINGER_WECHAT_BOT_CONFIG_FILE` to the JSON path. With this variable unset
+   the bot is unavailable and allocates no worker or database connection.
+   Absolute mount paths are recommended. Relative paths use the repository root.
+
+| JSON field                                   | Value                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| `tenant_id`, `account_id`, `human_id`        | Owner tenant, account and Human Actor IDs                                       |
+| `room_id`, `agent_id`, `runtime_agent_id`    | Private Room, Agent Actor and Agent management IDs                              |
+| `shared_room_id`                             | Optional authorized Room for forwarding only verified results                   |
+| `native_base_url`, `native_account_id`       | HTTPS origin and exact Native account                                           |
+| `native_token`, `native_ca_file`             | Native bearer and path to the trusted PEM certificate                           |
+| `key_sha256`                                 | Lowercase SHA-256 digest of the separate random owner onboarding key            |
+| `initial_cursor`, `initial_seen_message_ids` | Required opaque cursor and optional list of already archived Native message IDs |
+| `migrated_wake`                              | Optional previous group wake settings for a migrated installation               |
+| `initial_policy`                             | Optional complete `WeChatBotWakePolicy`, denies all when absent                 |
+| `initial_connected`, `initial_enabled`       | Optional booleans, both default false. Enabling requires a connected owner      |
+| `time_zone`                                  | Optional IANA archive day zone, defaults to `Asia/Shanghai`                     |
+
+The file must remain outside source control and unreachable from Web and Skills.
+Start Channels. In Settings > Channels, connect with the onboarding key,
+verify wake permissions, then enable intake. Connection alone keeps intake off.
+Initial values seed the database once. Pause intake and drain jobs, including
+uncertain deliveries, before changing a Room or Agent in the file and restarting.
+A new tenant, owner or Native account requires separate data migration.
+
+## Ordinary replies
+
+Send one final Room message. Mark progress as continuing. TeamHub resolves
+only a successful foreground Run with one source input and one final message
+in that Room. A quoted reply must quote the source. An unquoted reply needs
+the same verified Run and no intervening Human input. Multiple final messages,
+interrupted turns and private assistant output are never selected for delivery.
+Text excludes file labels. Images use image delivery and other attachments
+use file delivery. An explicit Skill receipt keeps its own delivery choices.
+
+Upgrade TeamHub before Channels. An older TeamHub cannot resolve ordinary
+replies. Keep explicit Skill publication available until both are upgraded.
+To roll back, pause intake and drain accepted work before reverting Channels.
+
+For an existing installation, `migrated_wake` can retain the previous group
+grantor (`sender`), bot ID (`bot`), configured mention tokens (`aliases`), and
+exact command lists by group ID (`commands`). These triggers apply only to
+that sender in an allowed group with no explicit mention setting. An explicit
+mention requirement takes precedence. New installations omit this field.
+
+## Recovery and verification
+
+Every event advances its cursor only with a durable archive or deduplication
+decision. Paused events stay archived and never replay. A missing, invalid or
+expired cursor requires reconciliation with Native before resuming. Do not
+reset it to the newest event. Accepted work drains while paused. Revocation
+is rechecked before posting, forwarding and sending. The source, Run,
+published reply and attachment hashes must match. Known receipts can resume
+polling. An unresolved send remains `uncertain` and requires manual Native
+receipt reconciliation before retry or rollback.
+
+Run `pnpm --filter @linger/node-services exec vitest run tests/channels`.
+For database coverage set `MEMORY_SOURCE_TEST_DATABASE_URL` to a disposable,
+migrated localhost `memory_source_test` database. The test uses a dedicated
+schema and fake Native endpoints. It does not send real WeChat messages.

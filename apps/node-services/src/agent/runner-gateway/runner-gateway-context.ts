@@ -167,7 +167,7 @@ export interface RunnerRunOperationRecord {
   readonly epoch: string;
   readonly runId: string;
   readonly operationId: string;
-  readonly runtimeType: "codex" | "claude" | "pi" | "antigravity";
+  readonly runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand";
   /** The Runtime turn the Operation started, once the Daemon reported it. */
   readonly turnId?: string;
   readonly usage?: readonly Record<string, unknown>[];
@@ -267,6 +267,7 @@ export interface ConnectedRunner {
   readonly connectionEpoch: number;
   readonly pendingOperations: readonly RunnerOperationState[];
   readonly reportedActiveOperations: RunnerHello["active_operations"];
+  awaitingFreehandOperations: boolean;
   readonly retiredOperationPreparations: Map<
     string,
     RetiredOperationPreparation

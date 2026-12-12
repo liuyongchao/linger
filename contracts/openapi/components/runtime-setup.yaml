@@ -3,12 +3,13 @@ components:
     ManagedSetupRuntime:
       description: Subscription local runtime that supports zero-terminal installation and web OAuth setup from Linger.
       type: string
-      enum: [codex, claude, antigravity]
+      enum: [codex, claude, antigravity, freehand]
       x-enum-varnames:
         [
           ManagedSetupRuntimeCodex,
           ManagedSetupRuntimeClaude,
           ManagedSetupRuntimeAntigravity,
+          ManagedSetupRuntimeFreehand,
         ]
     RuntimeSetupAction:
       description: >-

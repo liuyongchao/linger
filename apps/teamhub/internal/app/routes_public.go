@@ -27,6 +27,7 @@ func (a *App) publicRoutes() []contractRoute {
 		route(http.MethodPatch, "/v0/mobile/relays/:relayId", nil, session, a.updateMobileRelayNode),
 		route(http.MethodDelete, "/v0/mobile/relays/:relayId", nil, session, a.removeMobileRelayNode),
 		route(http.MethodPost, "/v0/auth/logout", nil, a.logout),
+		route(http.MethodPost, "/v0/wechat-bot", nil, session, a.manageWeChatBot),
 		route(http.MethodGet, "/v0/channels", nil, session, a.listIMChannels),
 		route(http.MethodPatch, "/v0/channels/:provider", nil, session, a.updateIMChannel),
 		route(http.MethodDelete, "/v0/channels/:provider", nil, session, a.disconnectIMChannel),

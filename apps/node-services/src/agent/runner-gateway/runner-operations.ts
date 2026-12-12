@@ -498,6 +498,7 @@ export class RunnerOperations {
     connection: ConnectedRunner,
   ): Promise<void> {
     this.owners.connections().assertCurrentConnection(connection);
+    if (connection.awaitingFreehandOperations) return;
     if (!connection.operationReconciled) {
       const abandoned = new Set<string>();
       for (const operation of this.retainedOperations(connection.runnerId)) {

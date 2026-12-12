@@ -5780,6 +5780,38 @@ paths:
         '404': { $ref: '../components/common.yaml#/components/responses/NotFound' }
         '409': { $ref: '../components/common.yaml#/components/responses/Conflict' }
         '503': { $ref: '../components/common.yaml#/components/responses/ServiceUnavailable' }
+  /v0/wechat-bot:
+    post:
+      tags: [Channels]
+      operationId: manageWeChatBot
+      summary: Manage the signed-in Human's provisioned WeChat Bot.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotOwnerRequest
+      responses:
+        '200':
+          description: WeChat Bot command result.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotOwnerResponse
+        '400':
+          $ref: ../components/common.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ../components/common.yaml#/components/responses/Unauthenticated
+        '403':
+          $ref: ../components/common.yaml#/components/responses/Forbidden
+        '409':
+          $ref: ../components/common.yaml#/components/responses/Conflict
+        '413':
+          $ref: ../components/common.yaml#/components/responses/PayloadTooLarge
+        '503':
+          $ref: ../components/common.yaml#/components/responses/ServiceUnavailable
+        default:
+          $ref: ../components/common.yaml#/components/responses/InternalError
   /v0/channels:
     get:
       tags: [Channels]

@@ -84,6 +84,7 @@ Options:
   --claude-path <path>         Use this Claude Code executable
   --pi-path <path>             Use this Pi executable
   --antigravity-path <path>    Use this Antigravity (agy) executable
+  --freehand-path <path>       Use this FreeHand executable (macOS/Linux)
   --config <path>              Use another Computer config file
 `
 	if commandHelp["login"] != want {

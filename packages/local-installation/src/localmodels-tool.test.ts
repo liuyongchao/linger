@@ -3807,7 +3807,7 @@ test("npm-package-v2 downloads shared Python runtime once and reuses it across t
   // Tampering the shared runtime causes installedPinnedTool to fail closed.
   if (process.platform !== "win32") await chmod(expectedRuntimeDir, 0o700);
   const runtimeJsonPath = path.join(expectedRuntimeDir, "runtime.json");
-  if (process.platform !== "win32") await chmod(runtimeJsonPath, 0o600);
+  await chmod(runtimeJsonPath, 0o600);
   await writeFile(runtimeJsonPath, '{"tampered":true}');
   await expect(installedPinnedTool(home, v2Build.toolSource)).rejects.toThrow(
     /could not be verified/i,

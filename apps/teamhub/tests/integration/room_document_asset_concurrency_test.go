@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 
@@ -32,19 +31,13 @@ func TestRoomDocumentAssetCollectorWinsAttachRace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	objectPath := roomDocumentAssetObjectPath(env, asset.ID)
-	if err := os.Remove(objectPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(objectPath, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	storage, err := artifactstore.NewLocalStore(env.artifactRoot, 1<<20)
 	if err != nil {
 		t.Fatal(err)
 	}
+	blocked, release := blockAssetCollector(t, storage, roomDocumentAssetObjectPath(env, asset.ID), contents)
 	collector := documentservice.NewAssetCollector(
-		documentservice.NewWithObjectStore(env.pool, storage),
+		documentservice.NewWithObjectStore(env.pool, blocked),
 		documentservice.AssetCollectorOptions{
 			UploadStagingRetention: time.Hour, AssetGCGrace: 20 * time.Millisecond,
 		},
@@ -61,17 +54,7 @@ func TestRoomDocumentAssetCollectorWinsAttachRace(t *testing.T) {
 	if check := checkRuntimeReferences(t, env, document.ID, []string{asset.ID}, []string{}); check != "asset_unavailable" {
 		t.Fatalf("attach after collector won check=%s", check)
 	}
-	fifo, err := os.OpenFile(objectPath, os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fifo.Write(contents); err != nil {
-		_ = fifo.Close()
-		t.Fatal(err)
-	}
-	if err := fifo.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	if err := <-collected; err != nil {
 		t.Fatal(err)
 	}

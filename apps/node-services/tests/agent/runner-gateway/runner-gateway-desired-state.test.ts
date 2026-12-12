@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -348,7 +349,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
       readyComputers.push(computerId);
     });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -387,7 +389,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
   it("completes Local Agent readiness only after the Daemon confirms the Agent Runner", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -409,7 +412,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
   it("cancels a pending readiness waiter without poisoning a retry", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -437,7 +441,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
   it("retries a failed Agent Runner ensure with a higher revision", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -477,7 +482,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -515,7 +521,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
   it("removes an unplaced Runner before an Agent placed there again is ensured", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello([readyRunner("agent-orphan", 3, "registration-deleted")]),
       peer,
@@ -547,7 +554,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -568,7 +576,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
     ]);
 
     const recoveryPeer = new RecordingPeer();
-    const recovery = await gateway.acceptConnection(
+    const recovery = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       recoveryPeer,
@@ -604,7 +613,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
           default_reasoning_effort: "none",
         }));
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       greeting,
       peer,
@@ -659,7 +669,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
       const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
       placeAgent(gateway, placement({ runtime: { type: runtimeType } }));
       const peer = new RecordingPeer();
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         principal(),
         {
           ...hello(),
@@ -710,7 +721,8 @@ describe("RunnerGateway Agent Runner lifecycle", () => {
       const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
       placeAgent(gateway, placement({ runtime: { type: runtimeType } }));
       const peer = new RecordingPeer();
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         principal(),
         {
           ...hello(),
@@ -802,7 +814,8 @@ describe("RunnerGateway deletion and moves change only registration rows", () =>
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -839,7 +852,8 @@ describe("RunnerGateway deletion and moves change only registration rows", () =>
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -866,7 +880,8 @@ describe("RunnerGateway deletion and moves change only registration rows", () =>
     });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,
@@ -907,7 +922,8 @@ describe("RunnerGateway deletion and moves change only registration rows", () =>
       runtime_type: start.runtime_type,
     };
     const returning = new RecordingPeer();
-    const reconnected = await gateway.acceptConnection(
+    const reconnected = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(
         [readyRunner("agent-reviewer", 1)],
@@ -1005,7 +1021,8 @@ describe("RunnerGateway provider prepare", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     placeAgent(gateway, placement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       principal(),
       hello(),
       peer,

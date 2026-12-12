@@ -69,6 +69,7 @@ describe("SetupRuntimes", () => {
       "checking",
       "checking",
       "checking",
+      "checking",
     ]);
     const command = await find("--runtime-status");
     expect(command.options.inspect).toBe(true);
@@ -93,6 +94,7 @@ describe("SetupRuntimes", () => {
         signedIn: true,
         state: "idle",
       },
+      { runtime: "freehand", installed: false, signedIn: false, state: "idle" },
     ]);
     expect(runtimes.signedIn()).toEqual(["codex", "claude", "antigravity"]);
     expect(changed).toHaveBeenCalled();
@@ -711,4 +713,20 @@ describe("BackgroundModel", () => {
     expect(stuckStopCalled).toBe(true);
     expect(Date.now() - startedAt).toBeLessThan(2_000);
   });
+});
+
+it("refuses FreeHand setup on Windows without launching an installer", async () => {
+  const run = vi.fn();
+  const runtimes = new SetupRuntimes({
+    run,
+    changed: vi.fn(),
+    platform: "win32",
+  });
+  await expect(runtimes.install("freehand")).rejects.toThrow(
+    "not supported on Windows",
+  );
+  await expect(runtimes.signIn("freehand")).rejects.toThrow(
+    "not supported on Windows",
+  );
+  expect(run).not.toHaveBeenCalled();
 });

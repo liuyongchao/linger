@@ -40,7 +40,12 @@ import type {
   RuntimeSetupStatus,
 } from "@linger/wire-contracts/runner-gateway/types";
 
-export type LocalRuntimeType = "claude" | "codex" | "pi" | "antigravity";
+export type LocalRuntimeType =
+  | "claude"
+  | "codex"
+  | "pi"
+  | "antigravity"
+  | "freehand";
 
 export const isSupportedLocalRuntimeType = (
   value: unknown,
@@ -48,7 +53,8 @@ export const isSupportedLocalRuntimeType = (
   value === "codex" ||
   value === "claude" ||
   value === "pi" ||
-  value === "antigravity";
+  value === "antigravity" ||
+  value === "freehand";
 // A Computer below this release is refused with `upgrade_required` and the
 // user reruns the installer.
 export const MINIMUM_COMPUTER_VERSION = "0.22.0";
@@ -188,6 +194,9 @@ export const FIRST_MODEL_INVOKE_DELTA_COMPUTER_VERSION = "0.78.0";
 // welcomed with `antigravity_model_source`).
 export const FIRST_RUNTIME_SETUP_COMPUTER_VERSION = "0.79.0";
 
+// FreeHand runtime values must not reach older strict Computer decoders.
+export const FIRST_FREEHAND_COMPUTER_VERSION = "0.80.0";
+
 const COMPUTER_RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /** Source builds report `dev` and follow the current wire contract. */
@@ -247,6 +256,13 @@ export type LocalRuntimeModelCatalog = Readonly<
 >;
 
 export const DEFAULT_LOCAL_RUNTIME_MODELS: LocalRuntimeModelCatalog = {
+  freehand: [
+    {
+      id: "freehand-default",
+      label: "FreeHand configured model",
+      allowedReasoningEffort: [],
+    },
+  ],
   pi: [{ id: "pi-default", label: "Pi default", allowedReasoningEffort: [] }],
   claude: [
     {
@@ -660,12 +676,21 @@ export class LocalDownloadSourceError extends Error {
   }
 }
 
-export type ManagedSetupRuntime = "codex" | "claude" | "antigravity";
+export type ManagedSetupRuntime =
+  | "codex"
+  | "claude"
+  | "antigravity"
+  | "freehand";
 
 export function isManagedSetupRuntime(
   value: unknown,
 ): value is ManagedSetupRuntime {
-  return value === "codex" || value === "claude" || value === "antigravity";
+  return (
+    value === "codex" ||
+    value === "claude" ||
+    value === "antigravity" ||
+    value === "freehand"
+  );
 }
 
 export type LocalRuntimeSetupStatus = RuntimeSetupStatus;
@@ -915,7 +940,13 @@ export const runtimeModelCatalogForComputer = (
     LocalRuntimeType,
     readonly LocalRuntimeModelDefinition[]
   >;
-  for (const runtimeType of ["claude", "codex", "pi", "antigravity"] as const) {
+  for (const runtimeType of [
+    "claude",
+    "codex",
+    "pi",
+    "antigravity",
+    "freehand",
+  ] as const) {
     const diagnostic = hello.runtime_diagnostics.find(
       ({ type }) => type === runtimeType,
     );
@@ -993,7 +1024,13 @@ export const validateRuntimeModelCatalog = (
     LocalRuntimeType,
     readonly LocalRuntimeModelDefinition[]
   >;
-  for (const runtimeType of ["claude", "codex", "pi", "antigravity"] as const) {
+  for (const runtimeType of [
+    "claude",
+    "codex",
+    "pi",
+    "antigravity",
+    "freehand",
+  ] as const) {
     const models = catalog[runtimeType];
     const ids = new Set<string>();
     if (!Array.isArray(models) || models.length > 100) {

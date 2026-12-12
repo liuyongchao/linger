@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { testComputerRelease } from "../test-support/runner-gateway.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -10,6 +11,7 @@ import {
   LocalComputerModelError,
   LocalComputerOfflineError,
   LocalComputerPlacementError,
+  LocalComputerCapabilityError,
   localComputerRunFailure,
   LocalModelUnavailableError,
   LocalRuntimeAdmissionUnavailableError,
@@ -37,9 +39,82 @@ import {
 } from "./runner-gateway-fixtures.js";
 
 describe("RunnerGateway", () => {
+  it.each(["0.79.0", "0.80.0"])(
+    "gates FreeHand placement by Computer version %s",
+    async (version) => {
+      const gateway = createTestRunnerGateway();
+      const peer = new RecordingPeer();
+      const greeting = hello();
+      const connection = await acceptNegotiatedConnection(
+        gateway,
+        authenticatedPrincipal(),
+        {
+          ...greeting,
+          daemon_version: version,
+          runtimes: ["freehand"],
+          runtime_diagnostics: [
+            {
+              type: "freehand",
+              status: "ready",
+              protocol: "acp",
+              models: [
+                {
+                  id: "freehand-default",
+                  label: "FreeHand configured model",
+                  allowed_reasoning_effort: [],
+                },
+              ],
+              checked_at: new Date().toISOString(),
+            },
+          ],
+          workspace_grants: [
+            {
+              grant_id: "grant-owner",
+              tenant_id: "tenant-acme",
+              scope: "owner",
+              mode: "workspace-write",
+            },
+          ],
+        },
+        peer,
+      );
+      try {
+        const check = () =>
+          gateway.requireLocalPlacement(
+            {
+              type: "local",
+              assignmentRevision: 1,
+              tenantId: "tenant-acme",
+              ownerActorId: "actor-alice",
+              computerId: "runner-local",
+              workspaceGrantId: "grant-owner",
+              runtimeType: "freehand",
+            },
+            "freehand-default",
+          );
+        if (version === "0.79.0")
+          expect(check).toThrow(LocalComputerCapabilityError);
+        else
+          expect(check()).toMatchObject({
+            id: "freehand-default",
+            allowedReasoningEffort: [],
+          });
+        expect(gateway.canReadDetachedHistory("runner-local", "freehand")).toBe(
+          false,
+        );
+        expect(
+          gateway.supportsSessionCompaction("runner-local", "freehand"),
+        ).toBe(false);
+      } finally {
+        connection.disconnect();
+      }
+    },
+  );
+
   it("distinguishes an enrolled offline Computer from an invalid placement", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello(),
       new RecordingPeer(),
@@ -85,7 +160,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const ready = vi.fn();
     gateway.subscribeLocalComputerReady(ready);
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -163,7 +239,8 @@ describe("RunnerGateway", () => {
       tenantId: "tenant-acme",
     });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -347,7 +424,8 @@ describe("RunnerGateway", () => {
       heartbeatIntervalMs: 1_000,
     });
     const peer = new RecordingPeer();
-    await gateway.acceptConnection(
+    await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -502,7 +580,8 @@ describe("RunnerGateway", () => {
       );
       expect(catalog[runtimeType]).toEqual([]);
       const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1000 });
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         greeting,
         new RecordingPeer(),
@@ -553,7 +632,8 @@ describe("RunnerGateway", () => {
           };
         }
       }
-      await gateway.acceptConnection(
+      await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         greeting,
         new RecordingPeer(),
@@ -584,7 +664,8 @@ describe("RunnerGateway", () => {
         message: "Sign in to Pi",
       },
     };
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       greeting,
       new RecordingPeer(),
@@ -636,7 +717,8 @@ describe("RunnerGateway", () => {
       for (const diagnostic of greeting.runtime_diagnostics) {
         diagnostic.models = diagnostic.type === "codex" ? models : [];
       }
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         greeting,
         peer,
@@ -694,7 +776,8 @@ describe("RunnerGateway", () => {
         ...diagnostic,
         models: [],
       })) as unknown as RunnerHello["runtime_diagnostics"];
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         {
           ...hello(),
@@ -815,7 +898,8 @@ describe("RunnerGateway", () => {
               ]
             : [];
       }
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         {
           ...hello(),
@@ -889,7 +973,8 @@ describe("RunnerGateway", () => {
         : { ...diagnostic, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
     expect(gateway.runtimeModels("runner-local", "codex")).toBeUndefined();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       { ...hello(), runtime_diagnostics: diagnostics },
       new RecordingPeer(),
@@ -927,7 +1012,8 @@ describe("RunnerGateway", () => {
             }
           : { ...diagnostic, models: [] },
       ) as unknown as RunnerHello["runtime_diagnostics"];
-      const connection = await gateway.acceptConnection(
+      const connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         {
           ...hello(),
@@ -1093,7 +1179,8 @@ describe("RunnerGateway", () => {
           }
         : { ...diagnostic, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -1308,7 +1395,8 @@ describe("RunnerGateway", () => {
           }
         : { ...diagnostic, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -1378,7 +1466,8 @@ describe("RunnerGateway", () => {
             }
           : diagnostic,
     ) as unknown as RunnerHello["runtime_diagnostics"];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -1522,7 +1611,8 @@ describe("RunnerGateway", () => {
           }
         : { ...diagnostic, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -1657,7 +1747,8 @@ describe("RunnerGateway", () => {
         : { ...entry, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
 
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -1978,7 +2069,8 @@ describe("RunnerGateway", () => {
       assignmentRevision: 1,
     });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       {
         runnerId: "runner-local",
         credentialGeneration: 0,

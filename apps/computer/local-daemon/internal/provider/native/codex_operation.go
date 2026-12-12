@@ -753,23 +753,32 @@ func (op *codexOperation) steer(ctx context.Context, request SteerRequest) (Stee
 	if json.Unmarshal(result, &ack) != nil || ack.TurnID != request.ExpectedTurnID {
 		return SteerAck{}, uncertain("ack_mismatch", "Codex acknowledged steer for an unexpected turn")
 	}
+	// The leader may exit with a user message or turn completion still in
+	// stdout. The transport reports EOF or the reaper's drain limit.
 	select {
 	case <-consumed:
-		return SteerAck{TurnID: ack.TurnID}, nil
 	case <-op.terminal:
-		select {
-		case <-consumed:
-			return SteerAck{TurnID: ack.TurnID}, nil
-		default:
-		}
+	case <-op.proc.transport.dead:
+	case <-ctx.Done():
+	}
+	// Several signals can be ready together. Take one snapshot so evidence
+	// of consumption wins over turn completion, and both win over loss.
+	op.mu.Lock()
+	_, held := op.steers[clientID]
+	ended := op.terminalSeen
+	op.mu.Unlock()
+	if !held {
+		return SteerAck{TurnID: ack.TurnID}, nil
+	}
+	if ended {
 		// The entry stays, so the process that may still hold the input is
 		// not parked for a later turn.
 		return SteerAck{}, refuse("no_active_turn", "", codexSteerNotConsumedText)
-	case <-op.proc.waitDone:
-		return SteerAck{}, uncertain("transport", "Codex exited before showing the steered input")
-	case <-ctx.Done():
+	}
+	if ctx.Err() != nil {
 		return SteerAck{}, uncertain("transport", "Codex steer confirmation was abandoned")
 	}
+	return SteerAck{}, uncertain("transport", "Codex exited before showing the steered input")
 }
 
 // consumeSteer records that Codex showed a steered input in the live turn.

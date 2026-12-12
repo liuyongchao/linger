@@ -22,6 +22,13 @@ func (m *Manager) login(ctx context.Context, runtimeKind, method string) (wire.R
 	}
 
 	env := m.environment()
+	if runtimeKind == "freehand" {
+		home := m.freeHandAccountHome()
+		if home == "" {
+			return wire.RuntimeSetupStatus{}, &SetupError{Code: "RUNTIME_SETUP_INVALID", Message: "FreeHand requires a managed harness root"}
+		}
+		env["FREEHAND_HOME"] = home
+	}
 	executable, err := m.resolveExecutable(runtimeKind, env)
 	if err != nil {
 		return wire.RuntimeSetupStatus{}, &SetupError{

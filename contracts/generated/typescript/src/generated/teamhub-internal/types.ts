@@ -1498,6 +1498,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/internal/v1/channels/wechat-bot": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Post input or verify an exact Agent reply for the provisioned WeChat Bot. */
+    post: operations["dispatchInternalWeChatBot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/internal/v1/channels/bindings": {
     parameters: {
       query?: never;
@@ -1985,7 +2002,7 @@ export interface components {
     };
     RuntimePermissionAction: {
       /** @enum {string} */
-      runtime: "claude" | "codex" | "antigravity" | "pi";
+      runtime: "claude" | "codex" | "antigravity" | "pi" | "freehand";
       /** @enum {string} */
       surface:
         | "shell"
@@ -2133,7 +2150,7 @@ export interface components {
     AgentRuntimePositiveInt64: string;
     AgentReasoningEffort: string;
     /** @enum {string} */
-    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity";
+    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand";
     AgentRuntimeSettingsSnapshot: {
       /** @constant */
       type: "local";
@@ -2820,7 +2837,7 @@ export interface components {
       credential_generation: components["schemas"]["AgentRuntimeInt64"];
       /** Format: date-time */
       last_seen_at?: string;
-      runtimes: ("codex" | "claude" | "pi" | "antigravity")[];
+      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
       runtime_diagnostics: {
         [key: string]: unknown;
       }[];
@@ -2855,7 +2872,7 @@ export interface components {
        * @description Accepted from older Agent Services and ignored by TeamHub.
        */
       capacity?: number;
-      runtimes: ("codex" | "claude" | "pi" | "antigravity")[];
+      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
       runtime_diagnostics: {
         [key: string]: unknown;
       }[];
@@ -2895,7 +2912,7 @@ export interface components {
       status: "online" | "offline" | "upgrade_required";
       /** Format: date-time */
       seen_at: string;
-      runtimes?: ("codex" | "claude" | "pi" | "antigravity")[];
+      runtimes?: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
       runtime_diagnostics?: {
         [key: string]: unknown;
       }[];
@@ -4320,6 +4337,48 @@ export interface components {
       agent_id: string;
       context: components["schemas"]["McpContextReference"];
       document_comment_runtime?: components["schemas"]["McpDocumentCommentRuntimeProjection"];
+    };
+    WeChatBotFile: {
+      name: string;
+      sha256: string;
+      /** @enum {string} */
+      delivery: "file" | "auto";
+    };
+    /** @description Post input to the bound Direct Room. Resolve reads the completed Run for message_id without sending. Result also requires run_id, message_id, published_message_id and files, with the configured forwarding room when present. */
+    WeChatBotInternalRequest: {
+      /** @enum {string} */
+      action: "post" | "resolve" | "result";
+      tenant_id: string;
+      account_id: string;
+      human_id: string;
+      room_id: string;
+      /** @description Agent Actor ID for the Direct Room. */
+      agent_id: string;
+      runtime_agent_id: string;
+      source_key: string;
+      text: string;
+      run_id?: string;
+      message_id?: string;
+      published_message_id?: string;
+      files?: components["schemas"]["WeChatBotFile"][];
+      shared_room_id?: string;
+    };
+    WeChatBotCompletion: {
+      run_id: string;
+      published_message_id: string;
+      text: string;
+      files: components["schemas"]["WeChatBotFile"][];
+    };
+    WeChatBotDownloadedFile: {
+      name: string;
+      sha256: string;
+      media_type: string;
+      data_base64: string;
+    };
+    WeChatBotInternalResponse: {
+      message_id: string;
+      completion?: components["schemas"]["WeChatBotCompletion"];
+      files?: components["schemas"]["WeChatBotDownloadedFile"][];
     };
     /**
      * @description Network IM channel provider identifier.
@@ -7102,6 +7161,37 @@ export interface operations {
       400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
       404: components["responses"]["NotFound"];
+    };
+  };
+  dispatchInternalWeChatBot: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WeChatBotInternalRequest"];
+      };
+    };
+    responses: {
+      /** @description WeChat Bot command result. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WeChatBotInternalResponse"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
+      413: components["responses"]["PayloadTooLarge"];
+      503: components["responses"]["ServiceUnavailable"];
+      default: components["responses"]["InternalError"];
     };
   };
   listInternalIMChannelBindings: {

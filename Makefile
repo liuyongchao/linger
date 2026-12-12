@@ -110,6 +110,7 @@ check-web-tests:
 NODE_SERVICES_TYPES = pnpm --filter @linger/node-services typecheck
 NODE_SERVICES_LINT = pnpm --filter @linger/node-services lint
 NODE_SERVICES_POSTGRES_TESTS := \
+	tests/channels/wechat-bot.postgres.test.ts \
 	tests/document/bodies.postgres.test.ts \
 	tests/memory/chunk-index-sql.test.ts \
 	tests/memory/scheduler-state.postgres.test.ts \

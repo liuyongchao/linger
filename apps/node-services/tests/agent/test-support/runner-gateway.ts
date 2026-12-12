@@ -1,6 +1,12 @@
 import type { ComputerRelease } from "../../../src/agent/runner-gateway/computer-release.js";
+import type {
+  ActiveOperation,
+  AgentToDaemonEnvelope,
+  RunnerWelcome,
+} from "@linger/wire-contracts/runner-gateway/types";
 import {
   RunnerGateway,
+  type RunnerGatewayConnection,
   type RunnerGatewayOptions,
 } from "../../../src/agent/runner-gateway/runner-gateway.js";
 import {
@@ -71,3 +77,46 @@ export const testRegistryOf = (
   if (!registry) throw new Error("Not a test Runner Gateway");
   return registry;
 };
+
+/** Completes the negotiated inventory exchange for an idle fixture Computer. */
+export async function acceptNegotiatedConnection(
+  gateway: RunnerGateway,
+  ...[principal, hello, peer]: Parameters<RunnerGateway["acceptConnection"]>
+): ReturnType<RunnerGateway["acceptConnection"]> {
+  let welcome: RunnerWelcome | undefined;
+  const connection = await gateway.acceptConnection(principal, hello, {
+    send: async (frame) => {
+      if (frame.type === "runner.welcome") welcome = frame;
+      await peer.send(frame);
+    },
+    close: (code, reason) => peer.close(code, reason),
+  });
+  await acknowledgeActiveOperations(connection, {
+    sent: welcome ? [welcome] : [],
+  });
+  return connection;
+}
+
+const acknowledgedActiveOperations = new WeakSet<RunnerGatewayConnection>();
+
+export async function acknowledgeActiveOperations(
+  connection: RunnerGatewayConnection,
+  peer: { readonly sent: readonly AgentToDaemonEnvelope[] },
+  operations: ActiveOperation[] = [],
+): Promise<void> {
+  if (acknowledgedActiveOperations.has(connection)) return;
+  const welcome = peer.sent.find((frame) => frame.type === "runner.welcome");
+  if (
+    welcome?.type === "runner.welcome" &&
+    welcome.service_features?.includes("freehand_runtime")
+  ) {
+    await connection.receive({
+      type: "runner.active_operations",
+      protocol_version: "2",
+      runner_id: welcome.runner_id,
+      connection_epoch: welcome.connection_epoch,
+      active_operations: operations,
+    });
+    acknowledgedActiveOperations.add(connection);
+  }
+}

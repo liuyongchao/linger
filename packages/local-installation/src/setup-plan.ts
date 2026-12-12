@@ -29,6 +29,7 @@ export type SetupChoice =
   | "codex"
   | "claude"
   | "antigravity"
+  | "freehand"
   | "pi";
 export type RuntimeChoice = Exclude<SetupChoice, "local-models">;
 /**
@@ -431,6 +432,7 @@ export const setupChoices: readonly SetupChoice[] = [
   "codex",
   "claude",
   "antigravity",
+  "freehand",
 ];
 
 function defaultEstimate(budget?: SetupEstimate): SetupEstimate {
@@ -448,24 +450,28 @@ function defaultEstimate(budget?: SetupEstimate): SetupEstimate {
 function buildReportedRuntimes(
   observations: readonly DaemonRuntimeObservation[] | null,
 ): SetupReport["runtimes"] {
-  return (["codex", "claude", "pi", "antigravity"] as const).map((choice) => {
-    const obs = observations?.find((item) => item.type === choice);
-    const status: DaemonRuntimeStatus = obs?.status ?? "not_installed";
-    return {
-      choice,
-      installed: obs?.installed ?? false,
-      auth:
-        status === "ready"
-          ? ("authenticated" as const)
-          : status === "error"
-            ? ("unknown" as const)
-            : ("unauthenticated" as const),
-      status,
-      ...(obs?.version ? { version: obs.version } : {}),
-      ...(obs?.requiredVersion ? { requiredVersion: obs.requiredVersion } : {}),
-      estimate: defaultEstimate(),
-    };
-  });
+  return (["codex", "claude", "pi", "antigravity", "freehand"] as const).map(
+    (choice) => {
+      const obs = observations?.find((item) => item.type === choice);
+      const status: DaemonRuntimeStatus = obs?.status ?? "not_installed";
+      return {
+        choice,
+        installed: obs?.installed ?? false,
+        auth:
+          status === "ready"
+            ? ("authenticated" as const)
+            : status === "error"
+              ? ("unknown" as const)
+              : ("unauthenticated" as const),
+        status,
+        ...(obs?.version ? { version: obs.version } : {}),
+        ...(obs?.requiredVersion
+          ? { requiredVersion: obs.requiredVersion }
+          : {}),
+        estimate: defaultEstimate(),
+      };
+    },
+  );
 }
 
 function setupReportWithoutDaemon(
@@ -496,7 +502,12 @@ function setupReportWithoutDaemon(
     },
     runtimes,
     recommendation: observations
-      ? recommendRuntimeFromDaemon(observations, "claude")
+      ? recommendRuntimeFromDaemon(
+          observations.filter(
+            (entry) => host !== "win32" || entry.type !== "freehand",
+          ),
+          "claude",
+        )
       : "claude",
   };
 }
@@ -962,7 +973,7 @@ export async function inspectSetup(
       // Probe only subscription runtimes during setup inspection; Pi is
       // strictly Linger-managed for Local Models and BYOK.
       probeRuntimes({
-        runtimes: ["codex", "claude", "antigravity"],
+        runtimes: ["codex", "claude", "antigravity", "freehand"],
         harnessRoot: path.join(targetHome, "runtime", "harness"),
         env: probeEnv,
         daemonExecutable: options.daemonExecutable,
@@ -1008,7 +1019,12 @@ export async function inspectSetup(
     const recommendation: SetupChoice = localModels.eligible
       ? "local-models"
       : daemonObservations
-        ? recommendRuntimeFromDaemon(daemonObservations, "claude")
+        ? recommendRuntimeFromDaemon(
+            daemonObservations.filter(
+              (entry) => host !== "win32" || entry.type !== "freehand",
+            ),
+            "claude",
+          )
         : "claude";
     return {
       hardware: {

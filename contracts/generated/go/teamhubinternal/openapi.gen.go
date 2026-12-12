@@ -415,6 +415,7 @@ const (
 	AgentRuntimeLocalComputerRuntimesAntigravity AgentRuntimeLocalComputerRuntimes = "antigravity"
 	AgentRuntimeLocalComputerRuntimesClaude      AgentRuntimeLocalComputerRuntimes = "claude"
 	AgentRuntimeLocalComputerRuntimesCodex       AgentRuntimeLocalComputerRuntimes = "codex"
+	AgentRuntimeLocalComputerRuntimesFreehand    AgentRuntimeLocalComputerRuntimes = "freehand"
 	AgentRuntimeLocalComputerRuntimesPi          AgentRuntimeLocalComputerRuntimes = "pi"
 )
 
@@ -426,6 +427,8 @@ func (e AgentRuntimeLocalComputerRuntimes) Valid() bool {
 	case AgentRuntimeLocalComputerRuntimesClaude:
 		return true
 	case AgentRuntimeLocalComputerRuntimesCodex:
+		return true
+	case AgentRuntimeLocalComputerRuntimesFreehand:
 		return true
 	case AgentRuntimeLocalComputerRuntimesPi:
 		return true
@@ -697,6 +700,7 @@ const (
 	ConnectAgentRuntimeLocalComputerRequestRuntimesAntigravity ConnectAgentRuntimeLocalComputerRequestRuntimes = "antigravity"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesClaude      ConnectAgentRuntimeLocalComputerRequestRuntimes = "claude"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesCodex       ConnectAgentRuntimeLocalComputerRequestRuntimes = "codex"
+	ConnectAgentRuntimeLocalComputerRequestRuntimesFreehand    ConnectAgentRuntimeLocalComputerRequestRuntimes = "freehand"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesPi          ConnectAgentRuntimeLocalComputerRequestRuntimes = "pi"
 )
 
@@ -708,6 +712,8 @@ func (e ConnectAgentRuntimeLocalComputerRequestRuntimes) Valid() bool {
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesClaude:
 		return true
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesCodex:
+		return true
+	case ConnectAgentRuntimeLocalComputerRequestRuntimesFreehand:
 		return true
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesPi:
 		return true
@@ -1711,6 +1717,7 @@ const (
 	LocalRuntimeTypeAntigravity LocalRuntimeType = "antigravity"
 	LocalRuntimeTypeClaude      LocalRuntimeType = "claude"
 	LocalRuntimeTypeCodex       LocalRuntimeType = "codex"
+	LocalRuntimeTypeFreehand    LocalRuntimeType = "freehand"
 	LocalRuntimeTypePi          LocalRuntimeType = "pi"
 )
 
@@ -1722,6 +1729,8 @@ func (e LocalRuntimeType) Valid() bool {
 	case LocalRuntimeTypeClaude:
 		return true
 	case LocalRuntimeTypeCodex:
+		return true
+	case LocalRuntimeTypeFreehand:
 		return true
 	case LocalRuntimeTypePi:
 		return true
@@ -2239,6 +2248,7 @@ const (
 	RuntimePermissionActionRuntimeAntigravity RuntimePermissionActionRuntime = "antigravity"
 	RuntimePermissionActionRuntimeClaude      RuntimePermissionActionRuntime = "claude"
 	RuntimePermissionActionRuntimeCodex       RuntimePermissionActionRuntime = "codex"
+	RuntimePermissionActionRuntimeFreehand    RuntimePermissionActionRuntime = "freehand"
 	RuntimePermissionActionRuntimePi          RuntimePermissionActionRuntime = "pi"
 )
 
@@ -2250,6 +2260,8 @@ func (e RuntimePermissionActionRuntime) Valid() bool {
 	case RuntimePermissionActionRuntimeClaude:
 		return true
 	case RuntimePermissionActionRuntimeCodex:
+		return true
+	case RuntimePermissionActionRuntimeFreehand:
 		return true
 	case RuntimePermissionActionRuntimePi:
 		return true
@@ -2668,6 +2680,7 @@ const (
 	TouchAgentRuntimeLocalComputerRequestRuntimesAntigravity TouchAgentRuntimeLocalComputerRequestRuntimes = "antigravity"
 	TouchAgentRuntimeLocalComputerRequestRuntimesClaude      TouchAgentRuntimeLocalComputerRequestRuntimes = "claude"
 	TouchAgentRuntimeLocalComputerRequestRuntimesCodex       TouchAgentRuntimeLocalComputerRequestRuntimes = "codex"
+	TouchAgentRuntimeLocalComputerRequestRuntimesFreehand    TouchAgentRuntimeLocalComputerRequestRuntimes = "freehand"
 	TouchAgentRuntimeLocalComputerRequestRuntimesPi          TouchAgentRuntimeLocalComputerRequestRuntimes = "pi"
 )
 
@@ -2679,6 +2692,8 @@ func (e TouchAgentRuntimeLocalComputerRequestRuntimes) Valid() bool {
 	case TouchAgentRuntimeLocalComputerRequestRuntimesClaude:
 		return true
 	case TouchAgentRuntimeLocalComputerRequestRuntimesCodex:
+		return true
+	case TouchAgentRuntimeLocalComputerRequestRuntimesFreehand:
 		return true
 	case TouchAgentRuntimeLocalComputerRequestRuntimesPi:
 		return true
@@ -3008,6 +3023,45 @@ func (e VoiceRecordingReportState) Valid() bool {
 	case VoiceRecordingReportStateAvailable:
 		return true
 	case VoiceRecordingReportStateFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotFileDelivery.
+const (
+	Auto WeChatBotFileDelivery = "auto"
+	File WeChatBotFileDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotFileDelivery enum.
+func (e WeChatBotFileDelivery) Valid() bool {
+	switch e {
+	case Auto:
+		return true
+	case File:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotInternalRequestAction.
+const (
+	Post    WeChatBotInternalRequestAction = "post"
+	Resolve WeChatBotInternalRequestAction = "resolve"
+	Result  WeChatBotInternalRequestAction = "result"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotInternalRequestAction enum.
+func (e WeChatBotInternalRequestAction) Valid() bool {
+	switch e {
+	case Post:
+		return true
+	case Resolve:
+		return true
+	case Result:
 		return true
 	default:
 		return false
@@ -6364,6 +6418,62 @@ type VoiceRuntimeProviderKeys struct {
 	XaiApiKey    *string `json:"xai_api_key,omitempty"`
 }
 
+// WeChatBotCompletion defines model for WeChatBotCompletion.
+type WeChatBotCompletion struct {
+	Files              []WeChatBotFile `json:"files"`
+	PublishedMessageId string          `json:"published_message_id"`
+	RunId              string          `json:"run_id"`
+	Text               string          `json:"text"`
+}
+
+// WeChatBotDownloadedFile defines model for WeChatBotDownloadedFile.
+type WeChatBotDownloadedFile struct {
+	DataBase64 string `json:"data_base64"`
+	MediaType  string `json:"media_type"`
+	Name       string `json:"name"`
+	Sha256     string `json:"sha256"`
+}
+
+// WeChatBotFile defines model for WeChatBotFile.
+type WeChatBotFile struct {
+	Delivery WeChatBotFileDelivery `json:"delivery"`
+	Name     string                `json:"name"`
+	Sha256   string                `json:"sha256"`
+}
+
+// WeChatBotFileDelivery defines model for WeChatBotFile.Delivery.
+type WeChatBotFileDelivery string
+
+// WeChatBotInternalRequest Post input to the bound Direct Room. Resolve reads the completed Run for message_id without sending. Result also requires run_id, message_id, published_message_id and files, with the configured forwarding room when present.
+type WeChatBotInternalRequest struct {
+	AccountId string                         `json:"account_id"`
+	Action    WeChatBotInternalRequestAction `json:"action"`
+
+	// AgentId Agent Actor ID for the Direct Room.
+	AgentId            string           `json:"agent_id"`
+	Files              *[]WeChatBotFile `json:"files,omitempty"`
+	HumanId            string           `json:"human_id"`
+	MessageId          *string          `json:"message_id,omitempty"`
+	PublishedMessageId *string          `json:"published_message_id,omitempty"`
+	RoomId             string           `json:"room_id"`
+	RunId              *string          `json:"run_id,omitempty"`
+	RuntimeAgentId     string           `json:"runtime_agent_id"`
+	SharedRoomId       *string          `json:"shared_room_id,omitempty"`
+	SourceKey          string           `json:"source_key"`
+	TenantId           string           `json:"tenant_id"`
+	Text               string           `json:"text"`
+}
+
+// WeChatBotInternalRequestAction defines model for WeChatBotInternalRequest.Action.
+type WeChatBotInternalRequestAction string
+
+// WeChatBotInternalResponse defines model for WeChatBotInternalResponse.
+type WeChatBotInternalResponse struct {
+	Completion *WeChatBotCompletion       `json:"completion,omitempty"`
+	Files      *[]WeChatBotDownloadedFile `json:"files,omitempty"`
+	MessageId  string                     `json:"message_id"`
+}
+
 // WorkItemCommentCreateRequest Concatenating segment content in order must equal body.
 type WorkItemCommentCreateRequest struct {
 	Body     string                   `json:"body"`
@@ -6711,6 +6821,9 @@ type IngestInternalIMChannelInboundJSONRequestBody = InternalIMChannelInboundReq
 
 // ReportInternalIMChannelStatusJSONRequestBody defines body for ReportInternalIMChannelStatus for application/json ContentType.
 type ReportInternalIMChannelStatusJSONRequestBody = InternalIMChannelStatusReport
+
+// DispatchInternalWeChatBotJSONRequestBody defines body for DispatchInternalWeChatBot for application/json ContentType.
+type DispatchInternalWeChatBotJSONRequestBody = WeChatBotInternalRequest
 
 // ReportVoiceLiveReplyJSONRequestBody defines body for ReportVoiceLiveReply for application/json ContentType.
 type ReportVoiceLiveReplyJSONRequestBody = VoiceLiveReply

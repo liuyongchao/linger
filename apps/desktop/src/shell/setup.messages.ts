@@ -37,6 +37,9 @@ export const setupMessages = defineMessages("setup", {
   rtChecking: "Checking…",
   rtInstalledNotSignedIn: "Not connected",
   rtConnect: "Connect",
+  rtUnsupportedWindows: "Not supported on Windows",
+  signInLeadFreeHand:
+    "Connect a separate FreeHand account for Linger. Your standalone FreeHand settings stay unchanged.",
   rtConnected: "Connected",
   rtInstalling: "Preparing…",
   rtSigningIn: "Authorizing…",

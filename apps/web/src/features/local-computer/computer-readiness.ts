@@ -20,6 +20,7 @@ export const appOrder: readonly TeamHubLocalRuntimeType[] = [
   "codex",
   "pi",
   "antigravity",
+  "freehand",
 ];
 
 /**
@@ -31,6 +32,7 @@ export const subscriptionAppOrder: readonly TeamHubLocalRuntimeType[] = [
   "claude",
   "codex",
   "antigravity",
+  "freehand",
 ];
 
 export const appNames = {
@@ -38,6 +40,7 @@ export const appNames = {
   codex: "Codex",
   pi: "Pi",
   antigravity: "Antigravity",
+  freehand: "FreeHand",
 } satisfies Record<TeamHubLocalRuntimeType, string>;
 
 export const appDescriptions = {
@@ -45,6 +48,7 @@ export const appDescriptions = {
   codex: computersMessages.descriptionCodex,
   pi: computersMessages.descriptionPi,
   antigravity: computersMessages.descriptionAntigravity,
+  freehand: computersMessages.descriptionFreeHand,
 } satisfies Record<TeamHubLocalRuntimeType, Message<string>>;
 
 export const runtimeStatusLabels = {
@@ -81,13 +85,23 @@ export function appStatus(
 // cannot change that; only updating Linger there can.
 const firstComputerVersion: Partial<Record<TeamHubLocalRuntimeType, string>> = {
   antigravity: "0.56.0",
+  freehand: "0.80.0",
 };
 
 /** Whether the Computer's Linger can run the app once it is installed. */
 export function appSupported(
-  computer: Pick<LocalComputer, "daemon_version" | "runtimes">,
+  computer: Pick<LocalComputer, "daemon_version" | "runtimes"> & {
+    platform?: string;
+  },
   app: TeamHubLocalRuntimeType,
 ): boolean {
+  if (app === "freehand" && computer.platform === "win32") return false;
+  if (
+    app === "freehand" &&
+    !computer.daemon_version &&
+    !computer.runtimes.some((runtime) => runtime.type === app)
+  )
+    return false;
   const first = firstComputerVersion[app];
   if (!first || !computer.daemon_version) return true;
   // A build between releases may run it before its version says so.
@@ -101,7 +115,9 @@ function firstApp(
   status: RuntimeStatus,
   order: readonly TeamHubLocalRuntimeType[] = appOrder,
 ) {
-  return order.find((app) => appStatus(computer, app) === status);
+  return order.find(
+    (app) => appSupported(computer, app) && appStatus(computer, app) === status,
+  );
 }
 
 /**
@@ -151,7 +167,9 @@ export function computerReadiness(
   if (computer.upgrade_required) return { kind: "update" };
   if (displayStatus === "offline") return { kind: "offline" };
   const ready =
-    (preferredRuntime && appStatus(computer, preferredRuntime) === "ready"
+    (preferredRuntime &&
+    appSupported(computer, preferredRuntime) &&
+    appStatus(computer, preferredRuntime) === "ready"
       ? preferredRuntime
       : undefined) ?? firstApp(computer, "ready", appOrder);
   if (ready) return { kind: "ready", app: ready };

@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   CapabilityLocalModelsExecute,
@@ -113,7 +114,8 @@ const connect = async (
   });
   const sent: AgentToDaemonEnvelope[] = [];
   const close = vi.fn();
-  const connection = await gateway.acceptConnection(
+  const connection = await acceptNegotiatedConnection(
+    gateway,
     {
       runnerId: target.computerId,
       credentialGeneration: 0,
@@ -244,6 +246,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "freehand_runtime",
       ],
     ],
     [
@@ -1188,7 +1191,8 @@ describe("runner.local_models concurrency probing and ModelQueue wiring", () => 
       computerRegistry,
     });
     const sent: AgentToDaemonEnvelope[] = [];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       {
         runnerId: target.computerId,
         credentialGeneration: 0,
@@ -1704,7 +1708,8 @@ describe("runner.local_models concurrency probing and ModelQueue wiring", () => 
       computerRegistry,
     });
     const sent: AgentToDaemonEnvelope[] = [];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       {
         runnerId: target.computerId,
         credentialGeneration: 0,
@@ -2189,7 +2194,8 @@ describe("runner.local_models concurrency probing and ModelQueue wiring", () => 
 
     // Reconnect on the same gateway with a new connectionEpoch; must not reuse dead pendingLoads.
     const sent2: AgentToDaemonEnvelope[] = [];
-    const secondConnection = await first.gateway.acceptConnection(
+    const secondConnection = await acceptNegotiatedConnection(
+      first.gateway,
       {
         runnerId: target.computerId,
         credentialGeneration: 0,

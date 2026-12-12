@@ -206,7 +206,11 @@ export class RemoteRuntimeProvider implements AgentProvider {
     this.#debugInspector = options.debugInspector;
     this.#debugRunnerRevision = options.debugRunnerRevision;
     this.#beforePresencePrepare = options.beforePresencePrepare;
-    if (options.debugInspector && options.debugRunnerRevision !== undefined) {
+    if (
+      options.runtime.type !== "freehand" &&
+      options.debugInspector &&
+      options.debugRunnerRevision !== undefined
+    ) {
       this.inspectHistory = (session, historyOptions) =>
         this.#inspectHistory(session, historyOptions);
     }
@@ -229,7 +233,7 @@ export class RemoteRuntimeProvider implements AgentProvider {
    * Context without a parked process cannot be compacted now.
    */
   async #compactSession(
-    runtimeType: "codex" | "claude" | "pi" | "antigravity",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
     session: RuntimeSession,
     options: ProviderCompactOptions,
   ): Promise<ProviderCompactResult> {
@@ -392,7 +396,9 @@ export class RemoteRuntimeProvider implements AgentProvider {
     // Antigravity, like Codex, names its own session, which the first
     // run.start reports as its checkpoint.
     const session: RuntimeSession =
-      this.#runtime.type === "codex" || this.#runtime.type === "antigravity"
+      this.#runtime.type === "codex" ||
+      this.#runtime.type === "antigravity" ||
+      this.#runtime.type === "freehand"
         ? { threadId: "" }
         : {
             provider: this.#runtime.type,
@@ -413,7 +419,8 @@ export class RemoteRuntimeProvider implements AgentProvider {
   ): Promise<RuntimeSession> {
     if (
       (this.#runtime.type === "codex" ||
-        this.#runtime.type === "antigravity") &&
+        this.#runtime.type === "antigravity" ||
+        this.#runtime.type === "freehand") &&
       requireOpaqueObject(session, "session").threadId === ""
     ) {
       return this.createSession(options);
@@ -443,7 +450,8 @@ export class RemoteRuntimeProvider implements AgentProvider {
     }
     if (
       this.#runtime.type === "codex" ||
-      this.#runtime.type === "antigravity"
+      this.#runtime.type === "antigravity" ||
+      this.#runtime.type === "freehand"
     ) {
       const retained = requireOpaqueObject(session, "session");
       if (typeof retained.threadId !== "string") {
@@ -730,6 +738,13 @@ export class RemoteRuntimeProvider implements AgentProvider {
     if (!(run instanceof RemoteAgentRun) || !this.#runs.has(run)) {
       throw new Error(
         "AgentRun was not created by this Remote Runtime provider",
+      );
+    }
+    if (this.#runtime.type === "freehand") {
+      throw new RunnerOperationInputError(
+        "FreeHand queues follow-up input after the active Run",
+        "definitely_not_applied",
+        "runtime_unsupported",
       );
     }
     return run.input(options.input, options.signal);

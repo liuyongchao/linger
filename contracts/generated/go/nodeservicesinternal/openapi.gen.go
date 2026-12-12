@@ -1660,6 +1660,7 @@ const (
 	ManagedSetupRuntimeAntigravity ManagedSetupRuntime = "antigravity"
 	ManagedSetupRuntimeClaude      ManagedSetupRuntime = "claude"
 	ManagedSetupRuntimeCodex       ManagedSetupRuntime = "codex"
+	ManagedSetupRuntimeFreehand    ManagedSetupRuntime = "freehand"
 )
 
 // Valid indicates whether the value is a known member of the ManagedSetupRuntime enum.
@@ -1670,6 +1671,8 @@ func (e ManagedSetupRuntime) Valid() bool {
 	case ManagedSetupRuntimeClaude:
 		return true
 	case ManagedSetupRuntimeCodex:
+		return true
+	case ManagedSetupRuntimeFreehand:
 		return true
 	default:
 		return false
@@ -1759,22 +1762,22 @@ func (e MemoryRebuildStatusPhase) Valid() bool {
 
 // Defines values for ModelCallEffort.
 const (
-	High   ModelCallEffort = "high"
-	Low    ModelCallEffort = "low"
-	Medium ModelCallEffort = "medium"
-	None   ModelCallEffort = "none"
+	ModelCallEffortHigh   ModelCallEffort = "high"
+	ModelCallEffortLow    ModelCallEffort = "low"
+	ModelCallEffortMedium ModelCallEffort = "medium"
+	ModelCallEffortNone   ModelCallEffort = "none"
 )
 
 // Valid indicates whether the value is a known member of the ModelCallEffort enum.
 func (e ModelCallEffort) Valid() bool {
 	switch e {
-	case High:
+	case ModelCallEffortHigh:
 		return true
-	case Low:
+	case ModelCallEffortLow:
 		return true
-	case Medium:
+	case ModelCallEffortMedium:
 		return true
-	case None:
+	case ModelCallEffortNone:
 		return true
 	default:
 		return false
@@ -1846,6 +1849,7 @@ const (
 	ModelSourceRuntimeAntigravity ModelSourceRuntime = "antigravity"
 	ModelSourceRuntimeClaude      ModelSourceRuntime = "claude"
 	ModelSourceRuntimeCodex       ModelSourceRuntime = "codex"
+	ModelSourceRuntimeFreehand    ModelSourceRuntime = "freehand"
 	ModelSourceRuntimePi          ModelSourceRuntime = "pi"
 )
 
@@ -1857,6 +1861,8 @@ func (e ModelSourceRuntime) Valid() bool {
 	case ModelSourceRuntimeClaude:
 		return true
 	case ModelSourceRuntimeCodex:
+		return true
+	case ModelSourceRuntimeFreehand:
 		return true
 	case ModelSourceRuntimePi:
 		return true
@@ -2048,6 +2054,168 @@ func (e RuntimeSetupPhase) Valid() bool {
 	case RuntimeSetupPhaseInstalling:
 		return true
 	case RuntimeSetupPhaseReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotAgentRequestAction.
+const (
+	Archive WeChatBotAgentRequestAction = "archive"
+	Claim   WeChatBotAgentRequestAction = "claim"
+	Publish WeChatBotAgentRequestAction = "publish"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotAgentRequestAction enum.
+func (e WeChatBotAgentRequestAction) Valid() bool {
+	switch e {
+	case Archive:
+		return true
+	case Claim:
+		return true
+	case Publish:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotAgentResponseStatus.
+const (
+	WeChatBotAgentResponseStatusArchive   WeChatBotAgentResponseStatus = "archive"
+	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
+	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
+	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotAgentResponseStatus enum.
+func (e WeChatBotAgentResponseStatus) Valid() bool {
+	switch e {
+	case WeChatBotAgentResponseStatusArchive:
+		return true
+	case WeChatBotAgentResponseStatusClaimed:
+		return true
+	case WeChatBotAgentResponseStatusNone:
+		return true
+	case WeChatBotAgentResponseStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotDirectoryItemKind.
+const (
+	Contact WeChatBotDirectoryItemKind = "contact"
+	Group   WeChatBotDirectoryItemKind = "group"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotDirectoryItemKind enum.
+func (e WeChatBotDirectoryItemKind) Valid() bool {
+	switch e {
+	case Contact:
+		return true
+	case Group:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotFileDelivery.
+const (
+	Auto WeChatBotFileDelivery = "auto"
+	File WeChatBotFileDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotFileDelivery enum.
+func (e WeChatBotFileDelivery) Valid() bool {
+	switch e {
+	case Auto:
+		return true
+	case File:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotMode.
+const (
+	Allowlist WeChatBotMode = "allowlist"
+	Disabled  WeChatBotMode = "disabled"
+	Open      WeChatBotMode = "open"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotMode enum.
+func (e WeChatBotMode) Valid() bool {
+	switch e {
+	case Allowlist:
+		return true
+	case Disabled:
+		return true
+	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotNodeAgentRequestKind.
+const (
+	Agent WeChatBotNodeAgentRequestKind = "agent"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotNodeAgentRequestKind enum.
+func (e WeChatBotNodeAgentRequestKind) Valid() bool {
+	switch e {
+	case Agent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotNodeOwnerRequestKind.
+const (
+	Owner WeChatBotNodeOwnerRequestKind = "owner"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotNodeOwnerRequestKind enum.
+func (e WeChatBotNodeOwnerRequestKind) Valid() bool {
+	switch e {
+	case Owner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotOwnerRequestAction.
+const (
+	Avatars   WeChatBotOwnerRequestAction = "avatars"
+	Connect   WeChatBotOwnerRequestAction = "connect"
+	Control   WeChatBotOwnerRequestAction = "control"
+	Directory WeChatBotOwnerRequestAction = "directory"
+	Policy    WeChatBotOwnerRequestAction = "policy"
+	Status    WeChatBotOwnerRequestAction = "status"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotOwnerRequestAction enum.
+func (e WeChatBotOwnerRequestAction) Valid() bool {
+	switch e {
+	case Avatars:
+		return true
+	case Connect:
+		return true
+	case Control:
+		return true
+	case Directory:
+		return true
+	case Policy:
+		return true
+	case Status:
 		return true
 	default:
 		return false
@@ -4027,6 +4195,145 @@ type VoiceWorkersReconcileResult struct {
 	Ready bool `json:"ready"`
 }
 
+// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+type WeChatBotAgentRequest struct {
+	Action    WeChatBotAgentRequestAction `json:"action"`
+	After     *string                     `json:"after,omitempty"`
+	Day       *string                     `json:"day,omitempty"`
+	Files     *[]WeChatBotFile            `json:"files,omitempty"`
+	MessageId *string                     `json:"message_id,omitempty"`
+	SourceKey *string                     `json:"source_key,omitempty"`
+	Text      *string                     `json:"text,omitempty"`
+}
+
+// WeChatBotAgentRequestAction defines model for WeChatBotAgentRequest.Action.
+type WeChatBotAgentRequestAction string
+
+// WeChatBotAgentResponse defines model for WeChatBotAgentResponse.
+type WeChatBotAgentResponse struct {
+	Event              *map[string]interface{}      `json:"event,omitempty"`
+	MessageId          *string                      `json:"message_id,omitempty"`
+	Next               *string                      `json:"next,omitempty"`
+	PublishedMessageId *string                      `json:"published_message_id,omitempty"`
+	Records            *[]map[string]interface{}    `json:"records,omitempty"`
+	SourceKey          *string                      `json:"source_key,omitempty"`
+	Status             WeChatBotAgentResponseStatus `json:"status"`
+}
+
+// WeChatBotAgentResponseStatus defines model for WeChatBotAgentResponse.Status.
+type WeChatBotAgentResponseStatus string
+
+// WeChatBotDirectoryItem defines model for WeChatBotDirectoryItem.
+type WeChatBotDirectoryItem struct {
+	Id   string                     `json:"id"`
+	Kind WeChatBotDirectoryItemKind `json:"kind"`
+	Name string                     `json:"name"`
+}
+
+// WeChatBotDirectoryItemKind defines model for WeChatBotDirectoryItem.Kind.
+type WeChatBotDirectoryItemKind string
+
+// WeChatBotFile defines model for WeChatBotFile.
+type WeChatBotFile struct {
+	Delivery WeChatBotFileDelivery `json:"delivery"`
+	Name     string                `json:"name"`
+	Sha256   string                `json:"sha256"`
+}
+
+// WeChatBotFileDelivery defines model for WeChatBotFile.Delivery.
+type WeChatBotFileDelivery string
+
+// WeChatBotGroupPolicy defines model for WeChatBotGroupPolicy.
+type WeChatBotGroupPolicy struct {
+	AllowFrom      *[]string      `json:"allowFrom,omitempty"`
+	Enabled        *bool          `json:"enabled,omitempty"`
+	GroupPolicy    *WeChatBotMode `json:"groupPolicy,omitempty"`
+	RequireMention *bool          `json:"requireMention,omitempty"`
+}
+
+// WeChatBotMode defines model for WeChatBotMode.
+type WeChatBotMode string
+
+// WeChatBotNodeAgentRequest defines model for WeChatBotNodeAgentRequest.
+type WeChatBotNodeAgentRequest struct {
+	// AgentId Authenticated runtime Agent management ID.
+	AgentId    string                        `json:"agent_id"`
+	Kind       WeChatBotNodeAgentRequestKind `json:"kind"`
+	MessageIds []string                      `json:"message_ids"`
+
+	// Request Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+	Request  WeChatBotAgentRequest `json:"request"`
+	RoomId   string                `json:"room_id"`
+	RunId    string                `json:"run_id"`
+	TenantId string                `json:"tenant_id"`
+}
+
+// WeChatBotNodeAgentRequestKind defines model for WeChatBotNodeAgentRequest.Kind.
+type WeChatBotNodeAgentRequestKind string
+
+// WeChatBotNodeOwnerRequest defines model for WeChatBotNodeOwnerRequest.
+type WeChatBotNodeOwnerRequest struct {
+	AccountId string                        `json:"account_id"`
+	HumanId   string                        `json:"human_id"`
+	Kind      WeChatBotNodeOwnerRequestKind `json:"kind"`
+
+	// Request Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
+	Request  WeChatBotOwnerRequest `json:"request"`
+	TenantId string                `json:"tenant_id"`
+}
+
+// WeChatBotNodeOwnerRequestKind defines model for WeChatBotNodeOwnerRequest.Kind.
+type WeChatBotNodeOwnerRequestKind string
+
+// WeChatBotNodeRequest defines model for WeChatBotNodeRequest.
+type WeChatBotNodeRequest struct {
+	union json.RawMessage
+}
+
+// WeChatBotNodeResponse defines model for WeChatBotNodeResponse.
+type WeChatBotNodeResponse struct {
+	union json.RawMessage
+}
+
+// WeChatBotOwnerRequest Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
+type WeChatBotOwnerRequest struct {
+	Action  WeChatBotOwnerRequestAction `json:"action"`
+	Enabled *bool                       `json:"enabled,omitempty"`
+	Ids     *[]string                   `json:"ids,omitempty"`
+	Key     *string                     `json:"key,omitempty"`
+
+	// Policy Native wake policy. A wildcard group can supply default overrides.
+	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
+	Refresh  *bool                `json:"refresh,omitempty"`
+	Revision *string              `json:"revision,omitempty"`
+}
+
+// WeChatBotOwnerRequestAction defines model for WeChatBotOwnerRequest.Action.
+type WeChatBotOwnerRequestAction string
+
+// WeChatBotOwnerResponse defines model for WeChatBotOwnerResponse.
+type WeChatBotOwnerResponse struct {
+	Available bool                      `json:"available"`
+	Avatars   *map[string]string        `json:"avatars,omitempty"`
+	Connected *bool                     `json:"connected,omitempty"`
+	Enabled   *bool                     `json:"enabled,omitempty"`
+	Healthy   *bool                     `json:"healthy,omitempty"`
+	Items     *[]WeChatBotDirectoryItem `json:"items,omitempty"`
+
+	// Policy Native wake policy. A wildcard group can supply default overrides.
+	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
+	Revision *string              `json:"revision,omitempty"`
+}
+
+// WeChatBotWakePolicy Native wake policy. A wildcard group can supply default overrides.
+type WeChatBotWakePolicy struct {
+	AllowFrom      []string                        `json:"allowFrom"`
+	DmPolicy       WeChatBotMode                   `json:"dmPolicy"`
+	GroupAllowFrom []string                        `json:"groupAllowFrom"`
+	GroupPolicy    WeChatBotMode                   `json:"groupPolicy"`
+	Groups         map[string]WeChatBotGroupPolicy `json:"groups"`
+}
+
 // WikiRefreshBasePage defines model for WikiRefreshBasePage.
 type WikiRefreshBasePage struct {
 	MarkdownContent []byte `json:"markdown_content"`
@@ -4177,6 +4484,12 @@ type BadRequest = ErrorResponse
 // Conflict defines model for Conflict.
 type Conflict = ErrorResponse
 
+// Forbidden defines model for Forbidden.
+type Forbidden = ErrorResponse
+
+// InternalError defines model for InternalError.
+type InternalError = ErrorResponse
+
 // MemoryError defines model for MemoryError.
 type MemoryError = MemoryErrorResponse
 
@@ -4304,6 +4617,9 @@ type StartNodeIMChannelPairingJSONRequestBody = InternalIMChannelPairingStartReq
 
 // SubmitNodeIMChannelPairingVerifyCodeJSONRequestBody defines body for SubmitNodeIMChannelPairingVerifyCode for application/json ContentType.
 type SubmitNodeIMChannelPairingVerifyCodeJSONRequestBody = IMChannelPairingVerifyRequest
+
+// HandleWeChatBotJSONRequestBody defines body for HandleWeChatBot for application/json ContentType.
+type HandleWeChatBotJSONRequestBody = WeChatBotNodeRequest
 
 // WakeIMChannelsJSONRequestBody defines body for WakeIMChannels for application/json ContentType.
 type WakeIMChannelsJSONRequestBody = InternalIMChannelWakeRequest
@@ -5160,6 +5476,130 @@ func (t *MemoryFailureSummaryResponse_SessionFacts) UnmarshalJSON(b []byte) erro
 	return err
 }
 
+// AsWeChatBotNodeOwnerRequest returns the union data inside the WeChatBotNodeRequest as a WeChatBotNodeOwnerRequest
+func (t WeChatBotNodeRequest) AsWeChatBotNodeOwnerRequest() (WeChatBotNodeOwnerRequest, error) {
+	var body WeChatBotNodeOwnerRequest
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWeChatBotNodeOwnerRequest overwrites any union data inside the WeChatBotNodeRequest as the provided WeChatBotNodeOwnerRequest
+func (t *WeChatBotNodeRequest) FromWeChatBotNodeOwnerRequest(v WeChatBotNodeOwnerRequest) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeWeChatBotNodeOwnerRequest performs a merge with any union data inside the WeChatBotNodeRequest, using the provided WeChatBotNodeOwnerRequest
+func (t *WeChatBotNodeRequest) MergeWeChatBotNodeOwnerRequest(v WeChatBotNodeOwnerRequest) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWeChatBotNodeAgentRequest returns the union data inside the WeChatBotNodeRequest as a WeChatBotNodeAgentRequest
+func (t WeChatBotNodeRequest) AsWeChatBotNodeAgentRequest() (WeChatBotNodeAgentRequest, error) {
+	var body WeChatBotNodeAgentRequest
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWeChatBotNodeAgentRequest overwrites any union data inside the WeChatBotNodeRequest as the provided WeChatBotNodeAgentRequest
+func (t *WeChatBotNodeRequest) FromWeChatBotNodeAgentRequest(v WeChatBotNodeAgentRequest) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeWeChatBotNodeAgentRequest performs a merge with any union data inside the WeChatBotNodeRequest, using the provided WeChatBotNodeAgentRequest
+func (t *WeChatBotNodeRequest) MergeWeChatBotNodeAgentRequest(v WeChatBotNodeAgentRequest) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t WeChatBotNodeRequest) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *WeChatBotNodeRequest) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsWeChatBotOwnerResponse returns the union data inside the WeChatBotNodeResponse as a WeChatBotOwnerResponse
+func (t WeChatBotNodeResponse) AsWeChatBotOwnerResponse() (WeChatBotOwnerResponse, error) {
+	var body WeChatBotOwnerResponse
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWeChatBotOwnerResponse overwrites any union data inside the WeChatBotNodeResponse as the provided WeChatBotOwnerResponse
+func (t *WeChatBotNodeResponse) FromWeChatBotOwnerResponse(v WeChatBotOwnerResponse) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeWeChatBotOwnerResponse performs a merge with any union data inside the WeChatBotNodeResponse, using the provided WeChatBotOwnerResponse
+func (t *WeChatBotNodeResponse) MergeWeChatBotOwnerResponse(v WeChatBotOwnerResponse) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWeChatBotAgentResponse returns the union data inside the WeChatBotNodeResponse as a WeChatBotAgentResponse
+func (t WeChatBotNodeResponse) AsWeChatBotAgentResponse() (WeChatBotAgentResponse, error) {
+	var body WeChatBotAgentResponse
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWeChatBotAgentResponse overwrites any union data inside the WeChatBotNodeResponse as the provided WeChatBotAgentResponse
+func (t *WeChatBotNodeResponse) FromWeChatBotAgentResponse(v WeChatBotAgentResponse) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeWeChatBotAgentResponse performs a merge with any union data inside the WeChatBotNodeResponse, using the provided WeChatBotAgentResponse
+func (t *WeChatBotNodeResponse) MergeWeChatBotAgentResponse(v WeChatBotAgentResponse) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t WeChatBotNodeResponse) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *WeChatBotNodeResponse) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
 // RequestEditorFn  is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -5354,6 +5794,11 @@ type ClientInterface interface {
 	SubmitNodeIMChannelPairingVerifyCodeWithBody(ctx context.Context, pairingId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	SubmitNodeIMChannelPairingVerifyCode(ctx context.Context, pairingId string, body SubmitNodeIMChannelPairingVerifyCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HandleWeChatBotWithBody request with any body
+	HandleWeChatBotWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	HandleWeChatBot(ctx context.Context, body HandleWeChatBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReconcileIMChannels request
 	ReconcileIMChannels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6036,6 +6481,30 @@ func (c *Client) SubmitNodeIMChannelPairingVerifyCodeWithBody(ctx context.Contex
 
 func (c *Client) SubmitNodeIMChannelPairingVerifyCode(ctx context.Context, pairingId string, body SubmitNodeIMChannelPairingVerifyCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSubmitNodeIMChannelPairingVerifyCodeRequest(c.Server, pairingId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) HandleWeChatBotWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandleWeChatBotRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) HandleWeChatBot(ctx context.Context, body HandleWeChatBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHandleWeChatBotRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7853,6 +8322,46 @@ func NewSubmitNodeIMChannelPairingVerifyCodeRequestWithBody(server string, pairi
 	return req, nil
 }
 
+// NewHandleWeChatBotRequest calls the generic HandleWeChatBot builder with application/json body
+func NewHandleWeChatBotRequest(server string, body HandleWeChatBotJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewHandleWeChatBotRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewHandleWeChatBotRequestWithBody generates requests for HandleWeChatBot with any type of body
+func NewHandleWeChatBotRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/channels/wechat-bot")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewReconcileIMChannelsRequest generates requests for ReconcileIMChannels
 func NewReconcileIMChannelsRequest(server string) (*http.Request, error) {
 	var err error
@@ -9573,6 +10082,11 @@ type ClientWithResponsesInterface interface {
 
 	SubmitNodeIMChannelPairingVerifyCodeWithResponse(ctx context.Context, pairingId string, body SubmitNodeIMChannelPairingVerifyCodeJSONRequestBody, reqEditors ...RequestEditorFn) (*SubmitNodeIMChannelPairingVerifyCodeResponse, error)
 
+	// HandleWeChatBotWithBodyWithResponse request with any body
+	HandleWeChatBotWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandleWeChatBotResponse, error)
+
+	HandleWeChatBotWithResponse(ctx context.Context, body HandleWeChatBotJSONRequestBody, reqEditors ...RequestEditorFn) (*HandleWeChatBotResponse, error)
+
 	// ReconcileIMChannelsWithResponse request
 	ReconcileIMChannelsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ReconcileIMChannelsResponse, error)
 
@@ -10621,6 +11135,43 @@ func (r SubmitNodeIMChannelPairingVerifyCodeResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SubmitNodeIMChannelPairingVerifyCodeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HandleWeChatBotResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *WeChatBotNodeResponse
+	JSON400      *BadRequest
+	JSON401      *Unauthenticated
+	JSON403      *Forbidden
+	JSON409      *Conflict
+	JSON413      *PayloadTooLarge
+	JSON503      *ServiceUnavailable
+	JSONDefault  *InternalError
+}
+
+// Status returns HTTPResponse.Status
+func (r HandleWeChatBotResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HandleWeChatBotResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HandleWeChatBotResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -12079,6 +12630,23 @@ func (c *ClientWithResponses) SubmitNodeIMChannelPairingVerifyCodeWithResponse(c
 		return nil, err
 	}
 	return ParseSubmitNodeIMChannelPairingVerifyCodeResponse(rsp)
+}
+
+// HandleWeChatBotWithBodyWithResponse request with arbitrary body returning *HandleWeChatBotResponse
+func (c *ClientWithResponses) HandleWeChatBotWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*HandleWeChatBotResponse, error) {
+	rsp, err := c.HandleWeChatBotWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandleWeChatBotResponse(rsp)
+}
+
+func (c *ClientWithResponses) HandleWeChatBotWithResponse(ctx context.Context, body HandleWeChatBotJSONRequestBody, reqEditors ...RequestEditorFn) (*HandleWeChatBotResponse, error) {
+	rsp, err := c.HandleWeChatBot(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHandleWeChatBotResponse(rsp)
 }
 
 // ReconcileIMChannelsWithResponse request returning *ReconcileIMChannelsResponse
@@ -13787,6 +14355,81 @@ func ParseSubmitNodeIMChannelPairingVerifyCodeResponse(rsp *http.Response) (*Sub
 			return nil, err
 		}
 		response.JSON413 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHandleWeChatBotResponse parses an HTTP response from a HandleWeChatBotWithResponse call
+func ParseHandleWeChatBotResponse(rsp *http.Response) (*HandleWeChatBotResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HandleWeChatBotResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest WeChatBotNodeResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+		var dest PayloadTooLarge
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON413 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest InternalError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
 
 	}
 

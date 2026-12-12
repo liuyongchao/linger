@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { describe, expect, it } from "vitest";
 import { createTestRunnerGateway } from "../test-support/runner-gateway.js";
 import { CURRENT_RUNNER_CAPABILITIES } from "../test-support/runner-capabilities.js";
@@ -12,7 +13,8 @@ describe("RunnerGateway", () => {
   it("scans owner-scoped local Skills through the negotiated capability", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),

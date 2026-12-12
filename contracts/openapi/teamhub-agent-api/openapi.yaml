@@ -1248,6 +1248,52 @@ paths:
           $ref: "../components/agent-api-errors.yaml#/components/responses/ServiceUnavailable"
         default:
           $ref: "../components/agent-api-errors.yaml#/components/responses/InternalError"
+  /api/agent/v1/wechat-bot:
+    post:
+      tags: [Agent Business API]
+      operationId: useWeChatBot
+      summary: Claim or use WeChat source data for the authenticated Agent and running Room Run.
+      security:
+        - agentBearer: []
+      x-deadline-ms: 45000
+      parameters:
+        - name: X-TeamHub-Context-Kind
+          in: header
+          required: true
+          schema: { type: string, enum: [room] }
+        - name: X-TeamHub-Context-Id
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-TeamHub-Run-Id
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotAgentRequest
+      responses:
+        "200":
+          description: WeChat Bot command result.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotAgentResponse
+        "400":
+          $ref: ../components/agent-api-errors.yaml#/components/responses/BadRequest
+        "401":
+          $ref: ../components/agent-api-errors.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: ../components/agent-api-errors.yaml#/components/responses/Forbidden
+        "409":
+          $ref: ../components/agent-api-errors.yaml#/components/responses/Conflict
+        "503":
+          $ref: ../components/agent-api-errors.yaml#/components/responses/ServiceUnavailable
+        default:
+          $ref: ../components/agent-api-errors.yaml#/components/responses/InternalError
   /api/agent/v1/files:
     $ref: "../paths/agent-cli-public-files.yaml#/files"
   /api/agent/v1/files/{documentId}/body:

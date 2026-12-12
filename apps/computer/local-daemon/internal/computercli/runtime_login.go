@@ -12,6 +12,7 @@ import (
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/computerconfig"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/localmodels"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/workspace"
 )
 
 // executeRuntimeLogin opens a Runtime on this terminal so the user can sign in
@@ -21,6 +22,10 @@ import (
 // ships, not whatever Node the machine happens to have.
 func (c *cli) executeRuntimeLogin(ctx context.Context, parsed command) (int, error) {
 	name := runtimeNames[parsed.runtime]
+	if parsed.runtime == "freehand" && c.deps.goos == "windows" {
+		c.out("FreeHand supports macOS and Linux only.\n")
+		return exitCodes[categoryRuntimeUnavailable], nil
+	}
 	request, err := c.runtimeRequest(parsed)
 	if err != nil {
 		return 0, err
@@ -52,7 +57,16 @@ func (c *cli) executeRuntimeLogin(ctx context.Context, parsed command) (int, err
 	}
 	c.out("Opening " + name + version + ". Sign in, then exit to return here.\n")
 	cmd := exec.Command(check.diagnostic.ExecutablePath)
-	cmd.Env = environmentList(computerconfig.RuntimeEnvironment(request.environment, ""))
+	loginEnv := computerconfig.RuntimeEnvironment(request.environment, "")
+	if parsed.runtime == "freehand" {
+		home := workspace.FreeHandAccountHome(localmodels.HarnessRoot(request.localModelsStateDir))
+		if home == "" {
+			return 0, newError(categoryRuntimeUnavailable, "Configure this Computer before signing in to FreeHand")
+		}
+		loginEnv["FREEHAND_HOME"] = home
+		cmd.Args = append(cmd.Args, "login")
+	}
+	cmd.Env = environmentList(loginEnv)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.deps.stdin, c.deps.stdout, c.deps.stderr
 	process.PrepareForeground(cmd)
 	code, err := c.deps.runInteractive(cmd)

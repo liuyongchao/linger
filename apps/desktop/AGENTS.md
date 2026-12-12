@@ -1586,3 +1586,9 @@ building a package.
   `window.lingerDesktop.update.getChangelog()` and `markChangelogSeen(version)`
   and persists `lastSeenChangelogVersion` in `config.json` (returned on
   `update.getInfo()`).
+
+FreeHand is a subscription runtime on macOS and Linux. Setup uses the same
+Computer runtime-setup installation and browser sign-in owner as Web. Windows
+keeps the FreeHand row visible with unsupported wording and disables actions
+before launching helpers. Its managed account is separate from standalone
+FreeHand settings. No WSL fallback is provided.

@@ -568,6 +568,8 @@ function HarnessTile({
   const navigate = useNavigate();
   const runtime = computer.runtimes.find((item) => item.type === app);
   const supported = appSupported(computer, app);
+  const unsupportedPlatform =
+    app === "freehand" && computer.platform === "win32";
   const rawStatus = runtime?.status ?? "not_installed";
   // Pi ships with Linger: once installed it is lit, and a missing model source
   // shows where a model is chosen, not here. Not installed, it is set up from
@@ -587,12 +589,15 @@ function HarnessTile({
   const needsAction = installed && online && !isReady;
   const name = appNames[app];
   const description = t(appDescriptions[app]);
-  const hint = !supported
-    ? t(computersMessages.needsNewerLingerHint, {
-        app: name,
-        computer: computer.display_name,
-      })
-    : [name, runtime?.version].filter(Boolean).join(" ") + ` · ${description}`;
+  const hint = unsupportedPlatform
+    ? t(computersMessages.unsupportedWindows)
+    : !supported
+      ? t(computersMessages.needsNewerLingerHint, {
+          app: name,
+          computer: computer.display_name,
+        })
+      : [name, runtime?.version].filter(Boolean).join(" ") +
+        ` · ${description}`;
 
   const topRight = !supported ? null : !installed && isPi ? (
     online && modelsHref ? (
@@ -678,7 +683,11 @@ function HarnessTile({
 
   const subline = !supported ? (
     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-      {t(computersMessages.needsNewerLinger)}
+      {t(
+        unsupportedPlatform
+          ? computersMessages.unsupportedWindows
+          : computersMessages.needsNewerLinger,
+      )}
     </span>
   ) : installed && !online ? (
     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">

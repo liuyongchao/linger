@@ -39,10 +39,102 @@ function renderPage(
 }
 
 describe("ChannelsSettingsPage", () => {
+  it("opens native wake rules from the shared key dialog on a hosted Web client", async () => {
+    let connected = false;
+    const POST = vi.fn(
+      async (
+        path: string,
+        options: { body: { action: string; key?: string } },
+      ) => {
+        expect(path).toBe("/v0/wechat-bot");
+        if (options.body.action === "connect") {
+          if (options.body.key !== "fixture-key")
+            throw new TeamHubError({
+              status: 403,
+              code: "FORBIDDEN",
+              message: "private",
+            });
+          connected = true;
+        }
+        return {
+          data: {
+            available: true,
+            connected,
+            enabled: false,
+            revision: "r1",
+            items: [],
+            policy: {
+              dmPolicy: "disabled",
+              allowFrom: [],
+              groupPolicy: "disabled",
+              groupAllowFrom: [],
+              groups: {},
+            },
+          },
+        };
+      },
+    );
+    renderPage({
+      GET: vi.fn(async () => ({ data: { available: true, bindings: [] } })),
+      POST,
+    });
+    const toggle = await screen.findByRole("switch", {
+      name: "Use WeChat Bot",
+    });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveClass("agent-connector-switch");
+    expect(screen.getByRole("switch", { name: "Use WeChat" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "WeChat Bot" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    fireEvent.click(toggle);
+    const dialog = screen.getByRole("dialog", { name: "Connect WeChat Bot" });
+    function submit(key: string) {
+      fireEvent.change(screen.getByLabelText("Management key"), {
+        target: { value: key },
+      });
+      fireEvent.submit(dialog.querySelector("form")!);
+    }
+    submit("bad");
+    expect(
+      await screen.findByText("The management key was rejected."),
+    ).toBeVisible();
+    expect(screen.queryByText("private")).toBeNull();
+    submit("fixture-key");
+    expect(
+      await screen.findByRole("heading", { name: "Wake rules" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Channels" })).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+    expect(POST.mock.calls.map(([, options]) => options.body)).toEqual([
+      { action: "status" },
+      { action: "connect", key: "bad" },
+      { action: "connect", key: "fixture-key" },
+      { action: "directory" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Back to channels" }));
+    expect(
+      screen.getByRole("switch", { name: "Use WeChat Bot" }),
+    ).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "WeChat Bot" }));
+    expect(screen.getByRole("heading", { name: "Wake rules" })).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps the independent WeChat card when the bot is not provisioned", async () => {
+    const POST = vi.fn(async () => ({ data: { available: false } }));
+    renderPage({
+      GET: vi.fn(async () => ({ data: { available: true, bindings: [] } })),
+      POST,
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Use WeChat" })).toBeEnabled(),
+    );
+    expect(screen.queryByRole("switch", { name: "Use WeChat Bot" })).toBeNull();
+    expect(POST).toHaveBeenCalledTimes(1);
+  });
+
   it("shows both WeChat and iMessage cards together on desktop and lets users pair WeChat via QR", async () => {
-    const win = window as unknown as { lingerDesktop?: unknown };
-    const previous = win.lingerDesktop;
-    win.lingerDesktop = {
+    vi.stubGlobal("lingerDesktop", {
       imessage: {
         getStatus: vi.fn(async () => ({
           enabled: true,
@@ -59,7 +151,7 @@ describe("ChannelsSettingsPage", () => {
         set: vi.fn(),
         act: vi.fn(),
       },
-    };
+    });
     const api = {
       GET: vi.fn(async () => ({
         data: {
@@ -112,7 +204,7 @@ describe("ChannelsSettingsPage", () => {
         await screen.findByRole("img", { name: "WeChat pairing QR code" }),
       ).toBeVisible();
     } finally {
-      win.lingerDesktop = previous;
+      vi.unstubAllGlobals();
     }
   });
 

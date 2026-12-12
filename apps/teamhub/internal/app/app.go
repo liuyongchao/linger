@@ -200,6 +200,7 @@ type App struct {
 	tracking               *reminder.TrackingService
 	documentComments       *document.CommentService
 	externalSources        *externalsource.Service
+	weChatBot              *imchannel.WeChatBot
 	imChannels             *imchannel.Service
 	composioClient         *composio.Client
 	personalInsights       *personalinsight.Service
@@ -1265,15 +1266,12 @@ func (a *App) optionalPrincipal(c *gin.Context) (principal, bool, error) {
 	if digest, ok := mobilegateway.PhoneSession(c.Request.Context()); ok {
 		return a.principalForDigest(c, digest)
 	}
-	value, err := c.Cookie(a.cfg.CookieName)
-	if err != nil {
-		return principal{}, false, nil //nolint:nilerr // an unreadable or malformed session cookie means an anonymous request
+	if value, err := c.Cookie(a.cfg.CookieName); err == nil {
+		if token, decodeErr := hex.DecodeString(value); decodeErr == nil && len(token) == 32 {
+			return a.principalForDigest(c, tokenDigest(token))
+		}
 	}
-	token, err := hex.DecodeString(value)
-	if err != nil || len(token) != 32 {
-		return principal{}, false, nil //nolint:nilerr // an unreadable or malformed session cookie means an anonymous request
-	}
-	return a.principalForDigest(c, tokenDigest(token))
+	return principal{}, false, nil
 }
 
 // principalForDigest loads the live Session a token digest names: a browser

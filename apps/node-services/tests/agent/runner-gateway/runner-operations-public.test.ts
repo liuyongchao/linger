@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { runPriorities, RunPriority } from "../../../src/model-tasks.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -1050,7 +1051,8 @@ describe("RunnerGateway", () => {
 
   it("reserves capacity atomically and cancels waiters", async () => {
     const gateway = createTestRunnerGateway({ createId: sequenceIds() });
-    await gateway.acceptConnection(
+    await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello([], 1),
       new RecordingPeer(),
@@ -1181,7 +1183,8 @@ describe("RunnerGateway", () => {
     for (const agentId of ["agent-reviewer", "agent-second", "agent-third"])
       placeAgent(gateway, defaultAgentPlacement({ agentId }));
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello([], 1),
@@ -1222,7 +1225,8 @@ describe("RunnerGateway", () => {
     for (const agentId of agentIds) {
       placeAgent(gateway, defaultAgentPlacement({ agentId }));
     }
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello([], null),
@@ -3045,7 +3049,8 @@ describe("an input still in flight at the terminal", () => {
     }
     const recoveryPeer = new GatedPeer();
     placeAgent(gateway, defaultAgentPlacement());
-    const recovery = await gateway.acceptConnection(
+    const recovery = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello([], 2),
       recoveryPeer,
@@ -3610,7 +3615,8 @@ describe("background model slots", () => {
           }),
         );
       void fresh.catch(() => undefined);
-      connection = await gateway.acceptConnection(
+      connection = await acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         apiHello(),
         recoveryPeer,

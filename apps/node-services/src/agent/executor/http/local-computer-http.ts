@@ -931,7 +931,8 @@ const isModelSourceRuntime = (
   value === "claude" ||
   value === "codex" ||
   value === "pi" ||
-  value === "antigravity";
+  value === "antigravity" ||
+  value === "freehand";
 
 const parseByokTestRequest = (value: unknown): ByokConfigInput => {
   if (!isRecord(value) || Object.keys(value).some((key) => key !== "byok")) {

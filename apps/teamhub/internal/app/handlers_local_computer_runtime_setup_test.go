@@ -157,6 +157,19 @@ func TestLocalComputerRuntimeSetupHandlerOwnershipAndValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("FreeHand uses the existing owned runtime setup route", func(t *testing.T) {
+		mgr := &fakeRuntimeSetupComputerManager{status: nodeservicesinternal.RuntimeSetupStatus{Runtime: "freehand", Phase: "installing"}}
+		app := &App{
+			logger:                  slog.New(slog.NewTextHandler(io.Discard, nil)),
+			localModelRuntimeReader: &fakeRuntimeSetupComputerReader{computer: onlineComputer},
+			localComputers:          mgr,
+		}
+		rec := callPost(app, "tenant_1", "actor_owner", `{"runtime":"freehand","action":"install"}`)
+		if rec.Code != http.StatusOK || len(mgr.commands) != 1 || mgr.commands[0].Runtime != "freehand" {
+			t.Fatalf("status=%d commands=%+v", rec.Code, mgr.commands)
+		}
+	})
+
 	t.Run("rejects_pi_and_mismatched_action_fields_with_400", func(t *testing.T) {
 		mgr := &fakeRuntimeSetupComputerManager{}
 		app := &App{

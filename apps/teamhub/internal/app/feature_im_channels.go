@@ -24,6 +24,10 @@ func (a *App) registerIMChannels(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	a.weChatBot, err = imchannel.NewWeChatBot(a.queries, a.collaboration, a.documents, a.artifacts, cfg.NodeServicesURL, cfg.NodeServicesInternalToken)
+	if err != nil {
+		return err
+	}
 	var nodeClient imchannel.NodeClient
 	if cfg.NodeServicesURL != "" && cfg.NodeServicesInternalToken != "" {
 		nodeClient, err = imchannel.NewHTTPNodeClient(cfg.NodeServicesURL, cfg.NodeServicesInternalToken)

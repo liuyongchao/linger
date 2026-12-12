@@ -34,6 +34,7 @@ const (
 	TypeOperationAck                = "operation.ack"
 	TypeRunnerHello                 = "runner.hello"
 	TypeRunnerHeartbeat             = "runner.heartbeat"
+	TypeRunnerActiveOperations      = "runner.active_operations"
 	TypeRunnerRuntimeDiagnostics    = "runner.runtime_diagnostics"
 	TypeRunnerLocalModels           = "runner.local_models"
 	TypeRunnerLocalModelsKit        = "runner.local_models_kit"
@@ -135,6 +136,7 @@ var AgentToDaemonMessages = []Message{
 var DaemonToAgentMessages = []Message{
 	{Name: "RunnerHello", Type: "runner.hello", Match: nil},
 	{Name: "RunnerHeartbeat", Type: "runner.heartbeat", Match: nil},
+	{Name: "RunnerActiveOperations", Type: "runner.active_operations", Match: nil},
 	{Name: "RunnerRuntimeDiagnostics", Type: "runner.runtime_diagnostics", Match: nil},
 	{Name: "RunnerLocalModels", Type: "runner.local_models", Match: nil},
 	{Name: "RunnerLocalModelsKit", Type: "runner.local_models_kit", Match: nil},
@@ -3011,6 +3013,25 @@ func (RuntimeRegistrationObserved) FixedFields() map[string]string {
 // RequiredFields lists the keys a RuntimeRegistrationObserved must carry.
 func (RuntimeRegistrationObserved) RequiredFields() []string {
 	return []string{"type", "protocol_version", "command_id", "runner_id", "connection_epoch", "observed_count"}
+}
+
+// RunnerActiveOperations mirrors the RunnerActiveOperations schema shape.
+type RunnerActiveOperations struct {
+	Type             string            `json:"type"`
+	ProtocolVersion  string            `json:"protocol_version"`
+	RunnerID         string            `json:"runner_id"`
+	ConnectionEpoch  uint64            `json:"connection_epoch"`
+	ActiveOperations []ActiveOperation `json:"active_operations"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a RunnerActiveOperations.
+func (RunnerActiveOperations) FixedFields() map[string]string {
+	return map[string]string{"type": "runner.active_operations", "protocol_version": "2"}
+}
+
+// RequiredFields lists the keys a RunnerActiveOperations must carry.
+func (RunnerActiveOperations) RequiredFields() []string {
+	return []string{"type", "protocol_version", "runner_id", "connection_epoch", "active_operations"}
 }
 
 // RunnerHeartbeat mirrors the RunnerHeartbeat schema shape.

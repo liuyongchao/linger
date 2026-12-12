@@ -45,9 +45,10 @@
   (`agent`, `voice`, or `channels`), while `memory`, `llm-wiki`, and the eager
   `document` worker start in parallel with TeamHub.
 - The `channels` role mounts `/v1/channels` on the shared HTTP listener and
-  supervises network IM protocol adapters (currently WeChat ClawBot over iLink
+  supervises network IM protocol adapters (WeChat ClawBot over iLink
   v2.4.10 long-polling and AES-128-ECB CDN media with allowlisted HTTPS URL
-  checks and streaming byte caps). It holds no local state on disk:
+  checks and streaming byte caps, plus the optional Native WeChat Bot).
+  For ClawBot, it holds no local state on disk:
   credentials, adapter cursors, outbound Room watermarks, and pending
   question/approval cards live in TeamHub (`im_channel_bindings`) and are read
   over `teamhub-internal` on startup, `POST /v1/channels:reconcile`, and
@@ -63,6 +64,11 @@
   contexts for channel Rooms carry `room_channel` from TeamHub so the Agent
   avoids interactive HTML chat cards and reaction-only acknowledgments in
   external messaging channels without altering normal Rooms.
+  [Native WeChat Bot](src/channels/wechat-bot/README.md) uses a mounted
+  server-only credential, account-scoped PostgreSQL state and a separate
+  owner-bound Direct Room. A single receiver archives messages while intake
+  is paused. Only results explicitly tied to the Agent Run and the originating
+  WeChat message can be delivered.
   Background work that uses a later role's seam starts from the role's
   `started()`, which the host calls once every selected role has started, and
   stops from `stopping()`, called before the first role stops: Memory's

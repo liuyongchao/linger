@@ -565,19 +565,19 @@ func (e AgentMessageTreeResourceStatus) Valid() bool {
 
 // Defines values for AgentPresentationSequencePause.
 const (
-	Brief   AgentPresentationSequencePause = "brief"
-	Natural AgentPresentationSequencePause = "natural"
-	None    AgentPresentationSequencePause = "none"
+	AgentPresentationSequencePauseBrief   AgentPresentationSequencePause = "brief"
+	AgentPresentationSequencePauseNatural AgentPresentationSequencePause = "natural"
+	AgentPresentationSequencePauseNone    AgentPresentationSequencePause = "none"
 )
 
 // Valid indicates whether the value is a known member of the AgentPresentationSequencePause enum.
 func (e AgentPresentationSequencePause) Valid() bool {
 	switch e {
-	case Brief:
+	case AgentPresentationSequencePauseBrief:
 		return true
-	case Natural:
+	case AgentPresentationSequencePauseNatural:
 		return true
-	case None:
+	case AgentPresentationSequencePauseNone:
 		return true
 	default:
 		return false
@@ -1154,6 +1154,69 @@ func (e TrackingItemUpdateStatus) Valid() bool {
 	}
 }
 
+// Defines values for WeChatBotAgentRequestAction.
+const (
+	Archive WeChatBotAgentRequestAction = "archive"
+	Claim   WeChatBotAgentRequestAction = "claim"
+	Publish WeChatBotAgentRequestAction = "publish"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotAgentRequestAction enum.
+func (e WeChatBotAgentRequestAction) Valid() bool {
+	switch e {
+	case Archive:
+		return true
+	case Claim:
+		return true
+	case Publish:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotAgentResponseStatus.
+const (
+	WeChatBotAgentResponseStatusArchive   WeChatBotAgentResponseStatus = "archive"
+	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
+	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
+	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotAgentResponseStatus enum.
+func (e WeChatBotAgentResponseStatus) Valid() bool {
+	switch e {
+	case WeChatBotAgentResponseStatusArchive:
+		return true
+	case WeChatBotAgentResponseStatusClaimed:
+		return true
+	case WeChatBotAgentResponseStatusNone:
+		return true
+	case WeChatBotAgentResponseStatusPublished:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotFileDelivery.
+const (
+	Auto WeChatBotFileDelivery = "auto"
+	File WeChatBotFileDelivery = "file"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotFileDelivery enum.
+func (e WeChatBotFileDelivery) Valid() bool {
+	switch e {
+	case Auto:
+		return true
+	case File:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebConnectResponseStatus.
 const (
 	WebConnectResponseStatusConnectionRequested WebConnectResponseStatus = "connection_requested"
@@ -1571,6 +1634,21 @@ func (e PublicDownloadAgentCLIFileParamsFormat) Valid() bool {
 	case PublicDownloadAgentCLIFileParamsFormatHtml:
 		return true
 	case PublicDownloadAgentCLIFileParamsFormatMarkdown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UseWeChatBotParamsXTeamHubContextKind.
+const (
+	Room UseWeChatBotParamsXTeamHubContextKind = "room"
+)
+
+// Valid indicates whether the value is a known member of the UseWeChatBotParamsXTeamHubContextKind enum.
+func (e UseWeChatBotParamsXTeamHubContextKind) Valid() bool {
+	switch e {
+	case Room:
 		return true
 	default:
 		return false
@@ -3446,6 +3524,44 @@ type TrackingItemVersion struct {
 	Id               string `json:"id"`
 }
 
+// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+type WeChatBotAgentRequest struct {
+	Action    WeChatBotAgentRequestAction `json:"action"`
+	After     *string                     `json:"after,omitempty"`
+	Day       *string                     `json:"day,omitempty"`
+	Files     *[]WeChatBotFile            `json:"files,omitempty"`
+	MessageId *string                     `json:"message_id,omitempty"`
+	SourceKey *string                     `json:"source_key,omitempty"`
+	Text      *string                     `json:"text,omitempty"`
+}
+
+// WeChatBotAgentRequestAction defines model for WeChatBotAgentRequest.Action.
+type WeChatBotAgentRequestAction string
+
+// WeChatBotAgentResponse defines model for WeChatBotAgentResponse.
+type WeChatBotAgentResponse struct {
+	Event              *map[string]interface{}      `json:"event,omitempty"`
+	MessageId          *string                      `json:"message_id,omitempty"`
+	Next               *string                      `json:"next,omitempty"`
+	PublishedMessageId *string                      `json:"published_message_id,omitempty"`
+	Records            *[]map[string]interface{}    `json:"records,omitempty"`
+	SourceKey          *string                      `json:"source_key,omitempty"`
+	Status             WeChatBotAgentResponseStatus `json:"status"`
+}
+
+// WeChatBotAgentResponseStatus defines model for WeChatBotAgentResponse.Status.
+type WeChatBotAgentResponseStatus string
+
+// WeChatBotFile defines model for WeChatBotFile.
+type WeChatBotFile struct {
+	Delivery WeChatBotFileDelivery `json:"delivery"`
+	Name     string                `json:"name"`
+	Sha256   string                `json:"sha256"`
+}
+
+// WeChatBotFileDelivery defines model for WeChatBotFile.Delivery.
+type WeChatBotFileDelivery string
+
 // WebBackendsQuery defines model for WebBackendsQuery.
 type WebBackendsQuery struct {
 	// Backend A web search backend. duckduckgo searches without a key. direct opens pages only and is fetched by the Agent CLI on the Agent's computer; TeamHub never fetches a page itself.
@@ -3805,6 +3921,16 @@ type PublicDownloadAgentCLIFileParams struct {
 // PublicDownloadAgentCLIFileParamsFormat defines parameters for PublicDownloadAgentCLIFile.
 type PublicDownloadAgentCLIFileParamsFormat string
 
+// UseWeChatBotParams defines parameters for UseWeChatBot.
+type UseWeChatBotParams struct {
+	XTeamHubContextKind UseWeChatBotParamsXTeamHubContextKind `json:"X-TeamHub-Context-Kind"`
+	XTeamHubContextId   string                                `json:"X-TeamHub-Context-Id"`
+	XTeamHubRunId       string                                `json:"X-TeamHub-Run-Id"`
+}
+
+// UseWeChatBotParamsXTeamHubContextKind defines parameters for UseWeChatBot.
+type UseWeChatBotParamsXTeamHubContextKind string
+
 // GetAgentAccountProfileJSONRequestBody defines body for GetAgentAccountProfile for application/json ContentType.
 type GetAgentAccountProfileJSONRequestBody = AgentAccountProfileQueryRequest
 
@@ -3987,6 +4113,9 @@ type OpenAgentWebPageJSONRequestBody = WebOpenRequest
 
 // SearchAgentWebJSONRequestBody defines body for SearchAgentWeb for application/json ContentType.
 type SearchAgentWebJSONRequestBody = WebSearchRequest
+
+// UseWeChatBotJSONRequestBody defines body for UseWeChatBot for application/json ContentType.
+type UseWeChatBotJSONRequestBody = WeChatBotAgentRequest
 
 // AsAgentTextMessageSegment returns the union data inside the AgentCreationMessageSegment as a AgentTextMessageSegment
 func (t AgentCreationMessageSegment) AsAgentTextMessageSegment() (AgentTextMessageSegment, error) {

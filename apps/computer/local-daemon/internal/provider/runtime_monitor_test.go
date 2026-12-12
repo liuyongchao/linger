@@ -1502,7 +1502,7 @@ func TestRuntimeWatchIgnoresCandidatesBehindTheSelectedOne(t *testing.T) {
 }
 
 func TestRuntimeMonitorBackfillsDeferredRuntimesImmediately(t *testing.T) {
-	if got, want := AllRuntimeTypes(), []string{"codex", "claude", "pi", "antigravity"}; !reflect.DeepEqual(got, want) {
+	if got, want := AllRuntimeTypes(), []string{"codex", "claude", "pi", "antigravity", "freehand"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("AllRuntimeTypes() = %v, want %v", got, want)
 	}
 	initialPi := RuntimeDiagnostic{
@@ -1528,7 +1528,7 @@ func TestRuntimeMonitorBackfillsDeferredRuntimesImmediately(t *testing.T) {
 
 	err := MonitorRuntimeDiagnostics(ctx, RuntimeMonitorOptions{
 		Initial:               initial,
-		BackfillRuntimes:      []string{"codex", "claude", "antigravity"},
+		BackfillRuntimes:      []string{"codex", "claude", "antigravity", "freehand"},
 		Discovery:             DiscoveryOptions{PreferredRuntime: "pi"},
 		RefreshInterval:       10 * time.Second,
 		FullRefreshEveryTicks: 4,
@@ -1537,6 +1537,7 @@ func TestRuntimeMonitorBackfillsDeferredRuntimesImmediately(t *testing.T) {
 			seenRuntimes = append([]string(nil), opts.Runtimes...)
 			// Return deferred runtimes out of canonical order to verify MergeRuntimeDiagnostics sorts them.
 			found := []RuntimeDiagnostic{
+				{Type: "freehand", Status: "not_installed", Protocol: "acp", Models: []RuntimeModel{}},
 				{Type: "antigravity", Status: "not_installed", Protocol: "acp", Models: []RuntimeModel{}},
 				{Type: "claude", Status: "authentication_required", Protocol: "stream-json", ExecutablePath: "/bin/claude", Models: []RuntimeModel{}},
 				{Type: "codex", Status: "ready", Protocol: "app-server", ExecutablePath: "/bin/codex", Models: []RuntimeModel{}},
@@ -1558,14 +1559,14 @@ func TestRuntimeMonitorBackfillsDeferredRuntimesImmediately(t *testing.T) {
 	if discoverCalls.Load() != 1 {
 		t.Fatalf("discoverCalls = %d, want 1", discoverCalls.Load())
 	}
-	if want := []string{"codex", "claude", "antigravity"}; !reflect.DeepEqual(seenRuntimes, want) {
+	if want := []string{"codex", "claude", "antigravity", "freehand"}; !reflect.DeepEqual(seenRuntimes, want) {
 		t.Fatalf("backfill discover runtimes = %v, want %v", seenRuntimes, want)
 	}
 	gotTypes := make([]string, len(published.Diagnostics))
 	for i, d := range published.Diagnostics {
 		gotTypes[i] = d.Type
 	}
-	if want := []string{"codex", "claude", "pi", "antigravity"}; !reflect.DeepEqual(gotTypes, want) {
+	if want := []string{"codex", "claude", "pi", "antigravity", "freehand"}; !reflect.DeepEqual(gotTypes, want) {
 		t.Fatalf("merged diagnostic order = %v, want %v", gotTypes, want)
 	}
 	if !published.Diagnostics[2].Preferred || published.Diagnostics[2].ExecutablePath != "/bin/pi" {

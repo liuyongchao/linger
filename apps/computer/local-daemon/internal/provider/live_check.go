@@ -52,6 +52,9 @@ func DiscoverLive(ctx context.Context, options DiscoveryOptions, timeout time.Du
 }
 
 func checkLive(ctx context.Context, diagnostic RuntimeDiagnostic, environment map[string]string, tempBase string, timeout time.Duration) LiveCheck {
+	if diagnostic.Type == "freehand" {
+		return LiveCheck{Message: "FreeHand live checks require an Agent Run on a macOS or Linux Computer"}
+	}
 	started := time.Now()
 	var stdout, stderr string
 	var err error

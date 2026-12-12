@@ -345,6 +345,12 @@ func refreshRuntimeAuthentication(ctx context.Context, current DiscoveryResult, 
 			continue
 		}
 		environment := maps.Clone(options.Environment)
+		if diagnostic.Type == "freehand" {
+			if environment == nil {
+				environment = make(map[string]string)
+			}
+			environment["FREEHAND_HOME"] = options.FreeHandAccountHome
+		}
 		if diagnostic.ExecutionPath != "" {
 			if environment == nil {
 				environment = make(map[string]string)
@@ -360,7 +366,7 @@ func refreshRuntimeAuthentication(ctx context.Context, current DiscoveryResult, 
 		} else {
 			diagnostic.Error = &DiagnosticError{Code: outcome.Code, Message: outcome.Message}
 		}
-		if (diagnostic.Type == "pi" || diagnostic.Type == "antigravity") && diagnostic.Status == "ready" {
+		if (diagnostic.Type == "pi" || diagnostic.Type == "antigravity" || diagnostic.Type == "freehand") && diagnostic.Status == "ready" {
 			previousModels := diagnostic.Models
 			catalogCtx, cancel := context.WithTimeout(ctx, boundedAuthTimeout(options.Timeout))
 			diagnostic.Models, diagnostic.ModelCatalogError = probedRuntimeModels(catalogCtx, diagnostic.Type, diagnostic.ExecutablePath, environment, outcome, options.TempBase)

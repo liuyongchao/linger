@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { describe, expect, it, vi } from "vitest";
 import type { RunnerHello } from "@linger/wire-contracts/runner-gateway/types";
 import { createTestRunnerGateway } from "../test-support/runner-gateway.js";
@@ -72,7 +73,8 @@ describe("RunnerGateway", () => {
   it("reuses a confirmed ready Runner without another ensure", async () => {
     const gateway = createTestRunnerGateway({ createId: sequenceIds() });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       contextHello(),
       peer,
@@ -105,7 +107,8 @@ describe("RunnerGateway", () => {
     placeAgent(gateway, bad);
     placeAgent(gateway, good);
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       contextHello(),
       peer,
@@ -188,7 +191,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway();
     placeAgent(gateway, defaultAgentPlacement());
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -267,7 +271,8 @@ describe("RunnerGateway", () => {
           }
         : { ...diagnostic, models: [] },
     ) as unknown as RunnerHello["runtime_diagnostics"];
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),

@@ -993,6 +993,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/channels/wechat-bot": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Handle an authorized owner or Agent command for the provisioned WeChat Bot. */
+    post: operations["handleWeChatBot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/channels/pairings": {
     parameters: {
       query?: never;
@@ -2262,7 +2279,7 @@ export interface components {
      * @description Agent runtime harness driving turns on the Computer.
      * @enum {string}
      */
-    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity";
+    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity" | "freehand";
     AgentReasoningEffort: string;
     /**
      * @description Wire format of a BYOK upstream endpoint. The owner's client derives it from the end of the request address, else from the Runtime's own format; the Computer does not probe for it.
@@ -2455,7 +2472,7 @@ export interface components {
      * @description Subscription local runtime that supports zero-terminal installation and web OAuth setup from Linger.
      * @enum {string}
      */
-    ManagedSetupRuntime: "codex" | "claude" | "antigravity";
+    ManagedSetupRuntime: "codex" | "claude" | "antigravity" | "freehand";
     /**
      * @description Action requested for a managed runtime setup flow on an owned Local Computer. install downloads and installs the pinned CLI when missing or incompatible, update installs the latest pinned CLI even when an older compatible version is already ready, login starts its browser or device OAuth flow and returns the authorization URL, submit_code delivers a manual authorization code to an awaiting sign-in process, and cancel stops an active install, update, or login job.
      * @enum {string}
@@ -2895,6 +2912,115 @@ export interface components {
     InternalIMChannelWakeRequest: {
       room_id: components["schemas"]["Id"];
     };
+    /** @enum {string} */
+    WeChatBotMode: "open" | "allowlist" | "disabled";
+    WeChatBotGroupPolicy: {
+      enabled?: boolean;
+      requireMention?: boolean;
+      groupPolicy?: components["schemas"]["WeChatBotMode"];
+      allowFrom?: string[];
+    };
+    /** @description Native wake policy. A wildcard group can supply default overrides. */
+    WeChatBotWakePolicy: {
+      dmPolicy: components["schemas"]["WeChatBotMode"];
+      allowFrom: string[];
+      groupPolicy: components["schemas"]["WeChatBotMode"];
+      groupAllowFrom: string[];
+      groups: {
+        [key: string]: components["schemas"]["WeChatBotGroupPolicy"];
+      };
+    };
+    /** @description Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids. */
+    WeChatBotOwnerRequest: {
+      /** @enum {string} */
+      action:
+        | "status"
+        | "connect"
+        | "control"
+        | "policy"
+        | "directory"
+        | "avatars";
+      key?: string;
+      enabled?: boolean;
+      revision?: string;
+      policy?: components["schemas"]["WeChatBotWakePolicy"];
+      ids?: string[];
+      refresh?: boolean;
+    };
+    WeChatBotNodeOwnerRequest: {
+      /** @enum {string} */
+      kind: "owner";
+      tenant_id: string;
+      account_id: string;
+      human_id: string;
+      request: components["schemas"]["WeChatBotOwnerRequest"];
+    };
+    WeChatBotFile: {
+      name: string;
+      sha256: string;
+      /** @enum {string} */
+      delivery: "file" | "auto";
+    };
+    /** @description Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files. */
+    WeChatBotAgentRequest: {
+      /** @enum {string} */
+      action: "claim" | "archive" | "publish";
+      source_key?: string;
+      day?: string;
+      after?: string;
+      message_id?: string;
+      text?: string;
+      files?: components["schemas"]["WeChatBotFile"][];
+    };
+    WeChatBotNodeAgentRequest: {
+      /** @enum {string} */
+      kind: "agent";
+      tenant_id: string;
+      /** @description Authenticated runtime Agent management ID. */
+      agent_id: string;
+      room_id: string;
+      run_id: string;
+      message_ids: string[];
+      request: components["schemas"]["WeChatBotAgentRequest"];
+    };
+    WeChatBotNodeRequest:
+      | components["schemas"]["WeChatBotNodeOwnerRequest"]
+      | components["schemas"]["WeChatBotNodeAgentRequest"];
+    WeChatBotDirectoryItem: {
+      id: string;
+      name: string;
+      /** @enum {string} */
+      kind: "contact" | "group";
+    };
+    WeChatBotOwnerResponse: {
+      available: boolean;
+      connected?: boolean;
+      enabled?: boolean;
+      revision?: string;
+      policy?: components["schemas"]["WeChatBotWakePolicy"];
+      healthy?: boolean;
+      items?: components["schemas"]["WeChatBotDirectoryItem"][];
+      avatars?: {
+        [key: string]: string;
+      };
+    };
+    WeChatBotAgentResponse: {
+      /** @enum {string} */
+      status: "none" | "claimed" | "published" | "archive";
+      source_key?: string;
+      message_id?: string;
+      event?: {
+        [key: string]: unknown;
+      };
+      published_message_id?: string;
+      records?: {
+        [key: string]: unknown;
+      }[];
+      next?: string;
+    };
+    WeChatBotNodeResponse:
+      | components["schemas"]["WeChatBotOwnerResponse"]
+      | components["schemas"]["WeChatBotAgentResponse"];
     /**
      * @description Network IM channel provider identifier.
      * @enum {string}
@@ -3033,6 +3159,24 @@ export interface components {
     };
     /** @description Uploaded content exceeds the configured V0 limit. */
     PayloadTooLarge: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/json": components["schemas"]["ErrorResponse"];
+      };
+    };
+    /** @description An unexpected server error occurred. */
+    InternalError: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/json": components["schemas"]["ErrorResponse"];
+      };
+    };
+    /** @description The authenticated principal cannot perform this action in the Tenant or Run. */
+    Forbidden: {
       headers: {
         [name: string]: unknown;
       };
@@ -4789,6 +4933,37 @@ export interface operations {
       400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
       413: components["responses"]["PayloadTooLarge"];
+    };
+  };
+  handleWeChatBot: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WeChatBotNodeRequest"];
+      };
+    };
+    responses: {
+      /** @description WeChat Bot command result. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WeChatBotNodeResponse"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
+      413: components["responses"]["PayloadTooLarge"];
+      503: components["responses"]["ServiceUnavailable"];
+      default: components["responses"]["InternalError"];
     };
   };
   startNodeIMChannelPairing: {

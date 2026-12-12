@@ -73,6 +73,12 @@ export const computersMessages = defineMessages("computers", {
   descriptionClaude: "Anthropic's coding agent",
   descriptionCodex: "OpenAI's coding agent",
   descriptionPi: "Open-source coding agent",
+  descriptionFreeHand: "Microsoft's open-source coding agent",
+  unsupportedWindows: "Not supported on Windows",
+  freehandManagedLogin:
+    "Sign in to FreeHand separately for Linger. Your standalone FreeHand account stays unchanged.",
+  freehandManagedSetupRequired:
+    "FreeHand setup requires a connected Computer. Open Computers in your workspace and reconnect this Computer, then try again.",
   descriptionAntigravity: "Google's coding agent",
   statusSignInRequired: "Sign-in required",
   statusCouldNotCheck: "Could not check",

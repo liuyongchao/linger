@@ -73,6 +73,7 @@ export function ChannelCard({
   expanded,
   icon,
   notice,
+  opensPage = false,
   onToggle,
   onToggleExpanded,
   statusLabel,
@@ -80,6 +81,7 @@ export function ChannelCard({
   statusTone = "neutral",
   subtitle,
   switchDisabled = false,
+  switchHint,
   switchLabel,
   title,
 }: {
@@ -90,6 +92,7 @@ export function ChannelCard({
   expanded: boolean;
   icon: ReactNode;
   notice?: ReactNode;
+  opensPage?: boolean;
   onToggle: () => void;
   onToggleExpanded: () => void;
   statusLabel?: string;
@@ -97,12 +100,14 @@ export function ChannelCard({
   statusTone?: ChannelStatusTone;
   subtitle?: string;
   switchDisabled?: boolean;
+  switchHint?: string;
   switchLabel: string;
   title: string;
 }) {
   const bodyId = useId();
   const canExpand = collapsible ?? enabled;
-  const showBody = canExpand && expanded;
+  const showBody = canExpand && !opensPage && expanded;
+  const hintId = useId();
 
   const heading = (
     <>
@@ -132,8 +137,8 @@ export function ChannelCard({
       <div className="flex min-h-14 items-center gap-3 px-4 py-3">
         {canExpand ? (
           <button
-            aria-controls={bodyId}
-            aria-expanded={showBody}
+            aria-controls={opensPage ? undefined : bodyId}
+            aria-expanded={opensPage ? undefined : showBody}
             className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={onToggleExpanded}
             type="button"
@@ -156,6 +161,8 @@ export function ChannelCard({
 
         <input
           aria-label={switchLabel}
+          aria-describedby={switchHint ? hintId : undefined}
+          title={switchHint}
           checked={enabled}
           className="agent-connector-switch"
           disabled={switchDisabled}
@@ -164,7 +171,12 @@ export function ChannelCard({
           type="checkbox"
         />
 
-        {canExpand ? (
+        {switchHint ? (
+          <span className="sr-only" id={hintId}>
+            {switchHint}
+          </span>
+        ) : null}
+        {canExpand && !opensPage ? (
           <button
             aria-controls={bodyId}
             aria-expanded={showBody}

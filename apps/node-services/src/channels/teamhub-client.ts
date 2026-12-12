@@ -55,6 +55,8 @@ export function isRetryableTeamHubStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
+export class DispatchRejected extends Error {}
+
 export interface ChannelsTeamHubClient {
   listEnabledBindings(): Promise<
     readonly InternalIMChannelBinding[] | undefined
@@ -133,6 +135,51 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
     this.#baseUrl = options.baseUrl;
     this.#credential = options.credential;
     this.#fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async dispatchWeChatBot(
+    request: components["schemas"]["WeChatBotInternalRequest"],
+    signal: AbortSignal,
+  ): Promise<components["schemas"]["WeChatBotInternalResponse"] | undefined> {
+    const response = await this.#request(
+      "/internal/v1/channels/wechat-bot",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        redirect: "error",
+        body: JSON.stringify(request),
+        signal,
+      },
+      90_000,
+    );
+    if (!response) throw new Error("TeamHub unavailable");
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (request.action === "post" && response.status === 409) return;
+      // Older TeamHub releases reject the optional completion lookup. Keep
+      // awaiting an explicit Skill receipt during a rolling upgrade.
+      if (request.action === "resolve" && response.status === 400) return;
+      if (!isRetryableTeamHubStatus(response.status))
+        throw new DispatchRejected();
+      throw new Error("TeamHub rejected WeChat Bot dispatch");
+    }
+    const bytes = await readBoundedBytes(response, 34 * 1024 * 1024);
+    if (bytes) {
+      try {
+        const result = JSON.parse(
+          new TextDecoder().decode(bytes),
+        ) as components["schemas"]["WeChatBotInternalResponse"];
+        if (
+          result &&
+          typeof result.message_id === "string" &&
+          result.message_id
+        )
+          return result;
+      } catch {
+        throw new DispatchRejected();
+      }
+    }
+    throw new DispatchRejected();
   }
 
   async listEnabledBindings(): Promise<
@@ -415,7 +462,9 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
       return await this.#fetchImpl(new URL(path, this.#baseUrl), {
         ...init,
         headers,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: init.signal
+          ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
     } catch {
       return undefined;

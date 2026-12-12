@@ -476,6 +476,15 @@ func (s *gatewayStream) Send(ctx context.Context, event protocol.Event) error {
 			CommandID: event.CommandID, RunnerID: s.hello.RunnerID,
 			ConnectionEpoch: event.ConnectionEpoch, ObservedCount: payload.Count,
 		}
+	case event.Type == protocol.EventRunnerActiveOperations:
+		var operations []wire.ActiveOperation
+		if err := json.Unmarshal(event.Payload, &operations); err != nil {
+			return fmt.Errorf("decode active Operation inventory: %w", err)
+		}
+		value = wire.RunnerActiveOperations{
+			Type: wire.TypeRunnerActiveOperations, ProtocolVersion: protocol.Version,
+			RunnerID: event.RunnerID, ConnectionEpoch: event.ConnectionEpoch, ActiveOperations: operations,
+		}
 	case event.Type == protocol.EventRuntimeDiagnostics:
 		var diagnostics []wire.RuntimeDiagnostic
 		if err := json.Unmarshal(event.Payload, &diagnostics); err != nil {

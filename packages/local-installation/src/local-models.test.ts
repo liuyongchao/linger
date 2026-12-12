@@ -143,10 +143,7 @@ async function fixture(
         };
       }
       if (args[1] === "prepare") {
-        const modelId = args.find(
-          (arg, index) =>
-            index > 1 && !arg.startsWith("-") && arg.includes(":"),
-        );
+        const modelId = args.at(-1);
         options?.onOutput?.(
           `${JSON.stringify({
             schema: "linger.localmodels-prepare/v1",

@@ -650,6 +650,7 @@ export const modelSourceRuntimeLabels: Record<
   string
 > = {
   antigravity: "Antigravity",
+  freehand: "FreeHand",
   claude: "Claude Code",
   codex: "Codex",
   pi: "Pi",

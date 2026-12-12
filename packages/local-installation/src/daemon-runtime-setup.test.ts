@@ -1,11 +1,66 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { InstallerEvent } from "./events.js";
 import {
   DAEMON_RUNTIME_SETUP_SCHEMA,
   installRuntimeWithDaemon,
+  spawnDaemonRuntimeLogin,
 } from "./daemon-runtime-setup.js";
 
 describe("installRuntimeWithDaemon", () => {
+  it("delegates FreeHand installation to the daemon without a localmodels kit", async () => {
+    const run = vi.fn(async (_executable, args, options) => {
+      expect(args).toEqual([
+        "runtime-setup",
+        "install",
+        "--runtime",
+        "freehand",
+        "--harness-root",
+        "/managed/runtime/harness",
+        "--jsonl",
+      ]);
+      options?.onStdout?.(
+        JSON.stringify({
+          schema: DAEMON_RUNTIME_SETUP_SCHEMA,
+          event: "result",
+          installed: true,
+          authenticated: false,
+          executable: "/managed/freehand",
+          version: "0.1.5",
+        }) + "\n",
+      );
+      return { code: 0, stdout: "", stderr: "" };
+    });
+    expect(
+      await installRuntimeWithDaemon({
+        runtime: "freehand",
+        platform: "linux",
+        daemonExecutable: "/daemon",
+        harnessRoot: "/managed/runtime/harness",
+        run,
+      }),
+    ).toMatchObject({
+      installed: true,
+      authenticated: false,
+      version: "0.1.5",
+    });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Windows FreeHand install and login before invoking the daemon", async () => {
+    const run = vi.fn();
+    await expect(
+      installRuntimeWithDaemon({
+        runtime: "freehand",
+        platform: "win32",
+        harnessRoot: "C:\\managed",
+        run,
+      }),
+    ).rejects.toMatchObject({ code: "RUNTIME_PLATFORM_UNSUPPORTED" });
+    expect(() =>
+      spawnDaemonRuntimeLogin({ runtime: "freehand", platform: "win32" }),
+    ).toThrow("FreeHand is not supported on Windows.");
+    expect(run).not.toHaveBeenCalled();
+  });
   it("delegates install to daemon runtime-setup and streams byte progress", async () => {
     const events: InstallerEvent[] = [];
     const seenArgs: string[][] = [];

@@ -35,6 +35,7 @@ export class AgentRunnerConnectionReconciliation {
   readonly #onReady: AgentRunnerReconciliationOptions["onReady"];
   readonly #pending = new Map<string, AgentRunnerCommand>();
   #reconcileAgain = false;
+  #started = false;
 
   constructor(options: AgentRunnerReconciliationOptions) {
     this.#computerId = options.computerId;
@@ -49,9 +50,14 @@ export class AgentRunnerConnectionReconciliation {
     placements: readonly AgentRunnerPlacement[],
     reported: readonly AgentRunnerSnapshot[],
   ): Promise<void> {
+    this.#started = true;
     this.#desiredState.reconnect(this.#computerId, placements, reported);
     await this.#dispatch(this.#snapshotCommands());
     if (this.#pending.size === 0) await this.#onReady();
+  }
+
+  get ready(): boolean {
+    return this.#started && this.#pending.size === 0 && !this.#reconcileAgain;
   }
 
   async apply(record: AgentRunnerDesiredRecord): Promise<void> {

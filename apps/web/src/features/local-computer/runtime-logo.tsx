@@ -1,6 +1,7 @@
 import type { TeamHubLocalRuntimeType } from "@/features/teamhub/teamhub-types";
 import { cn } from "@/lib/cn";
 
+import freehandLogo from "./runtime-logos/freehand.svg";
 import antigravityLogo from "./runtime-logos/antigravity.svg";
 import claudeLogo from "./runtime-logos/claude.svg";
 import codexLogo from "./runtime-logos/codex.svg";
@@ -8,6 +9,7 @@ import piLogo from "./runtime-logos/pi.svg";
 
 const logos: Record<TeamHubLocalRuntimeType, string> = {
   antigravity: antigravityLogo,
+  freehand: freehandLogo,
   claude: claudeLogo,
   codex: codexLogo,
   pi: piLogo,

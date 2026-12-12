@@ -1,0 +1,141 @@
+package imchannel
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentcredential"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/artifact"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/collaboration"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/document"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/roomagent"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/store"
+	node "github.com/simplexai-labs/linger/contracts-go/nodeservicesinternal"
+	"github.com/simplexai-labs/linger/contracts-go/teamhubagentapi"
+	httpapi "github.com/simplexai-labs/linger/contracts-go/teamhubpublic"
+)
+
+// WeChatBot connects one operator-provisioned Direct Room to Channels. Pairing
+// sessions and isolated Another Me channel Rooms use the separate IM service.
+type WeChatBot struct {
+	queries   *store.Queries
+	collab    *collaboration.Service
+	documents *document.Service
+	objects   artifact.ObjectStore
+	client    *node.ClientWithResponses
+}
+
+// NewWeChatBot uses the internal Channels endpoint and never follows a redirect
+// carrying the operator's key or an Agent's response.
+func NewWeChatBot(queries *store.Queries, collab *collaboration.Service, docs *document.Service, objects artifact.ObjectStore, baseURL, token string) (*WeChatBot, error) {
+	bot := &WeChatBot{queries: queries, collab: collab, documents: docs, objects: objects}
+	if baseURL == "" || token == "" {
+		return bot, nil
+	}
+	client, err := roomagent.NewAgentManagementClient(baseURL, token, &http.Client{
+		Timeout:       nodePairingTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	})
+	if err != nil {
+		return nil, err
+	}
+	bot.client = client
+	return bot, nil
+}
+
+// Manage forwards only session-derived identity, without cookies. Channels
+// matches the complete owner tuple to the server's provisioned account.
+func (b *WeChatBot) Manage(ctx context.Context, tenantID, accountID, humanID string, request node.WeChatBotOwnerRequest) (httpapi.WeChatBotOwnerResponse, error) {
+	var out httpapi.WeChatBotOwnerResponse
+	if tenantID == "" || accountID == "" || humanID == "" {
+		return out, ErrForbidden
+	}
+	if (request.Action == "connect") != (request.Key != nil) {
+		return out, ErrInvalid
+	}
+	var body node.WeChatBotNodeRequest
+	if err := body.FromWeChatBotNodeOwnerRequest(node.WeChatBotNodeOwnerRequest{
+		Kind: "owner", TenantId: tenantID, AccountId: accountID, HumanId: humanID, Request: request,
+	}); err != nil {
+		return out, ErrInvalid
+	}
+	err := b.command(ctx, body, &out)
+	if request.Action == "status" && (errors.Is(err, ErrUnavailable) || errors.Is(err, ErrForbidden)) {
+		return httpapi.WeChatBotOwnerResponse{}, nil
+	}
+	return out, err
+}
+
+// Use authorizes a currently running Room Run and supplies its real input
+// Messages. A Run selector or source key supplied by a Skill grants no access.
+func (b *WeChatBot) Use(ctx context.Context, principal agentcredential.Principal, roomID, runID string, request node.WeChatBotAgentRequest) (teamhubagentapi.WeChatBotAgentResponse, error) {
+	var out teamhubagentapi.WeChatBotAgentResponse
+	messageIDs, err := b.queries.ListWeChatBotRunSources(ctx, store.ListWeChatBotRunSourcesParams{
+		TenantID: principal.TenantID, AgentActorID: principal.AgentActorID, RuntimeAgentID: principal.AgentID,
+		RoomID: roomID, RunID: runID, RequireRunning: true,
+	})
+	if err != nil {
+		return out, err
+	}
+	if len(messageIDs) == 0 {
+		return out, ErrForbidden
+	}
+	var body node.WeChatBotNodeRequest
+	if err := body.FromWeChatBotNodeAgentRequest(node.WeChatBotNodeAgentRequest{
+		Kind: "agent", TenantId: principal.TenantID, AgentId: principal.AgentID, RoomId: roomID,
+		RunId: runID, MessageIds: messageIDs, Request: request,
+	}); err != nil {
+		return out, ErrInvalid
+	}
+	err = b.command(ctx, body, &out)
+	if err == nil && out.Status == "" {
+		return out, ErrNodeServicesError
+	}
+	return out, err
+}
+
+func (b *WeChatBot) command(ctx context.Context, body node.WeChatBotNodeRequest, out any) error {
+	if b.client == nil {
+		return ErrUnavailable
+	}
+	resp, err := b.client.HandleWeChatBot(ctx, body)
+	if err != nil {
+		return ErrNodeServicesError
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return ErrUnavailable
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return ErrInvalid
+	case http.StatusForbidden:
+		return ErrForbidden
+	case http.StatusConflict:
+		return ErrConflict
+	default:
+		return ErrNodeServicesError
+	}
+	// Bound inline avatar batches and paginated history. UseNumber preserves
+	// integer Native identifiers in opaque event fields.
+	const limit = 4 << 20
+	reader := &io.LimitedReader{R: resp.Body, N: limit + 1}
+	decoder := json.NewDecoder(reader)
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil || !errors.Is(decoder.Decode(&struct{}{}), io.EOF) || reader.N == 0 {
+		return ErrNodeServicesError
+	}
+	if reply, ok := out.(*httpapi.WeChatBotOwnerResponse); ok && reply.Avatars != nil {
+		for _, data := range *reply.Avatars {
+			if !strings.HasPrefix(data, "data:image/png;base64,") && !strings.HasPrefix(data, "data:image/jpeg;base64,") && !strings.HasPrefix(data, "data:image/webp;base64,") {
+				return ErrNodeServicesError
+			}
+		}
+	}
+	return nil
+}

@@ -130,6 +130,8 @@ type Executor struct {
 	Logger          *slog.Logger
 	TempBase        string
 	RuntimeHomeRoot string
+	// FreeHandAccountHome is the managed provider account, separate from scope leases.
+	FreeHandAccountHome string
 	// CodexModelSessionHome is the model session's Codex home, one more source
 	// of a models cache for a Context's new home.
 	CodexModelSessionHome string
@@ -429,6 +431,29 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 		}
 	}
 	var runtimeHome *localworkspace.RuntimeHome
+	if spec.Provider == "freehand" {
+		if runtime.GOOS == "windows" || !filepath.IsAbs(e.FreeHandAccountHome) {
+			if operationTemp != nil {
+				_ = operationTemp.Close()
+			}
+			return nil, errors.New("FreeHand requires a managed account on macOS or Linux")
+		}
+		freehandHome, err := localworkspace.PrepareFreeHandRuntimeHome(ctx, e.RuntimeHomeRoot, localworkspace.RuntimeHomeIdentity{
+			TenantID: spec.TenantID, OwnerActorID: spec.OwnerActorID, AgentID: spec.AgentID,
+			ScopeID: spec.ScopeID, ProviderType: spec.Provider,
+		})
+		if err != nil {
+			if operationTemp != nil {
+				_ = operationTemp.Close()
+			}
+			return nil, err
+		}
+		runtimeHome = freehandHome
+		if environment == nil {
+			environment = map[string]string{}
+		}
+		environment["FREEHAND_HOME"] = e.FreeHandAccountHome
+	}
 	if e.RuntimeHomeRoot != "" && spec.Provider == "codex" {
 		sharedHome, err := localworkspace.CodexSourceHome(environment)
 		if err != nil {
@@ -756,7 +781,7 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 			}
 		}
 		emittedResponseText := false
-		nativeRunStarted := spec.OperationKind == "run.start" && (spec.Provider == "codex" || spec.Provider == "claude" || spec.Provider == "pi" || spec.Provider == "antigravity")
+		nativeRunStarted := spec.OperationKind == "run.start" && native.Supports(spec.Provider)
 		projection := eventProjection{
 			operationID:                   spec.TaskID,
 			canYield:                      spec.OperationKind == "run.start",

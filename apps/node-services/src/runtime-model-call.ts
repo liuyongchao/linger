@@ -45,7 +45,12 @@ export const modelCallEfforts: readonly ModelCallEffort[] = [
   "high",
 ];
 
-export type LocalRuntimeType = "codex" | "claude" | "pi" | "antigravity";
+export type LocalRuntimeType =
+  | "codex"
+  | "claude"
+  | "pi"
+  | "antigravity"
+  | "freehand";
 
 export interface ModelOwner {
   readonly tenantId: string;
@@ -963,6 +968,7 @@ function resolveTarget(
     const fallback = preferred === "claude" ? "codex" : "claude";
     runtimeType =
       preferred !== "pi" &&
+      preferred !== "freehand" &&
       !gateway.supportsModelInvoke(placement.computerId, preferred) &&
       gateway.supportsModelInvoke(placement.computerId, fallback)
         ? fallback
@@ -2039,6 +2045,7 @@ function isPlacementItem(item: unknown): item is AnotherMePlacement {
     (item.local_runtime_type === "codex" ||
       item.local_runtime_type === "claude" ||
       item.local_runtime_type === "pi" ||
-      item.local_runtime_type === "antigravity")
+      item.local_runtime_type === "antigravity" ||
+      item.local_runtime_type === "freehand")
   );
 }

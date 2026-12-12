@@ -2451,3 +2451,18 @@ describe("RunnerGateway model invocation", () => {
     }
   });
 });
+
+it("refuses FreeHand background calls without sending a model command", async () => {
+  const { gateway, peer, connection } = await connect();
+  try {
+    expect(gateway.supportsModelInvoke("runner-local", "freehand")).toBe(false);
+    const result = await gateway.invokeModel(
+      "runner-local",
+      request({ runtimeType: "freehand" }),
+    );
+    expect(result.outcome).toBe("unsupported");
+    expect(sentInvocations(peer)).toEqual([]);
+  } finally {
+    connection.disconnect();
+  }
+});

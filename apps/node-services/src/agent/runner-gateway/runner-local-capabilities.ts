@@ -27,6 +27,7 @@ import {
   FIRST_DOWNLOAD_SOURCE_COMPUTER_VERSION,
   FIRST_MODEL_SOURCE_COMPUTER_VERSION,
   FIRST_RUNTIME_SETUP_COMPUTER_VERSION,
+  FIRST_FREEHAND_COMPUTER_VERSION,
   isComputerVersionAtLeast,
   LocalBrowserConnectionError,
   LocalComputerCapabilityError,
@@ -425,6 +426,17 @@ export class RunnerLocalCapabilities {
         "Local Computer must be upgraded to use Antigravity as a model source",
       );
     }
+    if (
+      command.runtime === "freehand" &&
+      !isComputerVersionAtLeast(
+        connection.hello.daemon_version,
+        FIRST_FREEHAND_COMPUTER_VERSION,
+      )
+    ) {
+      throw new LocalComputerCapabilityError(
+        "Local Computer must be upgraded to use FreeHand",
+      );
+    }
     const timeoutMs =
       command.action === "apply"
         ? MODEL_SOURCE_APPLY_TIMEOUT_MS
@@ -612,6 +624,17 @@ export class RunnerLocalCapabilities {
     ) {
       throw new LocalComputerCapabilityError(
         "Local Computer must be upgraded to run one-click runtime setup",
+      );
+    }
+    if (
+      command.runtime === "freehand" &&
+      !isComputerVersionAtLeast(
+        connection.hello.daemon_version,
+        FIRST_FREEHAND_COMPUTER_VERSION,
+      )
+    ) {
+      throw new LocalComputerCapabilityError(
+        "Local Computer must be upgraded to set up FreeHand",
       );
     }
     const commandId = this.context.createId();

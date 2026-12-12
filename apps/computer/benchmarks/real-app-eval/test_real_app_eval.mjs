@@ -982,10 +982,10 @@ test("product_chain exports genuine prompt bundle, parses NDJSON + time-windowed
       "computer-daemon.log",
     ),
   );
-  assert.ok(
-    resolveLocalDaemonLogPath("linux", {
-      XDG_CONFIG_HOME: "/tmp/xdg",
-    }).startsWith("/tmp/xdg"),
+  const xdgHome = path.join(os.tmpdir(), "xdg");
+  assert.equal(
+    resolveLocalDaemonLogPath("linux", { XDG_CONFIG_HOME: xdgHome }),
+    path.join(xdgHome, "Linger", "logs", "computer-daemon.log"),
   );
 
   // Concurrent loadRealPromptBundle deduplicates Promise and materializes bootstrap skills

@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   CapabilityBrowserConnect,
@@ -40,7 +41,8 @@ const connect = async (
 ) => {
   const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
   const sent: AgentToDaemonEnvelope[] = [];
-  const connection = await gateway.acceptConnection(
+  const connection = await acceptNegotiatedConnection(
+    gateway,
     {
       runnerId: "computer-local",
       credentialGeneration: 0,

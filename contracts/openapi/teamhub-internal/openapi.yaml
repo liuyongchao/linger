@@ -1126,6 +1126,39 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+  /internal/v1/channels/wechat-bot:
+    post:
+      operationId: dispatchInternalWeChatBot
+      summary: Post input or verify an exact Agent reply for the provisioned WeChat Bot.
+      security:
+        - agentServiceToTeamHubBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotInternalRequest
+      responses:
+        "200":
+          description: WeChat Bot command result.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotInternalResponse
+        "400":
+          $ref: ../components/common.yaml#/components/responses/BadRequest
+        "401":
+          $ref: ../components/common.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: ../components/common.yaml#/components/responses/Forbidden
+        "409":
+          $ref: ../components/common.yaml#/components/responses/Conflict
+        "413":
+          $ref: ../components/common.yaml#/components/responses/PayloadTooLarge
+        "503":
+          $ref: ../components/common.yaml#/components/responses/ServiceUnavailable
+        default:
+          $ref: ../components/common.yaml#/components/responses/InternalError
   /internal/v1/channels/bindings:
     get:
       operationId: listInternalIMChannelBindings

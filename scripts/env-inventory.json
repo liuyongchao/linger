@@ -13,6 +13,11 @@
     "LIVEKIT_RTC_BIND_ADDRESS": "docker compose host-address interpolation of the LiveKit media ports in the root docker-compose.yml"
   },
   "unlisted": {
+    "wechatBot": {
+      "owner": "docs",
+      "description": "Optional operator-supplied Native WeChat Bot binding file for the Channels role. See apps/node-services/src/channels/wechat-bot/README.md.",
+      "names": ["LINGER_WECHAT_BOT_CONFIG_FILE"]
+    },
     "agent": {
       "owner": "docs",
       "description": "Logging configuration read by the agent role. Code defaults apply, so it is not listed in .env.example.",
@@ -213,6 +218,26 @@
         "RELAY_PUSH_SEAL_KEY",
         "RELAY_PUSH_EXPO_ACCESS_TOKEN",
         "RELAY_PUSH_EXPO_URL"
+      ]
+    },
+    "freehand": {
+      "owner": "apps/computer/AGENTS.md",
+      "description": "Managed FreeHand runtime, installer isolation, and private permission hook environment. FreeHand is supported on macOS and Linux only.",
+      "names": [
+        "LINGER_FREEHAND_PATH",
+        "FREEHAND_HOME",
+        "LINGER_FREEHAND_HOOK",
+        "FREEHAND_INSTALL_SPEC",
+        "UV_UNMANAGED_INSTALL",
+        "UV_NO_CONFIG",
+        "UV_PYTHON_BIN_DIR",
+        "UV_NO_MODIFY_PATH",
+        "UV_TOOL_DIR",
+        "UV_TOOL_BIN_DIR",
+        "UV_PYTHON_INSTALL_DIR",
+        "UV_CACHE_DIR",
+        "UV_PYTHON_PREFERENCE",
+        "XDG_BIN_HOME"
       ]
     }
   }

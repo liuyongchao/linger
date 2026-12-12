@@ -168,6 +168,7 @@ type Daemon struct {
 	// antigravityModelSource holds whether the current Agent Service declared
 	// serviceFeatureAntigravityModelSource in its welcome.
 	antigravityModelSource atomic.Bool
+	freehandRuntime        atomic.Bool
 	// localModelsDiagnostics holds whether the current Agent Service declared
 	// serviceFeatureLocalModelsDiagnostics in its welcome.
 	localModelsDiagnostics atomic.Bool
@@ -221,13 +222,14 @@ type Daemon struct {
 	prestartRuntimeStages   atomic.Bool
 	// modelInvokeOutcomes holds whether the current Agent Service declared
 	// serviceFeatureModelInvokeOutcomes in its welcome.
-	modelInvokeOutcomes atomic.Bool
-	welcomeSeen         bool
-	prewarmOnce         sync.Once
-	welcomedAt          time.Time
-	daemonID            string
-	activeMu            sync.Mutex
-	admissionMu         sync.Mutex
+	modelInvokeOutcomes     atomic.Bool
+	welcomeSeen             bool
+	helloFreehandOperations json.RawMessage
+	prewarmOnce             sync.Once
+	welcomedAt              time.Time
+	daemonID                string
+	activeMu                sync.Mutex
+	admissionMu             sync.Mutex
 	// localModelUnavailable holds whether the current Agent Service declared
 	// serviceFeatureLocalModelUnavailable in its welcome.
 	localModelUnavailable atomic.Bool

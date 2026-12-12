@@ -45,7 +45,7 @@ export function isMainModule(url: string): boolean {
 }
 
 /** Relative configuration paths are relative to the repository root. */
-function resolveConfiguredPath(value: string): string {
+export function resolveConfiguredPath(value: string): string {
   return path.resolve(repositoryRoot, value);
 }
 

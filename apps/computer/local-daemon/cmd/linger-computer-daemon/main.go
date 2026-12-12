@@ -76,6 +76,9 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == "stop-hook" {
 		os.Exit(permission.CodexRunStopHook(os.Stdin, os.Stdout, os.Stderr, os.Args[2]))
 	}
+	if len(os.Args) == 3 && os.Args[1] == "freehand-hook" {
+		os.Exit(native.FreeHandRunHook(os.Stdin, os.Stderr, os.Args[2]))
+	}
 	// Antigravity runs this for managed PreInvocation, PreToolUse, and Stop hooks.
 	if len(os.Args) == 3 && os.Args[1] == "antigravity-hook" {
 		os.Exit(native.AntigravityRunHook(os.Stdin, os.Stdout, os.Stderr, os.Args[2]))
@@ -310,15 +313,16 @@ func run(args []string) (resultErr error) {
 			pinnedVersions = activeTool.PinnedRuntimeVersions()
 		}
 		return provider.DiscoveryOptions{
-			ConfiguredPaths:  configuredPaths,
-			ManagedPaths:     managedPaths,
-			BundledPaths:     bundledPaths,
-			PinnedVersions:   pinnedVersions,
-			Runtimes:         computer.EnabledRuntimes,
-			PreferredRuntime: computer.PreferredRuntime,
-			RuntimeHomeRoot:  filepath.Join(computer.StateDirectory, "runtime-homes"),
-			TempBase:         operationTempBase,
-			Environment:      currentProviderEnvironment(),
+			ConfiguredPaths:     configuredPaths,
+			ManagedPaths:        managedPaths,
+			BundledPaths:        bundledPaths,
+			PinnedVersions:      pinnedVersions,
+			FreeHandAccountHome: localworkspace.FreeHandAccountHome(localmodels.HarnessRoot(localModelsStateDir)),
+			Runtimes:            computer.EnabledRuntimes,
+			PreferredRuntime:    computer.PreferredRuntime,
+			RuntimeHomeRoot:     filepath.Join(computer.StateDirectory, "runtime-homes"),
+			TempBase:            operationTempBase,
+			Environment:         currentProviderEnvironment(),
 		}
 	}
 	shapeDiscovered := func(result provider.DiscoveryResult) provider.DiscoveryResult {
@@ -669,6 +673,7 @@ func run(args []string) (resultErr error) {
 		Executor: provider.Executor{
 			TempBase: operationTempBase, RuntimeHomeRoot: filepath.Join(computer.StateDirectory, "runtime-homes"),
 			CodexModelSessionHome: codexModelSessions.Home(),
+			FreeHandAccountHome:   localworkspace.FreeHandAccountHome(localmodels.HarnessRoot(localModelsStateDir)),
 			PiMCPExtension:        piExtension,
 			WindowsGitBashPath:    resolvedGitBashPath,
 			WindowsGitBashEnabled: windowsGitBashEnabled,

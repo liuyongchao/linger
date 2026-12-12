@@ -106,6 +106,18 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `voice` (voice features), `imchannel` (network IM channel bindings, sealed
   credentials via `secretbox`, interactive pairing, and inbound/outbound Another
   Me routing), and the older feature packages.
+- The optional WeChat Bot uses `imchannel.WeChatBot` separately from the
+  pairing flow. TeamHub forwards the Human session identity to Channels for
+  management. Agent commands require a live Room Run whose inputs identify
+  the owner's Messages. Channels owns the Native account, policy and job
+  state. Internal callbacks must match that provisioned Direct Room and job.
+  Pausing intake preserves accepted work. Delivery may outlive the Run, but
+  requires its exact reply, source, text and immutable file versions.
+  Without a Skill receipt, resolve only a successful foreground Run with a
+  single input and a unique final timeline message. Recheck that provenance
+  before delivering an unquoted reply, including on recovery. The
+  aggregate attachment limit is 24 MiB. A retry reuses the original input
+  and forward idempotency keys.
 - `internal/store/queries`: sqlc SQL sources; generated files live in `internal/store`.
 - `internal/skill`: parses Skill Packages, resolves effective Skill sets, and
   reconciles the repository-level built-in Skill catalog into TeamHub.
@@ -578,6 +590,12 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `TerminateComputerModelWork` before forwarding). `sanitizeLocalModelsSnapshot`
   and `localModelsView` validate and scrub `engine_update` diagnostics and strip
   non-owner error details/paths.
+- FreeHand is an additive Local Runtime placement and managed setup choice.
+  Its diagnostic inventory uses the configured model or `freehand-default`
+  without inferring model capabilities. Computer 0.80.0 and the negotiated
+  `freehand_runtime` service feature own availability; Windows is unsupported.
+  Existing placements retain their runtime and data. Migration 00926 extends
+  the placement constraint without rewriting migration history.
 - A Computer's model source lives on the Computer
   (`internal/app/handlers_model_source.go`); TeamHub never stores a BYOK key.
   On direct-Pi Computers (`ModelSourceStatus.direct_pi == true`), BYOK and

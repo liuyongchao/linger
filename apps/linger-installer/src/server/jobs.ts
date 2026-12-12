@@ -531,7 +531,7 @@ export class JobManager {
         }
         if (
           details.code === "RUNTIME_AUTH_REQUIRED" &&
-          ["codex", "claude", "pi", "antigravity"].includes(
+          ["codex", "claude", "pi", "antigravity", "freehand"].includes(
             String(details.runtime),
           ) &&
           typeof details.loginCommand === "string"
@@ -541,7 +541,8 @@ export class JobManager {
               | "codex"
               | "claude"
               | "pi"
-              | "antigravity",
+              | "antigravity"
+              | "freehand",
             loginCommand: this.redact(record.input, details.loginCommand),
             ...(typeof details.loginInstructions === "string"
               ? {

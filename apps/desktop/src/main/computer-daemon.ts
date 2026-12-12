@@ -203,6 +203,7 @@ export const RUNTIME_PATHS = {
   claude: "LINGER_CLAUDE_PATH",
   pi: "LINGER_PI_PATH",
   antigravity: "LINGER_ANTIGRAVITY_PATH",
+  freehand: "LINGER_FREEHAND_PATH",
 } as const;
 
 // The daemon's environment: the app's, with the runtime the local server's

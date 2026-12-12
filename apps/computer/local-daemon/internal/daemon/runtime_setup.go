@@ -72,6 +72,8 @@ func (d *Daemon) handleRuntimeSetupCommand(ctx context.Context, stream transport
 		return sendFailed("RUNTIME_SETUP_FORBIDDEN", "This Computer does not belong to the owner", false)
 	case !expiresAt.After(time.Now()):
 		return sendFailed("RUNTIME_SETUP_TIMEOUT", "The runtime setup request expired; try again", true)
+	case request.Runtime == "freehand" && !d.freehandRuntime.Load():
+		return sendFailed("RUNTIME_SETUP_UNSUPPORTED", "FreeHand was not negotiated on this connection", false)
 	case !d.runtimeEnabled(request.Runtime):
 		return sendFailed("RUNTIME_NOT_ENABLED", "This AI runtime is not enabled on this Computer", false)
 	case d.runtimeSetup == nil:

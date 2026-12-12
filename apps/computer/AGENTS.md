@@ -523,6 +523,63 @@
 
 ## Unified Runtime Setup
 
+- FreeHand uses the official v0.1.5 ACP executable on macOS/Linux. Windows
+  install, login, probing and execution refuse before spawning; no WSL bridge
+  is used. The optional unsupported runtime does not affect other runtimes.
+  `freehand_runtime` is negotiated only with Computer 0.80.0 or newer; initial
+  hello omits FreeHand active operations and retains their exact snapshot.
+  A negotiated welcome sends that snapshot once as `runner.active_operations`
+  before replaying retained events. Legacy connections keep those events in the
+  ledger without sending unsupported runtime enums. This adds no network round
+  trip or file walk to the user-message path. All initial hello snapshots omit
+  FreeHand enum values for older Agent Services.
+- FreeHand's separately authenticated account home is
+  `<harness-root>/freehand-account`, shared by the Computer's provider sessions.
+  Installation, browser login, configuration probes and execution resolve the
+  same harness root. Standalone FreeHand credentials are never copied. Existing
+  tenant/owner/Agent/scope Runtime homes retain their leases and session bindings;
+  a resume must match its owned session ID, canonical cwd and configuration /
+  static-context digest. The account home is not a filesystem sandbox.
+- FreeHand runs one supervised process per Operation, suppresses ACP load
+  replay, and has no live steering, native compaction, exported history,
+  background model invocation or token accounting. Busy messages stay queued.
+  Startup deadlines terminate blocked ACP writes. Operation cancellation and
+  budget expiry allow three seconds for graceful exit, then close stdin and
+  terminate the owned process even when it has stopped reading requests.
+  FreeHand creates separate Bash and MCP worker process groups. After any
+  prompt attempt, cleanup requires a correlated terminal reply and graceful
+  ACP process exit, even if its original process group is empty. An uncertain
+  shutdown retains its temporary files and blocks further
+  FreeHand admission in the Daemon; other runtimes remain available. Recovery
+  requires checking any surviving commands before restarting the Daemon, since
+  restart clears the admission hold without proving those commands stopped.
+  The truthful `freehand-default` model uses the managed account configuration;
+  there is no invented model catalog or ACP reasoning selector. Configuration
+  readiness supports OpenAI ChatGPT/API, Anthropic API and custom endpoints;
+  unverified gateway, Google or Copilot configurations remain unavailable.
+- FreeHand's sole built-in execution tool is bash. Its managed `pre_bash` hook
+  calls `linger-computer-daemon freehand-hook` through an operation-private
+  loopback endpoint, validates the active session/cwd and applies the existing
+  shell-text and permission reviewer rules. Missing, expired, cancelled and
+  denied reviews fail closed; the upstream hook limit is 120 seconds. MCP
+  calls retain the existing managed relay authorization. When the sponsor's
+  model runtime cannot provide automatic permission judgment, TeamHub's existing
+  exact-action human approval fallback applies. It never becomes automatic allow.
+- The shared FreeHand config holds only account settings, owned-project trust
+  and the stable hook. Writes use the upstream `config.lock` flock; official
+  `auth.lock` serializes credential refresh without an execution-wide account
+  lock. Agent Skills remain in the Context's `.agents/skills`; resolved static
+  instructions enter the first ACP user prompt, since ACP exposes no system
+  role. They must not be described as system-role enforcement. A changed Skill
+  or static context requires a fresh owned session.
+- The existing structured old-kit `UnsupportedRuntime` installer fallback
+  runs the pinned official FreeHand installer/source into Linger-owned uv,
+  Python and tool directories. It does not publish a localmodels kit, modify
+  standalone runtime configuration, or deploy to NAS. The opt-in
+  `TestFreeHandOfficialProcess` uses `LINGER_TEST_FREEHAND_EXECUTABLE` and local
+  scripted Responses/MCP servers to prove stream, write, Skill delivery, resume,
+  permission denial, cancellation and process cleanup against the real release.
+
 - Both Desktop Setup / Linger Installer (`linger-computer-daemon runtime-setup install|login --jsonl`)
   and Web Settings → Computers (`execute` `runtime_setup` over Runner Gateway)
   run through one Go engine: `internal/runtimesetup` (`Manager`, `oauth_flows.go`)

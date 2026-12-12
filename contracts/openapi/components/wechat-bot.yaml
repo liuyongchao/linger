@@ -1,0 +1,221 @@
+components:
+  schemas:
+    WeChatBotMode:
+      type: string
+      enum: [open, allowlist, disabled]
+    WeChatBotGroupPolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        requireMention: { type: boolean }
+        groupPolicy: { $ref: "#/components/schemas/WeChatBotMode" }
+        allowFrom:
+          type: array
+          items: { type: string }
+    WeChatBotWakePolicy:
+      description: Native wake policy. A wildcard group can supply default overrides.
+      type: object
+      additionalProperties: false
+      required: [dmPolicy, allowFrom, groupPolicy, groupAllowFrom, groups]
+      properties:
+        dmPolicy: { $ref: "#/components/schemas/WeChatBotMode" }
+        allowFrom:
+          type: array
+          items: { type: string }
+        groupPolicy: { $ref: "#/components/schemas/WeChatBotMode" }
+        groupAllowFrom:
+          type: array
+          items: { type: string }
+        groups:
+          type: object
+          additionalProperties:
+            { $ref: "#/components/schemas/WeChatBotGroupPolicy" }
+    WeChatBotOwnerRequest:
+      description: Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [status, connect, control, policy, directory, avatars]
+        key: { type: string, writeOnly: true }
+        enabled: { type: boolean }
+        revision: { type: string }
+        policy: { $ref: "#/components/schemas/WeChatBotWakePolicy" }
+        ids:
+          type: array
+          maxItems: 16
+          items: { type: string }
+        refresh: { type: boolean }
+    WeChatBotDirectoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [contact, group] }
+    WeChatBotOwnerResponse:
+      type: object
+      additionalProperties: false
+      required: [available]
+      properties:
+        available: { type: boolean }
+        connected: { type: boolean }
+        enabled: { type: boolean }
+        revision: { type: string }
+        policy: { $ref: "#/components/schemas/WeChatBotWakePolicy" }
+        healthy: { type: boolean }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotDirectoryItem" }
+        avatars:
+          type: object
+          maxProperties: 16
+          additionalProperties:
+            type: string
+            pattern: "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$"
+    WeChatBotFile:
+      type: object
+      additionalProperties: false
+      required: [name, sha256, delivery]
+      properties:
+        name: { type: string }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        delivery: { type: string, enum: [file, auto] }
+    WeChatBotAgentRequest:
+      description: Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [claim, archive, publish] }
+        source_key: { type: string }
+        day: { type: string, pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+        after: { type: string }
+        message_id: { type: string }
+        text: { type: string }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotFile" }
+    WeChatBotAgentResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [none, claimed, published, archive] }
+        source_key: { type: string }
+        message_id: { type: string }
+        event:
+          type: object
+          additionalProperties: true
+        published_message_id: { type: string }
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        next: { type: string }
+    WeChatBotNodeOwnerRequest:
+      type: object
+      additionalProperties: false
+      required: [kind, tenant_id, account_id, human_id, request]
+      properties:
+        kind: { type: string, enum: [owner] }
+        tenant_id: { type: string }
+        account_id: { type: string }
+        human_id: { type: string }
+        request: { $ref: "#/components/schemas/WeChatBotOwnerRequest" }
+    WeChatBotNodeAgentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        [kind, tenant_id, agent_id, room_id, run_id, message_ids, request]
+      properties:
+        kind: { type: string, enum: [agent] }
+        tenant_id: { type: string }
+        agent_id:
+          description: Authenticated runtime Agent management ID.
+          type: string
+        room_id: { type: string }
+        run_id: { type: string }
+        message_ids:
+          type: array
+          items: { type: string }
+        request: { $ref: "#/components/schemas/WeChatBotAgentRequest" }
+    WeChatBotNodeRequest:
+      oneOf:
+        - $ref: "#/components/schemas/WeChatBotNodeOwnerRequest"
+        - $ref: "#/components/schemas/WeChatBotNodeAgentRequest"
+    WeChatBotNodeResponse:
+      oneOf:
+        - $ref: "#/components/schemas/WeChatBotOwnerResponse"
+        - $ref: "#/components/schemas/WeChatBotAgentResponse"
+    WeChatBotInternalRequest:
+      description: Post input to the bound Direct Room. Resolve reads the completed Run for message_id without sending. Result also requires run_id, message_id, published_message_id and files, with the configured forwarding room when present.
+      type: object
+      additionalProperties: false
+      required:
+        [
+          action,
+          tenant_id,
+          account_id,
+          human_id,
+          room_id,
+          agent_id,
+          runtime_agent_id,
+          source_key,
+          text,
+        ]
+      properties:
+        action: { type: string, enum: [post, resolve, result] }
+        tenant_id: { type: string }
+        account_id: { type: string }
+        human_id: { type: string }
+        room_id: { type: string }
+        agent_id:
+          description: Agent Actor ID for the Direct Room.
+          type: string
+        runtime_agent_id: { type: string }
+        source_key: { type: string }
+        text: { type: string }
+        run_id: { type: string }
+        message_id: { type: string }
+        published_message_id: { type: string }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotFile" }
+        shared_room_id: { type: string }
+    WeChatBotDownloadedFile:
+      type: object
+      additionalProperties: false
+      required: [name, sha256, media_type, data_base64]
+      properties:
+        name: { type: string }
+        sha256: { type: string }
+        media_type: { type: string }
+        data_base64: { type: string }
+    WeChatBotCompletion:
+      type: object
+      additionalProperties: false
+      required: [run_id, published_message_id, text, files]
+      properties:
+        run_id: { type: string }
+        published_message_id: { type: string }
+        text: { type: string }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotFile" }
+    WeChatBotInternalResponse:
+      type: object
+      additionalProperties: false
+      required: [message_id]
+      properties:
+        message_id: { type: string }
+        completion:
+          $ref: "#/components/schemas/WeChatBotCompletion"
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotDownloadedFile" }

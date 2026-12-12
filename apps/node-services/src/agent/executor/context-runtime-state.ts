@@ -1246,7 +1246,8 @@ const extractPersistedSessionIdentity = (
     hasThreadId &&
     !nativeSessionId &&
     fallbackProviderType !== "codex" &&
-    fallbackProviderType !== "antigravity"
+    fallbackProviderType !== "antigravity" &&
+    fallbackProviderType !== "freehand"
   ) {
     return null;
   }

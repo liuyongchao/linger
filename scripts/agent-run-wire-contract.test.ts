@@ -50,8 +50,14 @@ afterAll(() => {
 const bundleContract = (name: string, source: string): OpenApiDocument => {
   const output = join(temporaryDirectory, `${name}.json`);
   execFileSync(
-    "pnpm",
-    ["exec", "redocly", "bundle", source, "--output", output],
+    process.execPath,
+    [
+      "node_modules/@redocly/cli/bin/cli.js",
+      "bundle",
+      source,
+      "--output",
+      output,
+    ],
     { stdio: "ignore" },
   );
   return JSON.parse(readFileSync(output, "utf8")) as OpenApiDocument;
@@ -111,8 +117,7 @@ const restrictToPaths = (
   };
 };
 
-// Agent management owns every /v1/ route in node-services-internal; Memory,
-// LLM Wiki and the Document Runtime use /internal/, /v0/ and health routes.
+// Node Services shares /v1/ between Agent management and Channels.
 const agentManagement = restrictToPaths(nodeServicesInternal, (path) =>
   path.startsWith("/v1/"),
 );
@@ -189,11 +194,13 @@ const agentRunBoundaryCallback: OpenApiDocument = {
     ),
   ),
 };
-// Native Computer capabilities carry a TeamHub-authorized scope; they do not
-// create an Agent Run. Keep the Run boundary assertion on the remaining API.
+// Native Computer calls and WeChat Bot commands carry a TeamHub-authorized
+// scope outside the Run protocol. Test each scope separately below.
 const agentRunManagement = restrictToPaths(
   agentManagement,
-  (path) => path !== "/v1/local-computer-tools:call",
+  (path) =>
+    path !== "/v1/local-computer-tools:call" &&
+    path !== "/v1/channels/wechat-bot",
 );
 const agentRunBoundaryManagement: OpenApiDocument = {
   ...agentRunManagement,
@@ -400,6 +407,38 @@ describe("Agent Run completion contracts", () => {
 });
 
 describe("Agent Run contract boundaries", () => {
+  it("requires service authentication and distinct owner and Agent scopes for WeChat Bot commands", () => {
+    const call = nodeServicesInternal.paths?.["/v1/channels/wechat-bot"]?.post;
+    expect(call?.security).toEqual([{ agentManagementBearer: [] }]);
+    expect(call?.requestBody?.content?.["application/json"]?.schema).toEqual({
+      $ref: "#/components/schemas/WeChatBotNodeRequest",
+    });
+    const node = schemas(nodeServicesInternal);
+    expect(node.WeChatBotNodeRequest.oneOf).toEqual([
+      { $ref: "#/components/schemas/WeChatBotNodeOwnerRequest" },
+      { $ref: "#/components/schemas/WeChatBotNodeAgentRequest" },
+    ]);
+    expectStrictObject(nodeServicesInternal, [
+      "WeChatBotNodeOwnerRequest",
+      "WeChatBotNodeAgentRequest",
+    ]);
+    expect(node.WeChatBotNodeOwnerRequest.required).toEqual([
+      "kind",
+      "tenant_id",
+      "account_id",
+      "human_id",
+      "request",
+    ]);
+    expect(node.WeChatBotNodeAgentRequest.required).toEqual([
+      "kind",
+      "tenant_id",
+      "agent_id",
+      "room_id",
+      "run_id",
+      "message_ids",
+      "request",
+    ]);
+  });
   it("keeps native Computer tool scope explicit and service-authenticated", () => {
     const call =
       nodeServicesInternal.paths?.["/v1/local-computer-tools:call"]?.post;

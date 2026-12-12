@@ -1783,22 +1783,22 @@ func (e ExternalAppAvailability) Valid() bool {
 
 // Defines values for ExternalAppCapability.
 const (
-	AgentTools         ExternalAppCapability = "agent_tools"
-	Connect            ExternalAppCapability = "connect"
-	PersonalWikiImport ExternalAppCapability = "personal_wiki_import"
-	ProactiveReminders ExternalAppCapability = "proactive_reminders"
+	ExternalAppCapabilityAgentTools         ExternalAppCapability = "agent_tools"
+	ExternalAppCapabilityConnect            ExternalAppCapability = "connect"
+	ExternalAppCapabilityPersonalWikiImport ExternalAppCapability = "personal_wiki_import"
+	ExternalAppCapabilityProactiveReminders ExternalAppCapability = "proactive_reminders"
 )
 
 // Valid indicates whether the value is a known member of the ExternalAppCapability enum.
 func (e ExternalAppCapability) Valid() bool {
 	switch e {
-	case AgentTools:
+	case ExternalAppCapabilityAgentTools:
 		return true
-	case Connect:
+	case ExternalAppCapabilityConnect:
 		return true
-	case PersonalWikiImport:
+	case ExternalAppCapabilityPersonalWikiImport:
 		return true
-	case ProactiveReminders:
+	case ExternalAppCapabilityProactiveReminders:
 		return true
 	default:
 		return false
@@ -3256,6 +3256,7 @@ const (
 	LocalRuntimeTypeAntigravity LocalRuntimeType = "antigravity"
 	LocalRuntimeTypeClaude      LocalRuntimeType = "claude"
 	LocalRuntimeTypeCodex       LocalRuntimeType = "codex"
+	LocalRuntimeTypeFreehand    LocalRuntimeType = "freehand"
 	LocalRuntimeTypePi          LocalRuntimeType = "pi"
 )
 
@@ -3267,6 +3268,8 @@ func (e LocalRuntimeType) Valid() bool {
 	case LocalRuntimeTypeClaude:
 		return true
 	case LocalRuntimeTypeCodex:
+		return true
+	case LocalRuntimeTypeFreehand:
 		return true
 	case LocalRuntimeTypePi:
 		return true
@@ -3931,6 +3934,7 @@ const (
 	ManagedSetupRuntimeAntigravity ManagedSetupRuntime = "antigravity"
 	ManagedSetupRuntimeClaude      ManagedSetupRuntime = "claude"
 	ManagedSetupRuntimeCodex       ManagedSetupRuntime = "codex"
+	ManagedSetupRuntimeFreehand    ManagedSetupRuntime = "freehand"
 )
 
 // Valid indicates whether the value is a known member of the ManagedSetupRuntime enum.
@@ -3941,6 +3945,8 @@ func (e ManagedSetupRuntime) Valid() bool {
 	case ManagedSetupRuntimeClaude:
 		return true
 	case ManagedSetupRuntimeCodex:
+		return true
+	case ManagedSetupRuntimeFreehand:
 		return true
 	default:
 		return false
@@ -4210,6 +4216,7 @@ const (
 	ModelSourceRuntimeAntigravity ModelSourceRuntime = "antigravity"
 	ModelSourceRuntimeClaude      ModelSourceRuntime = "claude"
 	ModelSourceRuntimeCodex       ModelSourceRuntime = "codex"
+	ModelSourceRuntimeFreehand    ModelSourceRuntime = "freehand"
 	ModelSourceRuntimePi          ModelSourceRuntime = "pi"
 )
 
@@ -4221,6 +4228,8 @@ func (e ModelSourceRuntime) Valid() bool {
 	case ModelSourceRuntimeClaude:
 		return true
 	case ModelSourceRuntimeCodex:
+		return true
+	case ModelSourceRuntimeFreehand:
 		return true
 	case ModelSourceRuntimePi:
 		return true
@@ -5753,6 +5762,75 @@ func (e VoiceTtsEngine) Valid() bool {
 	}
 }
 
+// Defines values for WeChatBotDirectoryItemKind.
+const (
+	Contact WeChatBotDirectoryItemKind = "contact"
+	Group   WeChatBotDirectoryItemKind = "group"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotDirectoryItemKind enum.
+func (e WeChatBotDirectoryItemKind) Valid() bool {
+	switch e {
+	case Contact:
+		return true
+	case Group:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotMode.
+const (
+	WeChatBotModeAllowlist WeChatBotMode = "allowlist"
+	WeChatBotModeDisabled  WeChatBotMode = "disabled"
+	WeChatBotModeOpen      WeChatBotMode = "open"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotMode enum.
+func (e WeChatBotMode) Valid() bool {
+	switch e {
+	case WeChatBotModeAllowlist:
+		return true
+	case WeChatBotModeDisabled:
+		return true
+	case WeChatBotModeOpen:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotOwnerRequestAction.
+const (
+	WeChatBotOwnerRequestActionAvatars   WeChatBotOwnerRequestAction = "avatars"
+	WeChatBotOwnerRequestActionConnect   WeChatBotOwnerRequestAction = "connect"
+	WeChatBotOwnerRequestActionControl   WeChatBotOwnerRequestAction = "control"
+	WeChatBotOwnerRequestActionDirectory WeChatBotOwnerRequestAction = "directory"
+	WeChatBotOwnerRequestActionPolicy    WeChatBotOwnerRequestAction = "policy"
+	WeChatBotOwnerRequestActionStatus    WeChatBotOwnerRequestAction = "status"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotOwnerRequestAction enum.
+func (e WeChatBotOwnerRequestAction) Valid() bool {
+	switch e {
+	case WeChatBotOwnerRequestActionAvatars:
+		return true
+	case WeChatBotOwnerRequestActionConnect:
+		return true
+	case WeChatBotOwnerRequestActionControl:
+		return true
+	case WeChatBotOwnerRequestActionDirectory:
+		return true
+	case WeChatBotOwnerRequestActionPolicy:
+		return true
+	case WeChatBotOwnerRequestActionStatus:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WebSearchBackendKeyState.
 const (
 	WebSearchBackendKeyStateNone       WebSearchBackendKeyState = "none"
@@ -6136,19 +6214,19 @@ func (e WorkItemResolution) Valid() bool {
 
 // Defines values for WorkItemState.
 const (
-	InProgress WorkItemState = "in_progress"
-	Open       WorkItemState = "open"
-	Resolved   WorkItemState = "resolved"
+	WorkItemStateInProgress WorkItemState = "in_progress"
+	WorkItemStateOpen       WorkItemState = "open"
+	WorkItemStateResolved   WorkItemState = "resolved"
 )
 
 // Valid indicates whether the value is a known member of the WorkItemState enum.
 func (e WorkItemState) Valid() bool {
 	switch e {
-	case InProgress:
+	case WorkItemStateInProgress:
 		return true
-	case Open:
+	case WorkItemStateOpen:
 		return true
-	case Resolved:
+	case WorkItemStateResolved:
 		return true
 	default:
 		return false
@@ -12606,6 +12684,66 @@ type VoiceTtsCoexistPolicy string
 // VoiceTtsEngine defines model for VoiceTtsEngine.
 type VoiceTtsEngine string
 
+// WeChatBotDirectoryItem defines model for WeChatBotDirectoryItem.
+type WeChatBotDirectoryItem struct {
+	Id   string                     `json:"id"`
+	Kind WeChatBotDirectoryItemKind `json:"kind"`
+	Name string                     `json:"name"`
+}
+
+// WeChatBotDirectoryItemKind defines model for WeChatBotDirectoryItem.Kind.
+type WeChatBotDirectoryItemKind string
+
+// WeChatBotGroupPolicy defines model for WeChatBotGroupPolicy.
+type WeChatBotGroupPolicy struct {
+	AllowFrom      *[]string      `json:"allowFrom,omitempty"`
+	Enabled        *bool          `json:"enabled,omitempty"`
+	GroupPolicy    *WeChatBotMode `json:"groupPolicy,omitempty"`
+	RequireMention *bool          `json:"requireMention,omitempty"`
+}
+
+// WeChatBotMode defines model for WeChatBotMode.
+type WeChatBotMode string
+
+// WeChatBotOwnerRequest Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
+type WeChatBotOwnerRequest struct {
+	Action  WeChatBotOwnerRequestAction `json:"action"`
+	Enabled *bool                       `json:"enabled,omitempty"`
+	Ids     *[]string                   `json:"ids,omitempty"`
+	Key     *string                     `json:"key,omitempty"`
+
+	// Policy Native wake policy. A wildcard group can supply default overrides.
+	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
+	Refresh  *bool                `json:"refresh,omitempty"`
+	Revision *string              `json:"revision,omitempty"`
+}
+
+// WeChatBotOwnerRequestAction defines model for WeChatBotOwnerRequest.Action.
+type WeChatBotOwnerRequestAction string
+
+// WeChatBotOwnerResponse defines model for WeChatBotOwnerResponse.
+type WeChatBotOwnerResponse struct {
+	Available bool                      `json:"available"`
+	Avatars   *map[string]string        `json:"avatars,omitempty"`
+	Connected *bool                     `json:"connected,omitempty"`
+	Enabled   *bool                     `json:"enabled,omitempty"`
+	Healthy   *bool                     `json:"healthy,omitempty"`
+	Items     *[]WeChatBotDirectoryItem `json:"items,omitempty"`
+
+	// Policy Native wake policy. A wildcard group can supply default overrides.
+	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
+	Revision *string              `json:"revision,omitempty"`
+}
+
+// WeChatBotWakePolicy Native wake policy. A wildcard group can supply default overrides.
+type WeChatBotWakePolicy struct {
+	AllowFrom      []string                        `json:"allowFrom"`
+	DmPolicy       WeChatBotMode                   `json:"dmPolicy"`
+	GroupAllowFrom []string                        `json:"groupAllowFrom"`
+	GroupPolicy    WeChatBotMode                   `json:"groupPolicy"`
+	Groups         map[string]WeChatBotGroupPolicy `json:"groups"`
+}
+
 // WebSearchBackend One backend with the static text a client shows for it and its live state. status is ready when a call would run now: DuckDuckGo and direct always, You.com also without a key, the others with a key that is not rejected.
 type WebSearchBackend struct {
 	Commands []WebSearchCommand `json:"commands"`
@@ -13846,6 +13984,9 @@ type SaveWebSearchKeyJSONRequestBody = SaveWebSearchKeyRequest
 
 // SetWebSearchDefaultJSONRequestBody defines body for SetWebSearchDefault for application/json ContentType.
 type SetWebSearchDefaultJSONRequestBody = SetWebSearchDefaultRequest
+
+// ManageWeChatBotJSONRequestBody defines body for ManageWeChatBot for application/json ContentType.
+type ManageWeChatBotJSONRequestBody = WeChatBotOwnerRequest
 
 // UpdateWorkItemJSONRequestBody defines body for UpdateWorkItem for application/json ContentType.
 type UpdateWorkItemJSONRequestBody = WorkItemUpdateRequest

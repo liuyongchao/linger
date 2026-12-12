@@ -83,6 +83,9 @@ func newGetModelLink(ctx context.Context, kind string, environment map[string]st
 		return 0
 	}
 	switch kind {
+	case "freehand":
+		// ACP does not report the configured model's context window or link.
+		return func(model RuntimeModel) modelLink { return modelLink{window: declared(model)} }
 	case "codex":
 		if endpoint, ok := codexGatewayEndpoint(environment); ok {
 			apiLink = func(model RuntimeModel) (gatewayModel, bool) {

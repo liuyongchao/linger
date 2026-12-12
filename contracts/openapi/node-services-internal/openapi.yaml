@@ -1882,6 +1882,39 @@ paths:
           $ref: ../components/common.yaml#/components/responses/PayloadTooLarge
       security:
         - agentManagementBearer: []
+  /v1/channels/wechat-bot:
+    post:
+      operationId: handleWeChatBot
+      summary: Handle an authorized owner or Agent command for the provisioned WeChat Bot.
+      security:
+        - agentManagementBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotNodeRequest
+      responses:
+        "200":
+          description: WeChat Bot command result.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/wechat-bot.yaml#/components/schemas/WeChatBotNodeResponse
+        "400":
+          $ref: ../components/common.yaml#/components/responses/BadRequest
+        "401":
+          $ref: ../components/common.yaml#/components/responses/Unauthenticated
+        "403":
+          $ref: ../components/common.yaml#/components/responses/Forbidden
+        "409":
+          $ref: ../components/common.yaml#/components/responses/Conflict
+        "413":
+          $ref: ../components/common.yaml#/components/responses/PayloadTooLarge
+        "503":
+          $ref: ../components/common.yaml#/components/responses/ServiceUnavailable
+        default:
+          $ref: ../components/common.yaml#/components/responses/InternalError
   /v1/channels/pairings:
     post:
       operationId: startNodeIMChannelPairing

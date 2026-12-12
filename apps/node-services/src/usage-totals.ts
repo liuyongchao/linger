@@ -7,9 +7,19 @@ import type {
   SessionCompactedUsageEntry,
 } from "@linger/wire-contracts/runner-gateway/types";
 
-export type UsageLocalRuntimeType = "codex" | "claude" | "pi" | "antigravity";
+export type UsageLocalRuntimeType =
+  | "codex"
+  | "claude"
+  | "pi"
+  | "antigravity"
+  | "freehand";
 
-export type UsageProviderName = "openai" | "anthropic" | "antigravity" | "pi";
+export type UsageProviderName =
+  | "openai"
+  | "anthropic"
+  | "antigravity"
+  | "pi"
+  | "unknown";
 
 export interface UsageTotalsTokenCounts {
   readonly input: number;
@@ -50,6 +60,8 @@ export function usageProviderForRuntime(
       return "antigravity";
     case "pi":
       return "pi";
+    case "freehand":
+      return "unknown";
   }
 }
 

@@ -10,9 +10,14 @@ export function validateSetupChoice(
   value: unknown,
 ): asserts value is SetupChoice {
   if (
-    !["local-models", "codex", "claude", "antigravity", "pi"].includes(
-      value as string,
-    )
+    ![
+      "local-models",
+      "codex",
+      "claude",
+      "antigravity",
+      "freehand",
+      "pi",
+    ].includes(value as string)
   )
     throw new Error("Invalid setup choice");
 }
@@ -74,17 +79,20 @@ export async function writeGpuSharing(
  * chosen runtime stays the default; these are configured on the Computer
  * too, so either can run an Agent.
  */
-export type LinkedRuntime = "codex" | "claude" | "antigravity";
+export type LinkedRuntime = "codex" | "claude" | "antigravity" | "freehand";
 export function validateLinkedRuntimes(
   value: unknown,
 ): asserts value is LinkedRuntime[] {
   if (
     !Array.isArray(value) ||
-    value.length > 3 ||
+    value.length > 4 ||
     new Set(value).size !== value.length ||
     value.some(
       (entry) =>
-        entry !== "codex" && entry !== "claude" && entry !== "antigravity",
+        entry !== "codex" &&
+        entry !== "claude" &&
+        entry !== "antigravity" &&
+        entry !== "freehand",
     )
   )
     throw new Error("Invalid linked runtimes");

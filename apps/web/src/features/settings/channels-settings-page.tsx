@@ -32,6 +32,7 @@ import { ChannelCard, type ChannelStatusTone } from "./channel-card";
 import { channelsMessages } from "./channels.messages";
 import { QrCodeGraphic } from "./qr-code-graphic";
 import { SettingsCard } from "./settings-ui";
+import { useWeChatBotChannel } from "./wechat-bot-channel";
 
 type IMChannelBinding = components["schemas"]["IMChannelBinding"];
 type IMChannelListResponse = components["schemas"]["IMChannelListResponse"];
@@ -653,13 +654,14 @@ function WeChatChannelCard({
   );
 }
 
-/** Settings › Channels: external messaging channels bridged to Another Me. */
+/** Settings for external messaging channels and their separate Room bindings. */
 export function ChannelsSettingsPage() {
   const t = useT();
   const { client } = useTeamHubRuntime();
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const [pairingOpen, setPairingOpen] = useState(false);
+  const bot = useWeChatBotChannel();
   const [actionError, setActionError] = useState(false);
   const imessage = useDesktopIMessage();
   const imessageStatus = imessage?.status;
@@ -719,6 +721,8 @@ export function ChannelsSettingsPage() {
   const wechatError = bindingErrorHint(wechatBinding, t);
   const busy = toggleMutation.isPending || disconnectMutation.isPending;
 
+  if (bot.expanded) return bot.view;
+
   return (
     <main className="mx-auto flex min-h-0 w-full max-w-(--app-settings-width) flex-col pb-10">
       <header className="flex items-center gap-2">
@@ -730,7 +734,7 @@ export function ChannelsSettingsPage() {
           className="rounded-full"
           focusable
           placement="bottom"
-          text={t(channelsMessages.hint)}
+          text={t(bot.card ? channelsMessages.botHint : channelsMessages.hint)}
         >
           <span className="inline-flex text-muted-foreground/55 transition-colors hover:text-muted-foreground">
             <Icon icon={InformationCircleIcon} size={15} />
@@ -738,7 +742,18 @@ export function ChannelsSettingsPage() {
         </Hint>
       </header>
 
-      <div className="mt-6 flex min-w-0 flex-col gap-4">
+      <div className="mt-6 grid min-w-0 grid-cols-1 items-start gap-3 sm:grid-cols-2">
+        {imessage && imessageStatus ? (
+          <SettingsCard>
+            <DesktopIMessageDetail
+              defaultAdding={openIMessage}
+              defaultOpen={openIMessage}
+              imessage={imessage}
+              status={imessageStatus}
+            />
+          </SettingsCard>
+        ) : null}
+
         {channelsQuery.isError ? (
           <FormFeedback tone="danger">
             {t(channelsMessages.loadFailed)}
@@ -752,15 +767,6 @@ export function ChannelsSettingsPage() {
         ) : null}
 
         <SettingsCard>
-          {imessage && imessageStatus ? (
-            <DesktopIMessageDetail
-              defaultAdding={openIMessage}
-              defaultOpen={openIMessage}
-              imessage={imessage}
-              status={imessageStatus}
-            />
-          ) : null}
-
           <WeChatChannelCard
             actionError={actionError}
             available={Boolean(data?.available)}
@@ -776,7 +782,10 @@ export function ChannelsSettingsPage() {
             statusError={wechatError}
           />
         </SettingsCard>
+        {bot.card}
       </div>
+
+      {bot.dialog}
 
       {pairingOpen ? (
         <WeChatPairingDialog

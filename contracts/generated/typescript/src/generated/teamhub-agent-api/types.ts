@@ -1182,6 +1182,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/agent/v1/wechat-bot": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Claim or use WeChat source data for the authenticated Agent and running Room Run. */
+    post: operations["useWeChatBot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/agent/v1/files": {
     parameters: {
       query?: never;
@@ -2992,6 +3009,37 @@ export interface components {
     AgentExecuteAppToolResponse:
       | components["schemas"]["AgentAppToolResult"]
       | components["schemas"]["AgentAppToolConfirmationPending"];
+    WeChatBotFile: {
+      name: string;
+      sha256: string;
+      /** @enum {string} */
+      delivery: "file" | "auto";
+    };
+    /** @description Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files. */
+    WeChatBotAgentRequest: {
+      /** @enum {string} */
+      action: "claim" | "archive" | "publish";
+      source_key?: string;
+      day?: string;
+      after?: string;
+      message_id?: string;
+      text?: string;
+      files?: components["schemas"]["WeChatBotFile"][];
+    };
+    WeChatBotAgentResponse: {
+      /** @enum {string} */
+      status: "none" | "claimed" | "published" | "archive";
+      source_key?: string;
+      message_id?: string;
+      event?: {
+        [key: string]: unknown;
+      };
+      published_message_id?: string;
+      records?: {
+        [key: string]: unknown;
+      }[];
+      next?: string;
+    };
     /** @description A Document the Agent reads. An Agent reads, writes and manages every Document its Human does; shared_with_me marks a Document someone shared with this Agent so it knows to look at it. */
     AgentCLIFile: {
       document_id: string;
@@ -5468,6 +5516,40 @@ export interface operations {
       404: components["responses"]["NotFound"];
       409: components["responses"]["Conflict"];
       429: components["responses"]["TooManyRequests"];
+      503: components["responses"]["ServiceUnavailable"];
+      default: components["responses"]["InternalError"];
+    };
+  };
+  useWeChatBot: {
+    parameters: {
+      query?: never;
+      header: {
+        "X-TeamHub-Context-Kind": "room";
+        "X-TeamHub-Context-Id": string;
+        "X-TeamHub-Run-Id": string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WeChatBotAgentRequest"];
+      };
+    };
+    responses: {
+      /** @description WeChat Bot command result. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WeChatBotAgentResponse"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      409: components["responses"]["Conflict"];
       503: components["responses"]["ServiceUnavailable"];
       default: components["responses"]["InternalError"];
     };

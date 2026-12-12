@@ -418,6 +418,9 @@ func TestSchedulerYieldRequiresConfirmedCleanup(t *testing.T) {
 		{"unconfirmed interrupt", "codex", schedulerYield, provider.Result{Status: "failed", CleanupUnconfirmed: true}, protocol.EventOperationFailed, "", true},
 		{"already finished", "codex", schedulerYield, provider.Result{Status: "completed", Output: "done"}, protocol.EventOperationCompleted, "", false},
 		{"failed before interrupt", "codex", schedulerYield, provider.Result{Status: "failed", CleanupConfirmed: true}, protocol.EventOperationFailed, "", false},
+		{"FreeHand confirmed cancel", "freehand", "user_cancel", provider.Result{Status: "aborted", CleanupConfirmed: true}, protocol.EventOperationCancelled, "user_cancel", false},
+		{"FreeHand forced cancel", "freehand", "user_cancel", provider.Result{Status: "aborted", CleanupUnconfirmed: true}, protocol.EventOperationFailed, "", true},
+		{"FreeHand crashed", "freehand", "", provider.Result{Status: "failed", CleanupUnconfirmed: true}, protocol.EventOperationFailed, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stream := &fakeStream{}
@@ -427,6 +430,7 @@ func TestSchedulerYieldRequiresConfirmedCleanup(t *testing.T) {
 			}
 			d.operationStream = stream
 			start := daemonOperationStart("yield", "agent-1")
+			d.freehandRuntime.Store(true)
 			start.RuntimeType = tc.runtime
 			_, err = d.ledger.Begin(t.Context(), operationIdentity(start))
 			if err != nil {
@@ -460,6 +464,10 @@ func TestSchedulerYieldRequiresConfirmedCleanup(t *testing.T) {
 				return
 			}
 			next := daemonOperationStart("late-chat", "agent-2")
+			next.RuntimeType = tc.runtime
+			if tc.runtime == "freehand" && d.runtimeCleanupUnconfirmed("codex") {
+				t.Fatal("FreeHand cleanup uncertainty blocked Codex")
+			}
 			if err := d.handleOperationStart(t.Context(), stream, next); err != nil {
 				t.Fatal(err)
 			}

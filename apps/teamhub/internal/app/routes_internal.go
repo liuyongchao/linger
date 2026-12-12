@@ -12,6 +12,7 @@ func (a *App) agentServiceRoutes() []contractRoute {
 	memoryService := a.requireMemoryService()
 	return []contractRoute{
 		route(http.MethodPost, "/internal/agents/:agentId/access-credentials", nil, agentService, a.issueManagedAgentAccessCredential),
+		route(http.MethodPost, "/internal/v1/channels/wechat-bot", nil, agentService, a.dispatchInternalWeChatBot),
 		route(http.MethodGet, "/internal/v1/channels/bindings", nil, agentService, a.listInternalIMChannelBindings),
 		route(http.MethodPost, "/internal/v1/channels/bindings/:bindingId/attachments", teamhubinternal.UploadInternalIMChannelAttachmentParams{}, agentService, a.uploadInternalIMChannelAttachment),
 		route(http.MethodGet, "/internal/v1/channels/bindings/:bindingId/decisions/:decisionId", nil, agentService, a.getInternalIMChannelDecisionState),

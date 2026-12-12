@@ -17,6 +17,8 @@ import {
   HttpChannelsTeamHubClient,
   type ChannelsTeamHubClient,
 } from "./teamhub-client.js";
+import { WeChatBot } from "./wechat-bot/channel.js";
+import { BotFault } from "./wechat-bot/policy.js";
 
 const CHANNELS_PREFIX = "/v1/channels";
 const RECONCILE_PATH = "/v1/channels:reconcile";
@@ -69,11 +71,12 @@ function decodePathSegment(segment: string): string | undefined {
 
 async function readJsonBody(
   request: Request,
+  limit = MAX_JSON_BODY_BYTES,
 ): Promise<
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly response: Response }
 > {
-  const bytes = await readBodyWithLimit(request, MAX_JSON_BODY_BYTES);
+  const bytes = await readBodyWithLimit(request, limit);
   if (!bytes) {
     return {
       ok: false,
@@ -113,6 +116,7 @@ export async function startChannelsService(
   options: ChannelsServiceOptions,
 ): Promise<ChannelsServiceHandle> {
   const config = options.config ?? readChannelsConfig(process.env);
+  const bot = new WeChatBot(config, options.logger, options.fetchImpl);
   const pairingProviders = new Map<string, ChannelPairingProvider>();
   const providers = options.pairingProviders ?? [
     new WeChatPairingManager({
@@ -156,6 +160,29 @@ export async function startChannelsService(
     }
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    if (pathname === "/v1/channels/wechat-bot" && request.method === "POST") {
+      const parsed = await readJsonBody(request, 1024 * 1024);
+      if (!parsed.ok) return parsed.response;
+      try {
+        return Response.json(await bot.command(parsed.value), {
+          headers: { "cache-control": "no-store" },
+        });
+      } catch (error) {
+        const status = error instanceof BotFault ? error.status : 503;
+        const code = {
+          400: "invalid_request",
+          403: "forbidden",
+          409: "conflict",
+          503: "service_unavailable",
+        }[status];
+        return errorResponse(
+          status,
+          code,
+          "WeChat Bot request could not be completed",
+        );
+      }
+    }
 
     if (pathname === RECONCILE_PATH && request.method === "POST") {
       const activeBindings = supervisor ? await supervisor.reconcile() : 0;
@@ -281,13 +308,15 @@ export async function startChannelsService(
   return {
     started() {
       supervisor?.startBackgroundLoops();
+      bot.start();
     },
     stopping() {
       void supervisor?.stop();
+      void bot.stop();
     },
     async stop() {
       unmount();
-      await supervisor?.stop();
+      await Promise.all([supervisor?.stop(), bot.stop()]);
     },
   };
 }

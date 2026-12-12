@@ -1,3 +1,4 @@
+import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { testComputerRelease } from "../test-support/runner-gateway.js";
 import { computerTargetRelease } from "../../../src/agent/runner-gateway/computer-release.js";
 import { describe, expect, it, vi } from "vitest";
@@ -88,7 +89,8 @@ describe("RunnerGateway", () => {
   it("refuses a release below the current floor as a Runner connection", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     await expect(
-      gateway.acceptConnection(
+      acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         { ...hello(), daemon_version: "0.42.0" },
         new RecordingPeer(),
@@ -107,7 +109,8 @@ describe("RunnerGateway", () => {
       let connection: RunnerGatewayConnection | undefined;
       try {
         expect(gateway.supportsDurableCodexSession("runner-local")).toBe(false);
-        connection = await gateway.acceptConnection(
+        connection = await acceptNegotiatedConnection(
+          gateway,
           authenticatedPrincipal(),
           {
             ...hello(),
@@ -129,7 +132,8 @@ describe("RunnerGateway", () => {
 
   it("requires current ready authentication before preparing a durable session", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -173,7 +177,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway({ openConnectionsLater: true });
     placeAgent(gateway, defaultAgentPlacement());
     await expect(
-      gateway.acceptConnection(
+      acceptNegotiatedConnection(
+        gateway,
         authenticatedPrincipal(),
         hello(),
         new RecordingPeer(),
@@ -181,7 +186,8 @@ describe("RunnerGateway", () => {
     ).rejects.toThrow("Agent Service is starting");
     gateway.openConnections();
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello(),
       peer,
@@ -200,7 +206,8 @@ describe("RunnerGateway", () => {
   it("registers a Runtime that first appears in a diagnostics update", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -259,7 +266,8 @@ describe("RunnerGateway", () => {
   it("records a Runtime update at the Gateway's time, not the Computer's", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
     const touch = vi.spyOn(testRegistryOf(gateway), "touch");
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello(),
       new RecordingPeer(),
@@ -309,7 +317,8 @@ describe("RunnerGateway", () => {
       ],
     };
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       value,
       peer,
@@ -367,7 +376,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
     const peer = new RecordingPeer();
     const initialClockRevision = 1_760_000_000_000;
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -462,7 +472,8 @@ describe("RunnerGateway", () => {
   it("accepts a receipt for a snapshot that a newer snapshot overtook", async () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello(),
       peer,
@@ -523,7 +534,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway();
     const computerRegistry = testRegistryOf(gateway);
     const peer = new RecordingPeer();
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       {
         ...hello(),
@@ -576,7 +588,8 @@ describe("RunnerGateway", () => {
     firstPeer.onClose = () => first.disconnect();
 
     const secondPeer = new RecordingPeer();
-    const second = await gateway.acceptConnection(
+    const second = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       contextHello(),
       secondPeer,
@@ -594,7 +607,8 @@ describe("RunnerGateway", () => {
     const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 1_000 });
 
     await expect(
-      gateway.acceptConnection(
+      acceptNegotiatedConnection(
+        gateway,
         {
           runnerId: "runner-local",
           credentialGeneration: 0,
@@ -785,7 +799,8 @@ describe("RunnerGateway", () => {
     });
     const peer = new BlockingWelcomePeer();
     placeAgent(gateway, defaultAgentPlacement());
-    const accepting = gateway.acceptConnection(
+    const accepting = acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       hello(),
       peer,
@@ -843,7 +858,12 @@ describe("RunnerGateway", () => {
       createId: sequenceIds(),
     });
     const peer = new RecordingPeer();
-    await gateway.acceptConnection(authenticatedPrincipal(), hello(), peer);
+    await acceptNegotiatedConnection(
+      gateway,
+      authenticatedPrincipal(),
+      hello(),
+      peer,
+    );
 
     await waitFor(() => peer.closed.length > 0);
     expect(peer.closed).toEqual([
@@ -870,7 +890,8 @@ describe("RunnerGateway local Computer reconnect wait", () => {
       gateway,
       defaultAgentPlacement({ workspaceGrantId: "grant-owner" }),
     );
-    const connection = await gateway.acceptConnection(
+    const connection = await acceptNegotiatedConnection(
+      gateway,
       authenticatedPrincipal(),
       contextHello(),
       peer,

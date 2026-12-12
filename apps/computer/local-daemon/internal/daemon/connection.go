@@ -94,6 +94,12 @@ func (d *Daemon) connectionHello(ctx context.Context, deviceIdentity transport.I
 	if assignedRunners == nil {
 		assignedRunners = []assignment.Record{}
 	}
+	assignedRunners = slices.DeleteFunc(assignedRunners, func(record assignment.Record) bool {
+		var runtime struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(record.Runtime, &runtime) == nil && runtime.Type == "freehand"
+	})
 	agentRunners, err := json.Marshal(filterLegacyAgentRunnerEfforts(assignedRunners))
 	if err != nil {
 		return transport.Hello{}, 0, fmt.Errorf("encode Agent Runner snapshots: %w", err)
@@ -102,17 +108,39 @@ func (d *Daemon) connectionHello(ctx context.Context, deviceIdentity transport.I
 	if err != nil {
 		return transport.Hello{}, 0, fmt.Errorf("load active Operation snapshots: %w", err)
 	}
+	var operationSnapshots []json.RawMessage
+	if err := json.Unmarshal(activeOperations, &operationSnapshots); err != nil {
+		return transport.Hello{}, 0, fmt.Errorf("decode active Operation snapshots: %w", err)
+	}
+	legacyOperations, freehandOperations := []json.RawMessage{}, []json.RawMessage{}
+	for _, snapshot := range operationSnapshots {
+		var operation struct {
+			RuntimeType string `json:"runtime_type"`
+		}
+		if err := json.Unmarshal(snapshot, &operation); err != nil {
+			return transport.Hello{}, 0, fmt.Errorf("decode active Operation: %w", err)
+		}
+		if operation.RuntimeType == "freehand" {
+			freehandOperations = append(freehandOperations, snapshot)
+		} else {
+			legacyOperations = append(legacyOperations, snapshot)
+		}
+	}
+	activeOperations = mustJSON(legacyOperations)
+	d.helloFreehandOperations = mustJSON(freehandOperations)
 	nonce, err := connectionNonce()
 	if err != nil {
 		return transport.Hello{}, 0, err
 	}
 	runtimes, runtimeDiagnostics, runtimeObservations, snapshotRev := d.runtimeInventoryWithRevision()
+	runtimes = slices.DeleteFunc(runtimes, func(kind string) bool { return kind == "freehand" })
 	// runner.hello is sent before runner.welcome reveals service_features, so
 	// welcome-gated fields (non-legacy reasoning efforts, available_version,
 	// and explicit model concurrency) are stripped here and published right
 	// after welcome when supported.
 	helloDiagnostics, _ := filterGatewayDiagnosticsJSON(runtimeDiagnostics, false, false, false)
 	registrations := d.enabledRegistrationObservations(mergeRegistrationObservations(runtimeObservations, registrationObservations(knownRegistrations)))
+	registrations = slices.DeleteFunc(registrations, func(row transport.RegistrationObservation) bool { return row.ProviderType == "freehand" })
 	helloRev = d.advanceDiagnosticsRevisionAbove(registrations, snapshotRev)
 	hello = transport.Hello{
 		ProtocolVersion:    d.protocolVersion,
@@ -425,6 +453,7 @@ func (d *Daemon) acceptRunnerWelcome(ctx, connectionCtx context.Context, stream 
 	d.byokConcurrency.Store(slices.Contains(command.ServiceFeatures, serviceFeatureByokConcurrency))
 	d.directPiModelSource.Store(slices.Contains(command.ServiceFeatures, serviceFeatureDirectPiModelSource))
 	d.antigravityModelSource.Store(slices.Contains(command.ServiceFeatures, serviceFeatureAntigravityModelSource))
+	d.freehandRuntime.Store(slices.Contains(command.ServiceFeatures, "freehand_runtime"))
 	d.localModelsDiagnostics.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsDiagnostics))
 	d.localModelsEngine.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsEngine))
 	d.localModelsConcurrencyProbe.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsConcurrencyProbe))
@@ -535,7 +564,7 @@ func (d *Daemon) UpdateRuntimeInventory(ctx context.Context, runtimes []string, 
 	if d.diagnosticsStream == nil || revision <= d.sentDiagnosticsRevision {
 		return nil
 	}
-	payload, _ = filterGatewayDiagnosticsJSON(payload, d.dynamicReasoningEfforts.Load(), d.runtimeAvailableVersion.Load(), d.byokConcurrency.Load())
+	payload, _ = filterGatewayDiagnosticsJSON(payload, d.dynamicReasoningEfforts.Load(), d.runtimeAvailableVersion.Load(), d.byokConcurrency.Load(), d.freehandRuntime.Load())
 	if err := d.diagnosticsStream.Send(ctx, protocol.Event{
 		Type: protocol.EventRuntimeDiagnostics, ProtocolVersion: d.protocolVersion,
 		RunnerID: d.computerID, Revision: revision, SentAt: time.Now().UTC(),
@@ -647,6 +676,7 @@ func (d *Daemon) clearDiagnosticsStream(stream transport.Stream) {
 		d.windowsGitBashFeature.Store(false)
 		d.byokConcurrency.Store(false)
 		d.antigravityModelSource.Store(false)
+		d.freehandRuntime.Store(false)
 		d.runtimeAvailableVersion.Store(false)
 		d.antigravityHistory.Store(false)
 		d.antigravityUsageProvider.Store(false)
@@ -801,6 +831,9 @@ func (d *Daemon) replayRetainedEvents(ctx context.Context, stream transport.Stre
 	usageFeatures := d.usageProviderFeatures()
 	allowByokAuthFailed := d.byokAuthenticationFailed.Load()
 	for _, event := range events {
+		if event.RuntimeType == "freehand" && !d.freehandRuntime.Load() {
+			continue
+		}
 		event, err = transport.BoundToolOutput(event)
 		if err != nil {
 			return err
@@ -849,6 +882,18 @@ func (d *Daemon) activateStreamAndReplay(ctx context.Context, stream transport.S
 	d.diagnosticsStream = stream
 	d.sentDiagnosticsRevision = helloRev
 	d.operationStream = stream
+	if d.freehandRuntime.Load() {
+		inventory := d.helloFreehandOperations
+		if len(inventory) == 0 {
+			inventory = json.RawMessage(`[]`)
+		}
+		if err := stream.Send(ctx, protocol.Event{
+			Type: protocol.EventRunnerActiveOperations, ProtocolVersion: d.protocolVersion,
+			RunnerID: d.computerID, ConnectionEpoch: d.connectionEpoch, Payload: inventory,
+		}); err != nil {
+			return err
+		}
+	}
 	d.localModelsStream = nil
 	if localModels {
 		d.localModelsStream = stream
@@ -865,7 +910,7 @@ func (d *Daemon) activateStreamAndReplay(ctx context.Context, stream transport.S
 	latestRev := d.diagnosticsRevision
 	latestDiag := append(json.RawMessage(nil), d.runtimeDiagnostics...)
 	helloFiltered, _ := filterGatewayDiagnosticsJSON(d.runtimeDiagnostics, false, false, false)
-	postWelcomeDiag, _ := filterGatewayDiagnosticsJSON(d.runtimeDiagnostics, allowDynamicEfforts, allowAvailableVersion, allowByokConcurrency)
+	postWelcomeDiag, _ := filterGatewayDiagnosticsJSON(d.runtimeDiagnostics, allowDynamicEfforts, allowAvailableVersion, allowByokConcurrency, d.freehandRuntime.Load())
 	unlockedByWelcome := !bytes.Equal(helloFiltered, postWelcomeDiag)
 	needPublish := len(latestDiag) > 0 &&
 		((helloRev != 0 && latestRev > d.sentDiagnosticsRevision) ||
@@ -924,8 +969,9 @@ func filterLegacyAgentRunnerEfforts(records []assignment.Record) []assignment.Re
 	return result
 }
 
-func filterGatewayDiagnosticsJSON(raw json.RawMessage, allowDynamicEfforts, allowAvailableVersion, allowByokConcurrency bool) (json.RawMessage, bool) {
-	if len(raw) == 0 || (allowDynamicEfforts && allowAvailableVersion && allowByokConcurrency) {
+func filterGatewayDiagnosticsJSON(raw json.RawMessage, allowDynamicEfforts, allowAvailableVersion, allowByokConcurrency bool, freehand ...bool) (json.RawMessage, bool) {
+	allowFreehand := len(freehand) > 0 && freehand[0]
+	if len(raw) == 0 || (allowDynamicEfforts && allowAvailableVersion && allowByokConcurrency && allowFreehand) {
 		return raw, false
 	}
 	var diagnostics []provider.RuntimeDiagnostic
@@ -933,6 +979,11 @@ func filterGatewayDiagnosticsJSON(raw json.RawMessage, allowDynamicEfforts, allo
 		return raw, false
 	}
 	changed := false
+	if !allowFreehand {
+		before := len(diagnostics)
+		diagnostics = slices.DeleteFunc(diagnostics, func(row provider.RuntimeDiagnostic) bool { return row.Type == "freehand" })
+		changed = before != len(diagnostics)
+	}
 	if !allowDynamicEfforts {
 		var effortChanged bool
 		diagnostics, effortChanged = provider.FilterLegacyReasoningEfforts(diagnostics)
@@ -965,7 +1016,7 @@ func (d *Daemon) deliverRecordedOperationEvent(ctx context.Context, event protoc
 	d.connectionMu.Lock()
 	defer d.connectionMu.Unlock()
 	connectionLockWait = time.Since(lockStartedAt)
-	if d.operationStream == nil {
+	if d.operationStream == nil || (event.RuntimeType == "freehand" && !d.freehandRuntime.Load()) {
 		return connectionLockWait, 0
 	}
 	event = downgradeUnsupportedUsageProviders(event, d.usageProviderFeatures())

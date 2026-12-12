@@ -2164,6 +2164,50 @@ type WebSearchSetting struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type WechatBotBinding struct {
+	Singleton       bool               `json:"singleton"`
+	TenantID        string             `json:"tenant_id"`
+	AccountID       string             `json:"account_id"`
+	HumanID         string             `json:"human_id"`
+	RoomID          string             `json:"room_id"`
+	AgentID         string             `json:"agent_id"`
+	RuntimeAgentID  string             `json:"runtime_agent_id"`
+	SharedRoomID    string             `json:"shared_room_id"`
+	NativeAccountID string             `json:"native_account_id"`
+	Connected       bool               `json:"connected"`
+	Enabled         bool               `json:"enabled"`
+	Policy          []byte             `json:"policy"`
+	Revision        int64              `json:"revision"`
+	EventCursor     string             `json:"event_cursor"`
+	LastSendAt      pgtype.Timestamptz `json:"last_send_at"`
+}
+
+type WechatBotEvent struct {
+	Seq                int64              `json:"seq"`
+	Binding            bool               `json:"binding"`
+	NativeMessageID    string             `json:"native_message_id"`
+	ChatID             pgtype.Text        `json:"chat_id"`
+	EventDay           pgtype.Date        `json:"event_day"`
+	Event              []byte             `json:"event"`
+	ReceivedAt         pgtype.Timestamptz `json:"received_at"`
+	IntakePaused       bool               `json:"intake_paused"`
+	SourceKey          pgtype.Text        `json:"source_key"`
+	State              string             `json:"state"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	MessageID          pgtype.Text        `json:"message_id"`
+	RunID              pgtype.Text        `json:"run_id"`
+	PublishedMessageID pgtype.Text        `json:"published_message_id"`
+	FinalText          pgtype.Text        `json:"final_text"`
+	Files              []byte             `json:"files"`
+}
+
+type WechatBotReceipt struct {
+	SourceKey string      `json:"source_key"`
+	Part      int32       `json:"part"`
+	NativeID  pgtype.Text `json:"native_id"`
+	Confirmed bool        `json:"confirmed"`
+}
+
 type WikiCurrentSource struct {
 	WikiID     pgtype.Text `json:"wiki_id"`
 	TenantID   string      `json:"tenant_id"`

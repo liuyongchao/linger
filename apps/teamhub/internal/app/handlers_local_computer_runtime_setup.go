@@ -230,7 +230,7 @@ func getLocalComputerRuntimeSetupErrorMessage() string {
 
 func isManagedSetupRuntime(runtimeKind string) bool {
 	switch runtimeKind {
-	case "codex", "claude", "antigravity":
+	case "codex", "claude", "antigravity", "freehand":
 		return true
 	default:
 		return false

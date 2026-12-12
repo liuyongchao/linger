@@ -406,7 +406,7 @@ export class RunnerGateway
 
   canReadDetachedHistory(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
   ): boolean {
     return this.#debug.canReadDetachedHistory(computerId, runtimeType);
   }
@@ -587,7 +587,7 @@ export class RunnerGateway
 
   supportsSessionCompaction(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
   ): boolean {
     return this.#connections.supportsSessionCompaction(computerId, runtimeType);
   }
@@ -626,7 +626,7 @@ export class RunnerGateway
 
   supportsModelInvoke(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
   ): boolean {
     return this.#connections.supportsModelInvoke(computerId, runtimeType);
   }

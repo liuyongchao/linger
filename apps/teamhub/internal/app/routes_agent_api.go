@@ -10,6 +10,7 @@ import (
 // operations.
 func (a *App) agentAPIRoutes() []contractRoute {
 	return []contractRoute{
+		route(http.MethodPost, "/api/agent/v1/wechat-bot", teamhubagentapi.UseWeChatBotParams{}, a.useWeChatBot),
 		route(http.MethodPost, "/api/agent/v1/account-profile/query", nil, a.getAgentAccountProfile),
 		route(http.MethodPost, "/api/agent/v1/account-profile/updates", nil, a.updateAgentAccountProfile),
 		route(http.MethodPost, "/api/agent/v1/agents", nil, a.createAgent),

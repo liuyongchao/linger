@@ -97,30 +97,39 @@ export function validateInput(value: unknown): Input {
     throw new Error("Invalid GPU sharing consent");
   if (
     input.setupChoice !== undefined &&
-    !["local-models", "codex", "claude", "pi", "antigravity"].includes(
-      String(input.setupChoice),
-    )
+    ![
+      "local-models",
+      "codex",
+      "claude",
+      "pi",
+      "antigravity",
+      "freehand",
+    ].includes(String(input.setupChoice))
   )
     throw new Error("Invalid setup choice");
   if (input.linkedRuntimes !== undefined) {
     const linked = input.linkedRuntimes;
     if (
       !Array.isArray(linked) ||
-      linked.length > 3 ||
+      linked.length > 4 ||
       new Set(linked).size !== linked.length ||
       linked.some(
         (entry) =>
-          entry !== "codex" && entry !== "claude" && entry !== "antigravity",
+          entry !== "codex" &&
+          entry !== "claude" &&
+          entry !== "antigravity" &&
+          entry !== "freehand",
       )
     )
       throw new Error("Invalid linked runtimes");
     if (
       input.setupChoice !== "codex" &&
       input.setupChoice !== "claude" &&
-      input.setupChoice !== "antigravity"
+      input.setupChoice !== "antigravity" &&
+      input.setupChoice !== "freehand"
     )
       throw new Error(
-        "Linked runtimes need a codex, claude, or antigravity setup choice",
+        "Linked runtimes need a subscription runtime setup choice",
       );
   }
   if (input.localModel !== undefined) {
@@ -150,7 +159,7 @@ export function validateInput(value: unknown): Input {
     throw new Error("Review and approval require separate requests");
   if (
     input.preparation !== undefined &&
-    !["codex", "claude", "pi", "antigravity"].includes(
+    !["codex", "claude", "pi", "antigravity", "freehand"].includes(
       String(input.preparation),
     )
   )

@@ -466,3 +466,17 @@ test("downloads missing localmodels tool synchronously only for local-models ins
     undefined,
   );
 });
+
+test("hands off the managed FreeHand executable without standalone account paths", async () => {
+  vi.mocked(readSetupChoice).mockResolvedValue("freehand");
+  vi.mocked(managedRuntimeEnvironment).mockResolvedValue({
+    LINGER_FREEHAND_PATH: "/managed/freehand",
+    FREEHAND_HOME: "/standalone/account",
+  });
+  const result = await instanceRuntime("/home", "local");
+  expect(result).toMatchObject({
+    setupChoice: "freehand",
+    environment: { LINGER_FREEHAND_PATH: "/managed/freehand" },
+  });
+  expect(result?.environment).not.toHaveProperty("FREEHAND_HOME");
+});

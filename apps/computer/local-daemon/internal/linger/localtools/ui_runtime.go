@@ -34,6 +34,7 @@ import (
 
 const unifiedToolTimeout = 10 * time.Minute
 const uiImageBudget = 12 * 1024 * 1024
+const uiImageBudgetNotice = "Image omitted: the UI image budget is exhausted. Call ui_reset to capture more images."
 
 // maxReturnedTextBytes caps a single returned observation or text value sent
 // back to the model (~3K tokens for YAML/AX trees) so multi-step browsing and
@@ -482,7 +483,7 @@ func (u *uiExecution) call(ctx context.Context, name string, args json.RawMessag
 			summary["error_code"] = errCode
 		}
 		if errCode == "COMPUTER_TARGET_OCCLUDED" && len(errOccluder) > 0 {
-			summary["occluder"] = json.RawMessage(errOccluder)
+			summary["occluder"] = errOccluder
 		}
 		if hasTrustedExpectation {
 			summary["expectation"] = trustedExpectation
@@ -1967,7 +1968,7 @@ func (u *uiExecution) dispatch(ctx context.Context, call uiruntime.Call) (output
 		if call.Namespace == "browser" && name == "browser_click" && structuredCode == "COMPUTER_TARGET_OCCLUDED" {
 			structuredOccluder = parseValidatedOccluder(structured.Occluder)
 		}
-		var callErr error = fmt.Errorf("UI tool failed: %s", text)
+		callErr := fmt.Errorf("UI tool failed: %s", text)
 		if structured.ErrorReason == "front_window_blocked" {
 			callErr = classifiedUIError{err: callErr, sentinels: []error{uiruntime.ErrFrontWindowBlocked}}
 		}
@@ -2764,7 +2765,7 @@ func (u *uiExecution) handleVisualCall(method string, rawArgs json.RawMessage) (
 		return nil, err
 	}
 	if u.imageBytes+len(res.ImagePart) > uiImageBudget {
-		return nil, errors.New("Image omitted: the UI image budget is exhausted. Call ui_reset to capture more images.")
+		return nil, errors.New(uiImageBudgetNotice)
 	}
 	u.visualTransformed = true
 	newID := rand.Text()
@@ -2939,7 +2940,7 @@ func (u *uiExecution) retainImages(raw json.RawMessage, call uiruntime.Call) (js
 			if window.Pixels != "" {
 				result["visual_status"] = json.RawMessage(`"unavailable"`)
 			}
-			note, _ := json.Marshal(map[string]string{"type": "text", "text": "Image omitted: the UI image budget is exhausted. Call ui_reset to capture more images."})
+			note, _ := json.Marshal(map[string]string{"type": "text", "text": uiImageBudgetNotice})
 			kept = append(kept, note)
 			continue
 		}

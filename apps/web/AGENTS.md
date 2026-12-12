@@ -378,6 +378,23 @@ computer` group. An absent model is downloadable unless the Computer refuses
      Agent replies via `voice-dictation-reply-watcher.ts` and
      `linger.voice.dictation.tts`, and exposes the reply `soundOff` mute toggle
      in both `VoiceModeControls` and `VoiceModeMiniWindow`.
+- Settings > Channels shows WeChat Bot beside the independent WeChat pairing
+  card only when TeamHub reports owner availability. All bot operations use
+  the authenticated generated `POST /v0/wechat-bot` client. The server binds
+  the current owner and supplies the Bot status in Web and Desktop. There is
+  no platform check, embedded document, adapter URL or browser-side token store.
+  Before connection the switch opens the Connectors key dialog. Only connect
+  carries a key. It reads saved intake, never enabling it. Once connected,
+  the title and icon open the full Settings view even while paused. The switch
+  controls only new requests. Show confirmed status, refresh on Back and
+  foreground, cancel stale reads before writes and recheck uncertain outcomes.
+  Controls and rules use separate revision-checked writes. A conflicting draft
+  requires explicit discard. Preserve wildcard group defaults and the distinction
+  between inherited and explicitly empty member lists. Select people and groups
+  by stable ID. Fetch names and bounded batches of visible avatar images through
+  TeamHub, including on manual refresh. Display available portraits while
+  Native refreshes them and retain cached images for missing IDs or timeouts.
+  Accept only inline raster images.
 - `src/features/settings`: Settings shell (`SettingsLayout`) and sections,
   including Settings › Phones (`settings/phones`, `PhonesSettingsPage`) for
   one-time QR phone pairing, paired phone approval and removal, same-Wi-Fi and
@@ -766,3 +783,9 @@ computer` group. An absent model is downloadable unless the Computer refuses
     and a test of translated text reads the expected string from the catalog
     instead of writing Chinese, which the repository gate allows only under
     `src/i18n/locales/`.
+
+FreeHand uses the existing Harness card and managed setup dialog. Availability
+follows the selected Computer platform and runtime support, never browser OS.
+Windows shows an unsupported card with no actions; that optional runtime does
+not affect readiness of other runtimes. Its sign-in uses a separate managed
+account and its default model represents the runtime configuration.

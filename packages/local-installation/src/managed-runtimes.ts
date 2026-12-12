@@ -41,7 +41,12 @@ import {
   isDaemonRuntimeSetupRuntime,
 } from "./daemon-runtime-setup.js";
 
-export type NativeRuntime = "codex" | "claude" | "pi" | "antigravity";
+export type NativeRuntime =
+  | "codex"
+  | "claude"
+  | "pi"
+  | "antigravity"
+  | "freehand";
 export type RuntimePreparationOptions = Omit<PreparationOptions, "dependency">;
 export interface RuntimeDependencies {
   run?: typeof runProcess;
@@ -107,6 +112,8 @@ const runtimeFailures = new Set([
   "RUNTIME_ACTION_FAILED",
   "RUNTIME_EXTENSIONS_FAILED",
   "LOCALMODELS_RUNTIME_UNAVAILABLE",
+  "RUNTIME_PLATFORM_UNSUPPORTED",
+  "RUNTIME_SETUP_UNAVAILABLE",
 ]);
 export function runtimeFailureCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | null)?.code;
@@ -174,7 +181,9 @@ function isRuntimeDescriptor(value: unknown): value is RuntimeDescriptor {
   const row = value as Partial<RuntimeDescriptor>;
   return (
     typeof row.runtime === "string" &&
-    ["codex", "claude", "pi", "antigravity"].includes(row.runtime) &&
+    ["codex", "claude", "pi", "antigravity", "freehand"].includes(
+      row.runtime,
+    ) &&
     typeof row.installed === "boolean" &&
     typeof row.authenticated === "boolean" &&
     Array.isArray(row.argvPrefix)
@@ -222,7 +231,9 @@ function inspectionFromDescriptor(
       ? {}
       : {
           loginInstructions:
-            "Choose an API provider and enter its key in Linger.",
+            runtime === "freehand"
+              ? "Use Linger's FreeHand sign-in to connect its separate managed account."
+              : "Choose an API provider and enter its key in Linger.",
         }),
     descriptor: row,
   };
@@ -359,7 +370,13 @@ export async function readModelSourceRuntimeHints(
     }
     const runtimePaths: Partial<Record<NativeRuntime, string>> = {};
     if (parsed.runtime_paths && typeof parsed.runtime_paths === "object") {
-      for (const runtime of ["codex", "claude", "pi", "antigravity"] as const) {
+      for (const runtime of [
+        "codex",
+        "claude",
+        "pi",
+        "antigravity",
+        "freehand",
+      ] as const) {
         const val = (parsed.runtime_paths as Record<string, unknown>)[runtime];
         if (typeof val !== "string" || !path.isAbsolute(val)) continue;
         if (
@@ -611,7 +628,8 @@ async function reconcileDescriptorsWithDaemon(
  * Reads runtime descriptors from `localmodels harness status` without probing
  * `local-daemon`. Callers that only need managed profile environment variables,
  * executable paths, or model configuration use this directly without triggering
- * CLI authentication probes.
+ * CLI authentication probes. FreeHand belongs to the daemon setup owner and
+ * always uses its managed account probe instead of the kit's harness catalog.
  */
 export async function inspectRuntimeDescriptors(
   home: string,
@@ -621,9 +639,21 @@ export async function inspectRuntimeDescriptors(
     runtime?: NativeRuntime;
     platform?: NodeJS.Platform;
   } = {},
-  dependencies: Pick<RuntimeDependencies, "localmodels"> = {},
+  dependencies: RuntimeDependencies = {},
 ): Promise<RuntimeDescriptor[]> {
   options.signal?.throwIfAborted();
+  if (options.runtime === "freehand") {
+    const state = await inspectRuntime(
+      "freehand",
+      {
+        home,
+        ...options,
+        signal: options.signal ?? new AbortController().signal,
+      },
+      dependencies,
+    );
+    return [state.descriptor];
+  }
   try {
     const result = await (dependencies.localmodels ?? runLocalmodels)(
       home,
@@ -687,7 +717,12 @@ export async function inspectLinkedRuntimeDescriptors(
   dependencies: Pick<RuntimeDependencies, "localmodels"> = {},
 ): Promise<RuntimeDescriptor[]> {
   const choice = await readSetupChoice({ root: instanceRoot });
-  if (choice !== "codex" && choice !== "claude" && choice !== "antigravity")
+  if (
+    choice !== "codex" &&
+    choice !== "claude" &&
+    choice !== "antigravity" &&
+    choice !== "freehand"
+  )
     return [];
   const linked = (await readLinkedRuntimes({ root: instanceRoot })).filter(
     (runtime) => runtime !== choice,
@@ -849,6 +884,14 @@ export async function installNativeRuntime(
   dependencies: RuntimeDependencies = {},
 ): Promise<InstallOutcome> {
   options.signal.throwIfAborted();
+  if (
+    runtime === "freehand" &&
+    (options.platform ?? process.platform) === "win32"
+  ) {
+    throw Object.assign(new Error("FreeHand is not supported on Windows."), {
+      code: "RUNTIME_PLATFORM_UNSUPPORTED",
+    });
+  }
   if (runtime === "pi" && options.skipHarnessWhenBundledPiMatches) {
     const fastBound = await tryFastBindBundledPi(options, dependencies);
     if (fastBound) return fastBound;
@@ -868,7 +911,9 @@ export async function installNativeRuntime(
   // daemon delegation.
   if (
     isDaemonRuntimeSetupRuntime(runtime) &&
-    (!dependencies.localmodels || dependencies.installWithDaemon)
+    (runtime === "freehand" ||
+      !dependencies.localmodels ||
+      dependencies.installWithDaemon)
   ) {
     const installViaDaemon =
       dependencies.installWithDaemon ?? installRuntimeWithDaemon;
@@ -919,6 +964,14 @@ export async function installNativeRuntime(
     }
   }
 
+  if (runtime === "freehand") {
+    throw Object.assign(
+      new Error(
+        "Update Linger to install FreeHand through its managed runtime setup.",
+      ),
+      { code: "RUNTIME_SETUP_UNAVAILABLE" },
+    );
+  }
   const tool = dependencies.localmodels ?? runLocalmodels;
   const plans = path.join(path.resolve(options.home), "setup", "harness-plans");
   await privateDirectory(plans);
@@ -1140,6 +1193,34 @@ export async function inspectRuntime(
   options: Omit<RuntimePreparationOptions, "onEvent">,
   dependencies: RuntimeDependencies = {},
 ): Promise<RuntimeInspection> {
+  if (runtime === "freehand") {
+    if ((options.platform ?? process.platform) === "win32") {
+      return inspectionFromDescriptor(
+        runtime,
+        {
+          runtime,
+          executable: null,
+          argvPrefix: [],
+          installed: false,
+          authenticated: false,
+          authMode: null,
+          status: "incompatible",
+          loginCommand: null,
+        },
+        options.platform,
+      );
+    }
+    const state = await inspectRuntimeWithDaemon(
+      runtime,
+      options,
+      dependencies,
+    );
+    if (state) return state;
+    throw Object.assign(
+      new Error("Update Linger to inspect its managed FreeHand runtime."),
+      { code: "RUNTIME_SETUP_UNAVAILABLE" },
+    );
+  }
   // Prefer local-daemon directly so fresh installs and bundled Pi need no
   // Python subprocess when the daemon binary is available.
   if (
