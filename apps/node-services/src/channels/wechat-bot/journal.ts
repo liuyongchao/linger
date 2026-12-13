@@ -74,6 +74,83 @@ function validateDay(day: unknown): asserts day is string {
   );
 }
 
+async function historyPage(
+  sql: postgres.TransactionSql,
+  chat: string,
+  day: string,
+  after = "0",
+) {
+  requireValue(typeof after === "string" && /^\d{1,18}$/u.test(after));
+  const rows = await sql<{ seq: string; record: Record<string, unknown> }[]>`
+    SELECT seq::text, event || jsonb_build_object('received_at',received_at,'intake_paused',intake_paused,
+      'channel','linger','should_forward',state <> 'archived') AS record
+    FROM wechat_bot_events WHERE chat_id=${chat} AND event_day=${day} AND seq>${after}::bigint
+    ORDER BY wechat_bot_events.seq LIMIT 101`;
+  return {
+    records: rows.slice(0, 100).map((row) => row.record),
+    next: rows.length > 100 ? rows[99]!.seq : undefined,
+  };
+}
+
+// TeamHub verifies the owner's structured Agent reference. A preview never
+// claims a delivery job, even if the requested group has a pending event.
+async function preview(
+  sql: postgres.TransactionSql,
+  binding: Binding,
+  { run_id, message_ids, request }: Wire["WeChatBotNodeAgentRequest"],
+) {
+  const { group, day, after } = request;
+  validateDay(day);
+  requireValue(
+    typeof group === "string" &&
+      group.length <= 256 &&
+      /^[\w.-]+@chatroom$/u.test(group) &&
+      Object.keys(request).every((field) =>
+        ["action", "group", "day", "after"].includes(field),
+      ),
+  );
+  const policy = parsePolicy(binding.policy);
+  if (
+    !binding.enabled ||
+    policy.groups[group]?.allowDigestPreview !== true ||
+    message_ids.length !== 1
+  )
+    throw new BotFault(403);
+
+  // Use the most recent actual mention of the account on this local day.
+  // An ambiguous or revoked mention must not silently select an older identity.
+  const [row] = await sql<{ event: EventRecord }[]>`
+    SELECT event FROM wechat_bot_events
+    WHERE chat_id=${group} AND event_day=${day} AND NOT intake_paused
+      AND event #> '{raw,data,native_wake_mention}' = 'true'::jsonb
+      AND event->'is_self' = 'false'::jsonb
+      AND NOT EXISTS (SELECT 1 FROM wechat_bot_events
+                      WHERE message_id=${message_ids[0]!} OR run_id=${run_id})
+    ORDER BY seq DESC LIMIT 1`;
+  const mention = row?.event;
+  if (
+    !mention?.is_group ||
+    mention.room_id !== group ||
+    !admitted(policy, mention) ||
+    !Array.isArray(mention.at_list)
+  )
+    throw new BotFault(403);
+  const targets = new Set(mention.at_list.filter((id) => id !== "mentioned"));
+  const [target] = targets;
+  if (
+    targets.size !== 1 ||
+    !target ||
+    /^(?:all|notifyall)$/iu.test(target) ||
+    /[@\s,]/u.test(target)
+  )
+    throw new BotFault(403);
+  return {
+    status: "preview" as const,
+    event: { ...mention },
+    ...(await historyPage(sql, group, day, after)),
+  };
+}
+
 export class Journal {
   readonly #db: postgres.Sql;
   readonly #config: BotConfig;
@@ -189,13 +266,10 @@ export class Journal {
     });
   }
 
-  async agent({
-    run_id,
-    message_ids,
-    request,
-  }: Wire["WeChatBotNodeAgentRequest"]): Promise<
-    Wire["WeChatBotAgentResponse"]
-  > {
+  async agent(
+    input: Wire["WeChatBotNodeAgentRequest"],
+  ): Promise<Wire["WeChatBotAgentResponse"]> {
+    const { run_id, message_ids, request } = input;
     requireValue(
       typeof run_id === "string" &&
         run_id.trim() &&
@@ -205,8 +279,9 @@ export class Journal {
     return this.#db.begin(async (sql) => {
       const [binding] = await sql<
         Binding[]
-      >`SELECT connected,policy FROM wechat_bot_binding FOR SHARE`;
+      >`SELECT connected,enabled,policy FROM wechat_bot_binding FOR SHARE`;
       if (!binding?.connected) throw new BotFault(403);
+      if (request.action === "preview") return preview(sql, binding, input);
       const jobs = await sql<
         Job[]
       >`SELECT *,expires_at <= now() AS expired FROM wechat_bot_events
@@ -241,19 +316,9 @@ export class Journal {
         throw new BotFault(403);
       if (request.action === "archive") {
         validateDay(request.day);
-        const after = request.after ?? "0";
-        requireValue(typeof after === "string" && /^\d{1,18}$/u.test(after));
-        const rows = await sql<
-          { seq: string; record: Record<string, unknown> }[]
-        >`
-          SELECT seq::text, event || jsonb_build_object('received_at',received_at,'intake_paused',intake_paused,
-            'channel','linger','should_forward',state <> 'archived') AS record
-          FROM wechat_bot_events WHERE chat_id=${job.chat_id} AND event_day=${request.day} AND seq>${after}::bigint
-          ORDER BY wechat_bot_events.seq LIMIT 101`;
         return {
           status: "archive" as const,
-          records: rows.slice(0, 100).map((row) => row.record),
-          next: rows.length > 100 ? rows[99]!.seq : undefined,
+          ...(await historyPage(sql, job.chat_id, request.day, request.after)),
         };
       }
       requireValue(

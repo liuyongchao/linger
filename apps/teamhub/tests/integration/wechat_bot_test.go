@@ -21,6 +21,11 @@ func TestWeChatBotBoundRunAndDelivery(t *testing.T) {
 	testWeChatBotDelivery(t, "skill")
 }
 
+func TestWeChatBotOwnerPreview(t *testing.T) {
+	allowParallelIntegrationTest(t)
+	testWeChatBotDelivery(t, "preview")
+}
+
 func TestWeChatBotAutomaticDelivery(t *testing.T) {
 	allowParallelIntegrationTest(t)
 	for _, scenario := range []string{"automatic", "ambiguous", "aborted", "interrupted"} {
@@ -46,6 +51,10 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 		calls <- command
 		if owner, err := command.AsWeChatBotNodeOwnerRequest(); err == nil && owner.Kind == "owner" {
 			_, _ = io.WriteString(w, `{"available":true,"connected":true,"enabled":false}`)
+			return
+		}
+		if agent, err := command.AsWeChatBotNodeAgentRequest(); err == nil && agent.Request.Action == "preview" {
+			_, _ = io.WriteString(w, `{"status":"preview","event":{"msg_id":"mention"},"records":[{"msg_id":"one"}]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"status":"none"}`)
@@ -108,7 +117,7 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	const internalPath = "/internal/v1/channels/wechat-bot"
 	post := wire.WeChatBotInternalRequest{
 		Action: "post", TenantId: acmeTenant, AccountId: owner.AccountId, HumanId: owner.HumanId, RoomId: room,
-		AgentId: "actor_acme_official", RuntimeAgentId: acmeOfficialAgentManagementID, SourceKey: "source", Text: "Generate a travel report",
+		AgentId: "actor_acme_official", RuntimeAgentId: acmeOfficialAgentManagementID, SourceKey: "source", Text: "@official Generate a travel report",
 	}
 	call(internalPath, credential.AccessToken, "", "", post, http.StatusUnauthorized)
 	dispatch := func(request wire.WeChatBotInternalRequest, want int) []byte {
@@ -125,7 +134,25 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	const epoch = "bot-test-epoch"
 	startRuntimeEpoch(t, runtime, epoch)
 	var posted wire.WeChatBotInternalResponse
-	decode(t, dispatch(post, http.StatusOK), &posted)
+	if scenario == "preview" {
+		code, _, body := env.request(alice, http.MethodPost, "/v0/rooms/"+room+"/messages", map[string]any{
+			"raw_message": post.Text,
+			"segments": []map[string]any{
+				{"type": "reference", "content": "@official", "target_type": "agent", "target": post.AgentId},
+				{"type": "text", "content": " Generate a travel report"},
+			},
+		}, "request-preview")
+		if code != http.StatusCreated {
+			t.Fatalf("owner message: %d %s", code, body)
+		}
+		var message struct {
+			ID string `json:"id"`
+		}
+		decode(t, body, &message)
+		posted.MessageId = message.ID
+	} else {
+		decode(t, dispatch(post, http.StatusOK), &posted)
+	}
 	if posted.MessageId == "" {
 		t.Fatal("no message receipt")
 	}
@@ -163,6 +190,48 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	if err != nil || !opened.Opened {
 		t.Fatalf("open Run: %+v %v", opened, err)
 	}
+	const agentPath = "/api/agent/v1/wechat-bot"
+	preview := map[string]any{"action": "preview", "group": "room@chatroom", "day": "2026-12-13"}
+	if scenario == "preview" {
+		call(agentPath, credential.AccessToken, shared, runID, preview, http.StatusForbidden)
+		call(agentPath, credential.AccessToken, room, "unknown", preview, http.StatusForbidden)
+		call(agentPath, credential.AccessToken, room, runID, map[string]any{"action": "preview", "message_ids": []string{posted.MessageId}}, http.StatusBadRequest)
+		if len(calls) != 0 {
+			t.Fatal("invalid preview reached Channels")
+		}
+		reply := call(agentPath, credential.AccessToken, room, runID, preview, http.StatusOK)
+		source, err := (<-calls).AsWeChatBotNodeAgentRequest()
+		if err != nil || source.RoomId != room || source.RunId != runID || !slices.Equal(source.MessageIds, []string{posted.MessageId}) ||
+			source.Request.Group == nil || *source.Request.Group != preview["group"] || !bytes.Contains(reply, []byte(`"status":"preview"`)) {
+			t.Fatalf("invalid preview scope: %+v %s %v", source, reply, err)
+		}
+		if _, err := runtime.FinishLocalRun(ctx, agentruntimestate.FinishLocalRunInput{
+			ContextKey: contextKey, Epoch: epoch, RunID: runID, Terminal: json.RawMessage(`{"type":"failed","error":"test"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		call(agentPath, credential.AccessToken, room, runID, preview, http.StatusForbidden)
+		first := runtimeInput("owner-input", "trusted_turn", "room:"+room, post.Text)
+		first.SourceMessageID = posted.MessageId
+		second := runtimeInput("extra-input", "trusted_turn", "", "other")
+		if _, err := runtime.SubmitTrustedTurn(ctx, agentruntimestate.SubmitTrustedTurnInput{
+			ContextKey: contextKey, Epoch: epoch, Inputs: []agentruntimestate.RuntimeInput{first, second},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mixed := claim("claim-mixed")
+		if mixed == "" {
+			t.Fatal("expected a mixed Run")
+		}
+		call(agentPath, credential.AccessToken, room, mixed, preview, http.StatusForbidden)
+		if len(calls) != 0 {
+			t.Fatal("inactive or mixed preview reached Channels")
+		}
+		return
+	}
+	// Native forwards the same visible text. Even before it records the
+	// Message ID in its event journal, it cannot supply a structured mention.
+	call(agentPath, credential.AccessToken, room, runID, preview, http.StatusForbidden)
 	var replay wire.WeChatBotInternalResponse
 	decode(t, dispatch(post, http.StatusOK), &replay)
 	if replay.MessageId != posted.MessageId {
@@ -174,7 +243,6 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	bad = post
 	bad.Text = "changed"
 	dispatch(bad, http.StatusConflict)
-	const agentPath = "/api/agent/v1/wechat-bot"
 	claimRequest := map[string]any{"action": "claim"}
 	call(agentPath, credential.AccessToken, shared, runID, claimRequest, http.StatusForbidden)
 	call(agentPath, credential.AccessToken, room, "unknown", claimRequest, http.StatusForbidden)

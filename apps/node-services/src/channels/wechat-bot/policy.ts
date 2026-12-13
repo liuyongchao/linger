@@ -68,13 +68,22 @@ export function parsePolicy(value: unknown): Policy {
         !Object.hasOwn(groups, id) &&
         isRecord(rule) &&
         Object.keys(rule).every((key) =>
-          ["groupPolicy", "allowFrom", "enabled", "requireMention"].includes(
-            key,
-          ),
+          [
+            "groupPolicy",
+            "allowFrom",
+            "enabled",
+            "requireMention",
+            "allowDigestPreview",
+          ].includes(key),
         ),
     );
     const parsed: Rule = {};
-    for (const key of ["enabled", "requireMention"] as const) {
+    requireValue(id !== "*" || rule.allowDigestPreview === undefined);
+    for (const key of [
+      "enabled",
+      "requireMention",
+      "allowDigestPreview",
+    ] as const) {
       const setting = rule[key];
       if (setting !== undefined) {
         requireValue(typeof setting === "boolean");

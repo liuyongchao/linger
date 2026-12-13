@@ -1158,6 +1158,7 @@ func (e TrackingItemUpdateStatus) Valid() bool {
 const (
 	Archive WeChatBotAgentRequestAction = "archive"
 	Claim   WeChatBotAgentRequestAction = "claim"
+	Preview WeChatBotAgentRequestAction = "preview"
 	Publish WeChatBotAgentRequestAction = "publish"
 )
 
@@ -1167,6 +1168,8 @@ func (e WeChatBotAgentRequestAction) Valid() bool {
 	case Archive:
 		return true
 	case Claim:
+		return true
+	case Preview:
 		return true
 	case Publish:
 		return true
@@ -1180,6 +1183,7 @@ const (
 	WeChatBotAgentResponseStatusArchive   WeChatBotAgentResponseStatus = "archive"
 	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
 	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
+	WeChatBotAgentResponseStatusPreview   WeChatBotAgentResponseStatus = "preview"
 	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
 )
 
@@ -1191,6 +1195,8 @@ func (e WeChatBotAgentResponseStatus) Valid() bool {
 	case WeChatBotAgentResponseStatusClaimed:
 		return true
 	case WeChatBotAgentResponseStatusNone:
+		return true
+	case WeChatBotAgentResponseStatusPreview:
 		return true
 	case WeChatBotAgentResponseStatusPublished:
 		return true
@@ -3524,15 +3530,18 @@ type TrackingItemVersion struct {
 	Id               string `json:"id"`
 }
 
-// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files.
 type WeChatBotAgentRequest struct {
-	Action    WeChatBotAgentRequestAction `json:"action"`
-	After     *string                     `json:"after,omitempty"`
-	Day       *string                     `json:"day,omitempty"`
-	Files     *[]WeChatBotFile            `json:"files,omitempty"`
-	MessageId *string                     `json:"message_id,omitempty"`
-	SourceKey *string                     `json:"source_key,omitempty"`
-	Text      *string                     `json:"text,omitempty"`
+	Action WeChatBotAgentRequestAction `json:"action"`
+	After  *string                     `json:"after,omitempty"`
+	Day    *string                     `json:"day,omitempty"`
+	Files  *[]WeChatBotFile            `json:"files,omitempty"`
+
+	// Group Exact Native group ID for a read-only preview.
+	Group     *string `json:"group,omitempty"`
+	MessageId *string `json:"message_id,omitempty"`
+	SourceKey *string `json:"source_key,omitempty"`
+	Text      *string `json:"text,omitempty"`
 }
 
 // WeChatBotAgentRequestAction defines model for WeChatBotAgentRequest.Action.

@@ -84,6 +84,14 @@ func (b *WeChatBot) Use(ctx context.Context, principal agentcredential.Principal
 	if len(messageIDs) == 0 {
 		return out, ErrForbidden
 	}
+	if request.Action == "preview" {
+		if len(messageIDs) != 1 {
+			return out, ErrForbidden
+		}
+		if err := b.authorizePreview(ctx, roomID, runID, messageIDs[0], principal.AgentActorID); err != nil {
+			return out, err
+		}
+	}
 	var body node.WeChatBotNodeRequest
 	if err := body.FromWeChatBotNodeAgentRequest(node.WeChatBotNodeAgentRequest{
 		Kind: "agent", TenantId: principal.TenantID, AgentId: principal.AgentID, RoomId: roomID,
@@ -96,6 +104,34 @@ func (b *WeChatBot) Use(ctx context.Context, principal agentcredential.Principal
 		return out, ErrNodeServicesError
 	}
 	return out, err
+}
+
+func (b *WeChatBot) authorizePreview(ctx context.Context, roomID, runID, sourceID, agentActorID string) error {
+	// The source query lists distinct owner Messages. A mixed Run could
+	// also carry inputs without a Message or from another origin.
+	inputs, err := b.queries.ListAgentLocalRunInputs(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if len(inputs) != 1 || !inputs[0].SourceMessageID.Valid || inputs[0].SourceMessageID.String != sourceID {
+		return ErrForbidden
+	}
+	message, err := b.queries.GetMessageInRoom(ctx, store.GetMessageInRoomParams{ID: sourceID, RoomID: roomID})
+	if err != nil {
+		return err
+	}
+	// Channel posts are text only. A literal @ in that text cannot grant
+	// access, even before Channels persists the post's Message receipt.
+	var segments []httpapi.ReferenceSegment
+	if err := json.Unmarshal(message.Segments, &segments); err != nil {
+		return err
+	}
+	for _, segment := range segments {
+		if segment.Type == "reference" && segment.TargetType == httpapi.ReferenceSegmentTargetTypeAgent && segment.Target == agentActorID {
+			return nil
+		}
+	}
+	return ErrForbidden
 }
 
 func (b *WeChatBot) command(ctx context.Context, body node.WeChatBotNodeRequest, out any) error {

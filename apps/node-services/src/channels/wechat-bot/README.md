@@ -48,6 +48,27 @@ Initial values seed the database once. Pause intake and drain jobs, including
 uncertain deliveries, before changing a Room or Agent in the file and restarting.
 A new tenant, owner or Native account requires separate data migration.
 
+## Read-only group previews
+
+In the owner's Direct Room, mention the provisioned Agent using the Linger
+mention picker and supply the exact authorized group name and an optional
+calendar day. The digest Skill resolves the name against manually approved
+groups on the Computer. The server accepts the resulting Native group ID,
+never a display name. The owner must also grant `allowDigestPreview: true`
+on that specific group in the existing versioned policy. The wildcard cannot
+grant history access. Removing this flag revokes access without changing wake
+permissions. Leave it unset for groups that do not need this feature.
+
+The Agent endpoint accepts `action: preview`, `group`, `day` and an optional
+`after` cursor. A single active owner input must explicitly reference this
+Agent. Text from WeChat, mixed inputs and another Room cannot initiate a
+preview. The channel must be enabled. Each page rechecks the most recent
+active mention of the account on that day against current sender and group
+policy. Missing or ambiguous targets are rejected. The response contains
+the mention event and a page of that group's archive, without a delivery
+key. Return verified cards in the requesting Room only. Never reuse a
+preview for a WeChat publication.
+
 ## Ordinary replies
 
 Send one final Room message. Mark progress as continuing. TeamHub resolves

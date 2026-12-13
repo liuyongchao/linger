@@ -427,4 +427,124 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     expect(await journal.next()).toBeUndefined();
     expect(send).toHaveBeenCalledTimes(count);
   });
+
+  it("previews only an explicitly authorized day and cannot claim, publish, or cross groups", async () => {
+    await sql`TRUNCATE wechat_bot_receipts, wechat_bot_events, wechat_bot_binding`;
+    await journal.initialize();
+    const group = source.threadId;
+    const day = "2026-11-11";
+    const request = { action: "preview", group, day };
+    const preview = (fields = {}) =>
+      agent({ ...request, ...fields }, "direct", ["owner-input"]);
+    const setRule = async (rule: object) =>
+      owner({
+        action: "policy",
+        revision: (await journal.binding()).revision,
+        policy: {
+          ...config.initial_policy,
+          groups: { "*": { groupPolicy: "open" }, [group]: rule },
+        },
+      });
+    const control = async (enabled: boolean) =>
+      owner({
+        action: "control",
+        enabled,
+        revision: (await journal.binding()).revision,
+      });
+    await owner({ action: "connect", key: "key" });
+    await control(true);
+    const incoming = { ...event, at_list: ["recipient"] };
+    await journal.ingest("c0", "c1", incoming);
+    await sql`UPDATE wechat_bot_events SET message_id='forwarded',run_id='channel',state='delivered' WHERE native_message_id='one'`;
+    await journal.ingest("c1", "c2", {
+      ...incoming,
+      room_id: "second@chatroom",
+      msg_id: "foreign",
+    });
+    await journal.ingest("c2", "c3", {
+      ...incoming,
+      timestamp: incoming.timestamp - 86400,
+      msg_id: "earlier",
+    });
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    await setRule({ allowDigestPreview: true });
+    const snapshot = async () =>
+      sql`SELECT * FROM wechat_bot_events ORDER BY seq`;
+    const before = await snapshot();
+    const binding = await journal.binding();
+    expect(await preview()).toEqual({
+      status: "preview",
+      event: incoming,
+      records: [
+        expect.objectContaining({ msg_id: incoming.msg_id, room_id: group }),
+      ],
+    });
+    expect(await snapshot()).toEqual(before);
+    expect(await journal.binding()).toEqual(binding);
+    for (const ids of [["forwarded"], ["owner-input", "forwarded"], []]) {
+      await expect(agent(request, "direct", ids)).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+    for (const fields of [
+      { day: "2026-11-31" },
+      { after: "-1" },
+      { group: "*" },
+      { source_key: key },
+    ]) {
+      await expect(preview(fields)).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(preview({ group: "second@chatroom" })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(preview({ day: "2026-11-09" })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      agent(
+        {
+          action: "publish",
+          source_key: key,
+          text: "preview",
+          message_id: "answer",
+          files: [],
+        },
+        "direct",
+        ["owner-input"],
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    await control(false);
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    await control(true);
+    await setRule({
+      allowDigestPreview: true,
+      groupPolicy: "allowlist",
+      allowFrom: ["other"],
+    });
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    await setRule({ allowDigestPreview: true, enabled: false });
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    await setRule({ allowDigestPreview: true });
+    await journal.ingest("c3", "c4", {
+      ...incoming,
+      msg_id: "ambiguous",
+      at_list: ["recipient", "other"],
+    });
+    await expect(preview()).rejects.toMatchObject({ status: 403 });
+    await journal.ingest("c4", "c5", { ...incoming, msg_id: "recent" });
+    await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event_day,event,state)
+      SELECT 'history-'||n,${group},${day}::date,${JSON.stringify({ ...event, is_self: true, at_list: [] })}::text::jsonb,'archived' FROM generate_series(1,99) AS n`;
+    const first = await preview();
+    expect(first).toMatchObject({
+      status: "preview",
+      event: { msg_id: "recent" },
+      next: expect.any(String),
+    });
+    expect("records" in first && first.records).toHaveLength(100);
+    const after = "next" in first ? first.next : undefined;
+    const last = await preview({ after });
+    expect("records" in last && last.records).toHaveLength(2);
+    await setRule({});
+    await expect(preview({ after })).rejects.toMatchObject({ status: 403 });
+  });
 });

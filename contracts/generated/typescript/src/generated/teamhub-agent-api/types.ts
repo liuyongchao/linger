@@ -3015,10 +3015,12 @@ export interface components {
       /** @enum {string} */
       delivery: "file" | "auto";
     };
-    /** @description Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files. */
+    /** @description Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files. */
     WeChatBotAgentRequest: {
       /** @enum {string} */
-      action: "claim" | "archive" | "publish";
+      action: "claim" | "archive" | "preview" | "publish";
+      /** @description Exact Native group ID for a read-only preview. */
+      group?: string;
       source_key?: string;
       day?: string;
       after?: string;
@@ -3028,7 +3030,7 @@ export interface components {
     };
     WeChatBotAgentResponse: {
       /** @enum {string} */
-      status: "none" | "claimed" | "published" | "archive";
+      status: "none" | "claimed" | "published" | "archive" | "preview";
       source_key?: string;
       message_id?: string;
       event?: {

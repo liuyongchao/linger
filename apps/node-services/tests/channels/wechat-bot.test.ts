@@ -147,6 +147,9 @@ describe("Native access", () => {
     expect(() =>
       parsePolicy({ ...policy, groups: { "*": { enabled: "false" } } }),
     ).toThrow();
+    expect(() =>
+      parsePolicy({ ...policy, groups: { "*": { allowDigestPreview: true } } }),
+    ).toThrow();
   });
 
   it("honors sender, group and mention overrides with structured facts only", () => {

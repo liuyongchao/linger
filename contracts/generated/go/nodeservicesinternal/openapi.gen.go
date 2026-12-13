@@ -2064,6 +2064,7 @@ func (e RuntimeSetupPhase) Valid() bool {
 const (
 	Archive WeChatBotAgentRequestAction = "archive"
 	Claim   WeChatBotAgentRequestAction = "claim"
+	Preview WeChatBotAgentRequestAction = "preview"
 	Publish WeChatBotAgentRequestAction = "publish"
 )
 
@@ -2073,6 +2074,8 @@ func (e WeChatBotAgentRequestAction) Valid() bool {
 	case Archive:
 		return true
 	case Claim:
+		return true
+	case Preview:
 		return true
 	case Publish:
 		return true
@@ -2086,6 +2089,7 @@ const (
 	WeChatBotAgentResponseStatusArchive   WeChatBotAgentResponseStatus = "archive"
 	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
 	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
+	WeChatBotAgentResponseStatusPreview   WeChatBotAgentResponseStatus = "preview"
 	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
 )
 
@@ -2097,6 +2101,8 @@ func (e WeChatBotAgentResponseStatus) Valid() bool {
 	case WeChatBotAgentResponseStatusClaimed:
 		return true
 	case WeChatBotAgentResponseStatusNone:
+		return true
+	case WeChatBotAgentResponseStatusPreview:
 		return true
 	case WeChatBotAgentResponseStatusPublished:
 		return true
@@ -4195,15 +4201,18 @@ type VoiceWorkersReconcileResult struct {
 	Ready bool `json:"ready"`
 }
 
-// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+// WeChatBotAgentRequest Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files.
 type WeChatBotAgentRequest struct {
-	Action    WeChatBotAgentRequestAction `json:"action"`
-	After     *string                     `json:"after,omitempty"`
-	Day       *string                     `json:"day,omitempty"`
-	Files     *[]WeChatBotFile            `json:"files,omitempty"`
-	MessageId *string                     `json:"message_id,omitempty"`
-	SourceKey *string                     `json:"source_key,omitempty"`
-	Text      *string                     `json:"text,omitempty"`
+	Action WeChatBotAgentRequestAction `json:"action"`
+	After  *string                     `json:"after,omitempty"`
+	Day    *string                     `json:"day,omitempty"`
+	Files  *[]WeChatBotFile            `json:"files,omitempty"`
+
+	// Group Exact Native group ID for a read-only preview.
+	Group     *string `json:"group,omitempty"`
+	MessageId *string `json:"message_id,omitempty"`
+	SourceKey *string `json:"source_key,omitempty"`
+	Text      *string `json:"text,omitempty"`
 }
 
 // WeChatBotAgentRequestAction defines model for WeChatBotAgentRequest.Action.
@@ -4245,10 +4254,12 @@ type WeChatBotFileDelivery string
 
 // WeChatBotGroupPolicy defines model for WeChatBotGroupPolicy.
 type WeChatBotGroupPolicy struct {
-	AllowFrom      *[]string      `json:"allowFrom,omitempty"`
-	Enabled        *bool          `json:"enabled,omitempty"`
-	GroupPolicy    *WeChatBotMode `json:"groupPolicy,omitempty"`
-	RequireMention *bool          `json:"requireMention,omitempty"`
+	// AllowDigestPreview Permit read-only owner Room previews for this exact group. Not valid on the wildcard.
+	AllowDigestPreview *bool          `json:"allowDigestPreview,omitempty"`
+	AllowFrom          *[]string      `json:"allowFrom,omitempty"`
+	Enabled            *bool          `json:"enabled,omitempty"`
+	GroupPolicy        *WeChatBotMode `json:"groupPolicy,omitempty"`
+	RequireMention     *bool          `json:"requireMention,omitempty"`
 }
 
 // WeChatBotMode defines model for WeChatBotMode.
@@ -4261,7 +4272,7 @@ type WeChatBotNodeAgentRequest struct {
 	Kind       WeChatBotNodeAgentRequestKind `json:"kind"`
 	MessageIds []string                      `json:"message_ids"`
 
-	// Request Claim the current Run's source. Archive needs source_key and day. Publish needs source_key, message_id, text and files.
+	// Request Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files.
 	Request  WeChatBotAgentRequest `json:"request"`
 	RoomId   string                `json:"room_id"`
 	RunId    string                `json:"run_id"`

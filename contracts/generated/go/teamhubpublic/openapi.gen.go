@@ -12696,10 +12696,12 @@ type WeChatBotDirectoryItemKind string
 
 // WeChatBotGroupPolicy defines model for WeChatBotGroupPolicy.
 type WeChatBotGroupPolicy struct {
-	AllowFrom      *[]string      `json:"allowFrom,omitempty"`
-	Enabled        *bool          `json:"enabled,omitempty"`
-	GroupPolicy    *WeChatBotMode `json:"groupPolicy,omitempty"`
-	RequireMention *bool          `json:"requireMention,omitempty"`
+	// AllowDigestPreview Permit read-only owner Room previews for this exact group. Not valid on the wildcard.
+	AllowDigestPreview *bool          `json:"allowDigestPreview,omitempty"`
+	AllowFrom          *[]string      `json:"allowFrom,omitempty"`
+	Enabled            *bool          `json:"enabled,omitempty"`
+	GroupPolicy        *WeChatBotMode `json:"groupPolicy,omitempty"`
+	RequireMention     *bool          `json:"requireMention,omitempty"`
 }
 
 // WeChatBotMode defines model for WeChatBotMode.

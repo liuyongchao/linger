@@ -10195,6 +10195,8 @@ export interface components {
     WeChatBotGroupPolicy: {
       enabled?: boolean;
       requireMention?: boolean;
+      /** @description Permit read-only owner Room previews for this exact group. Not valid on the wildcard. */
+      allowDigestPreview?: boolean;
       groupPolicy?: components["schemas"]["WeChatBotMode"];
       allowFrom?: string[];
     };
