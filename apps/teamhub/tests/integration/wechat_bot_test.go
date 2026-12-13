@@ -28,7 +28,7 @@ func TestWeChatBotOwnerPreview(t *testing.T) {
 
 func TestWeChatBotAutomaticDelivery(t *testing.T) {
 	allowParallelIntegrationTest(t)
-	for _, scenario := range []string{"automatic", "ambiguous", "aborted", "interrupted"} {
+	for _, scenario := range []string{"automatic", "multiple", "aborted", "interrupted"} {
 		t.Run(scenario, func(t *testing.T) { testWeChatBotDelivery(t, scenario) })
 	}
 }
@@ -260,7 +260,14 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	if scenario == "interrupted" {
 		createHumanMessage(t, env, alice, room, "An unrelated Human message", "interrupt")
 	}
-	if scenario == "skill" {
+	if scenario == "multiple" {
+		progress := agentTextMessage("room:"+room, "in-progress", "Working on your report")
+		progress["continues"] = true
+		if code, data := commitAgentMessageForRun(t, env, credential.AccessToken, "room", room, runID, progress); code != http.StatusOK {
+			t.Fatalf("progress: %d %s", code, data)
+		}
+	}
+	if scenario == "skill" || scenario == "multiple" {
 		metadata["source_message_id"] = posted.MessageId
 	}
 	metadata["segments"] = []map[string]any{{"type": "text", "content": text}, {"type": "document", "upload_id": "upload_0", "mode": "file"}}
@@ -288,11 +295,28 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	bad = lookup
 	bad.MessageId = &receipt.MessageID
 	dispatch(bad, http.StatusForbidden)
-	if scenario == "ambiguous" {
+	var additional []wire.WeChatBotReply
+	other := agentCommitUpload{ID: "upload_1", Filename: "notes.html", Format: "html", MediaType: "text/html", Content: []byte("<html>Notes</html>")}
+	if scenario == "multiple" {
 		second := agentTextMessage("room:"+room, "other-output", "Second reply")
-		if code, data := commitAgentMessageForRun(t, env, credential.AccessToken, "room", room, runID, second); code != http.StatusOK {
+		second["segments"] = []map[string]any{{"type": "text", "content": "Second reply"}, {"type": "document", "upload_id": other.ID, "mode": "file"}}
+		code, data := commitAgentMessageForRun(t, env, credential.AccessToken, "room", room, runID, second, other)
+		if code != http.StatusOK {
 			t.Fatalf("second output: %d %s", code, data)
 		}
+		var next struct {
+			MessageID string `json:"message_id"`
+		}
+		decode(t, data, &next)
+		additional = append(additional, wire.WeChatBotReply{PublishedMessageId: next.MessageID, Text: "Second reply",
+			Files: []wire.WeChatBotFile{{Name: other.Filename, Sha256: semanticDigest(other.Content), Delivery: "auto"}}})
+		third := agentTextMessage("room:"+room, "third-output", "Third reply")
+		code, data = commitAgentMessageForRun(t, env, credential.AccessToken, "room", room, runID, third)
+		if code != http.StatusOK {
+			t.Fatalf("third output: %d %s", code, data)
+		}
+		decode(t, data, &next)
+		additional = append(additional, wire.WeChatBotReply{PublishedMessageId: next.MessageID, Text: "Third reply", Files: []wire.WeChatBotFile{}})
 	}
 	terminal := json.RawMessage(`{"type":"succeeded"}`)
 	if scenario == "aborted" {
@@ -303,12 +327,18 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if scenario == "ambiguous" || scenario == "aborted" || scenario == "interrupted" {
+	if scenario == "multiple" {
+		// A channel without support for ordered batches must not send only the first answer.
+		dispatch(lookup, http.StatusForbidden)
+	}
+	multiple := true
+	lookup.Multiple = &multiple
+	if scenario == "aborted" || scenario == "interrupted" {
 		dispatch(lookup, http.StatusForbidden)
 		return
 	}
 	files := []wire.WeChatBotFile{{Name: upload.Filename, Sha256: semanticDigest(upload.Content), Delivery: "file"}}
-	if scenario == "automatic" {
+	if scenario == "automatic" || scenario == "multiple" {
 		files[0].Delivery = "auto"
 		var resolved wire.WeChatBotInternalResponse
 		decode(t, dispatch(lookup, http.StatusOK), &resolved)
@@ -316,12 +346,24 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 		if final == nil || final.RunId != runID || final.PublishedMessageId != receipt.MessageID || final.Text != text || !slices.Equal(final.Files, files) {
 			t.Fatalf("incorrect completed reply: %+v", final)
 		}
+		if scenario == "multiple" {
+			if final.AdditionalReplies == nil || !slices.EqualFunc(*final.AdditionalReplies, additional, func(a, b wire.WeChatBotReply) bool {
+				return a.Text == b.Text && a.PublishedMessageId == b.PublishedMessageId && slices.Equal(a.Files, b.Files)
+			}) {
+				t.Fatalf("missing or reordered replies: %+v", final.AdditionalReplies)
+			}
+		} else if final.AdditionalReplies != nil {
+			t.Fatal("extra replies on a single-message turn")
+		}
 		if _, err := env.pool.Exec(ctx, `UPDATE wechat_bot_events SET state='claimed',run_id='wrong' WHERE source_key='source'`); err != nil {
 			t.Fatal(err)
 		}
 		dispatch(lookup, http.StatusForbidden)
 	}
 	manifest, _ := json.Marshal(files)
+	if len(additional) != 0 {
+		manifest, _ = json.Marshal(map[string]any{"files": files, "additional_replies": additional})
+	}
 	if _, err = env.pool.Exec(ctx, `UPDATE wechat_bot_events SET message_id=$1,published_message_id=$2,run_id=$3,final_text=$4,files=$5,state='published' WHERE source_key='source'`,
 		posted.MessageId, receipt.MessageID, runID, text, manifest); err != nil {
 		t.Fatal(err)
@@ -335,6 +377,18 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	result.Text = text
 	result.Files = &files
 	result.SharedRoomId = &shared
+	if scenario == "multiple" {
+		for _, invalid := range [][]wire.WeChatBotReply{additional[:1], {additional[1], additional[0]}, {additional[0], additional[0]}} {
+			tampered, _ := json.Marshal(map[string]any{"files": files, "additional_replies": invalid})
+			if _, err := env.pool.Exec(ctx, `UPDATE wechat_bot_events SET files=$1 WHERE source_key='source'`, tampered); err != nil {
+				t.Fatal(err)
+			}
+			dispatch(result, http.StatusForbidden)
+		}
+		if got := countRows(t, env, `SELECT count(*) FROM messages WHERE room_id=$1 AND author_actor_id='actor_acme_alice' AND message_kind='conversation'`, shared); got != 0 {
+			t.Fatal("an unverified batch reached the shared Room")
+		}
+	}
 	bad = result
 	bad.SharedRoomId = &room
 	dispatch(bad, http.StatusForbidden)
@@ -364,15 +418,22 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	if _, err := env.pool.Exec(ctx, `UPDATE wechat_bot_events SET files=$1,state='delivering' WHERE source_key='source'`, manifest); err != nil {
 		t.Fatal(err)
 	}
+	expectedFiles := 1
+	if scenario == "multiple" {
+		expectedFiles++
+	}
 	for range 2 {
 		var delivered wire.WeChatBotInternalResponse
 		decode(t, dispatch(result, http.StatusOK), &delivered)
-		if delivered.MessageId != receipt.MessageID || delivered.Files == nil || len(*delivered.Files) != 1 ||
+		if delivered.MessageId != receipt.MessageID || delivered.Files == nil || len(*delivered.Files) != expectedFiles ||
 			(*delivered.Files)[0].DataBase64 != base64.StdEncoding.EncodeToString(upload.Content) {
 			t.Fatal("incorrect file receipt")
 		}
+		if scenario == "multiple" && (*delivered.Files)[1].DataBase64 != base64.StdEncoding.EncodeToString(other.Content) {
+			t.Fatal("second reply lost its attachment")
+		}
 	}
-	if got := countRows(t, env, `SELECT count(*) FROM messages WHERE room_id=$1 AND author_actor_id='actor_acme_alice' AND message_kind='conversation'`, shared); got != 1 {
+	if got := countRows(t, env, `SELECT count(*) FROM messages WHERE room_id=$1 AND author_actor_id='actor_acme_alice' AND message_kind='conversation'`, shared); got != 1+len(additional) {
 		t.Fatalf("forward count %d", got)
 	}
 }

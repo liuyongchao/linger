@@ -10,6 +10,7 @@ import type { BotConfig } from "./config.js";
 import { normalizeMessage, requireValue, type EventRecord } from "./policy.js";
 
 type DirectoryItem = components["schemas"]["WeChatBotDirectoryItem"];
+class TemporaryNativeFailure extends Error {}
 export interface HistoryRequest {
   scope: string;
   group: string;
@@ -102,6 +103,12 @@ export class NativeClient {
     const response = await this.#fetch(this.#base + path, options);
     if (!response.ok) {
       await response.body?.cancel();
+      if (
+        response.status >= 500 ||
+        response.status === 429 ||
+        response.status === 408
+      )
+        throw new TemporaryNativeFailure("Native unavailable");
       throw new Error("Native request failed");
     }
     return response;
@@ -382,9 +389,24 @@ export class NativeClient {
   ) {
     const signal = AbortSignal.timeout(300_000);
     const path = (kind === "media" ? "/jobs/" : "/sends/") + segment(id);
-    let current =
-      submitted?.receipt ??
-      (await this.#json(path, undefined, undefined, signal));
+    const poll = async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.#json(path, undefined, undefined, signal);
+        } catch (error) {
+          if (
+            attempt >= 2 ||
+            !(
+              error instanceof TemporaryNativeFailure ||
+              error instanceof TypeError
+            )
+          )
+            throw error;
+          await sleep(1000, AbortSignal.any([this.#signal, signal]));
+        }
+      }
+    };
+    let current = submitted?.receipt ?? (await poll());
     let sourceId = submitted?.sourceId;
     let serverId: string | undefined;
     while (true) {
@@ -464,7 +486,7 @@ export class NativeClient {
         }
       }
       await sleep(1000, AbortSignal.any([this.#signal, signal]));
-      current = await this.#json(path, undefined, undefined, signal);
+      current = await poll();
     }
   }
 }

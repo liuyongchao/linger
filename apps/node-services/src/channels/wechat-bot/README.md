@@ -86,13 +86,27 @@ the archive or moves the receiver cursor.
 
 ## Ordinary replies
 
-Send one final Room message. Mark progress as continuing. TeamHub resolves
-only a successful foreground Run with one source input and one final message
-in that Room. A quoted reply must quote the source. An unquoted reply needs
-the same verified Run and no intervening Human input. Multiple final messages,
-interrupted turns and private assistant output are never selected for delivery.
-Text excludes file labels. Images use image delivery and other attachments
-use file delivery. An explicit Skill receipt keeps its own delivery choices.
+Send each intended reply as a separate final Room message. Mark progress
+as continuing. TeamHub resolves all final messages in presentation order
+from one successful foreground Run with one source input. Each quote must
+identify that input. Ambiguous turns, intervening Human inputs, continuing
+messages and private assistant output cannot become ordinary replies.
+Channels opts in with `multiple: true` on resolve. Older clients can
+resolve only a single final message.
+
+Intake, Room turns and WeChat sends progress independently. Each queue
+keeps arrival order. New group inputs carry opaque group and sender labels
+in the Room. The labels provide conversational context only. Routing and
+permission checks use the original event. The Agent shares one Room.
+
+Each Room message contributes its text followed by its attachments.
+Text excludes generated file labels and keeps paragraph breaks. Images use
+image delivery and other attachments use file delivery. Explicit Skill
+receipts keep their own delivery choices. Single replies keep the legacy
+file array. A batch stores the first file array and `additional_replies`
+together in the existing JSON manifest. TeamHub revalidates every message
+and file before forwarding. Receipts use the input key and part index.
+Transient receipt reads retry without submitting a second send.
 
 Upgrade TeamHub before Channels. An older TeamHub cannot resolve ordinary
 replies. Keep explicit Skill publication available until both are upgraded.

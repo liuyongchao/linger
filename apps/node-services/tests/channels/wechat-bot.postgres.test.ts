@@ -200,9 +200,9 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
       msg_id: "other",
       room_id: "other@chatroom",
     });
-    await worker.deliver();
+    await worker.deliver("turn");
     expect((await journal.next())?.state).toBe("queued");
-    await worker.deliver();
+    await worker.deliver("turn");
     expect(await agent({ action: "claim" }, "other", ["unrelated"])).toEqual({
       status: "none",
     });
@@ -234,8 +234,8 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     await expect(agent({ ...publish, text: "modified" })).rejects.toMatchObject(
       { status: 409 },
     );
-    await worker.deliver();
-    await worker.deliver();
+    await worker.deliver("send");
+    await worker.deliver("send");
     expect(dispatchWeChatBot).toHaveBeenLastCalledWith(
       expect.objectContaining({
         action: "result",
@@ -287,7 +287,7 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
       .mockResolvedValueOnce({ message_id: "input" })
       .mockResolvedValueOnce({ message_id: "input", completion })
       .mockResolvedValueOnce({ message_id: "output", files: [] });
-    await worker.deliver();
+    await worker.deliver("turn");
     expect(dispatchWeChatBot).toHaveBeenLastCalledWith(
       expect.objectContaining({
         action: "resolve",
@@ -297,7 +297,7 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
       stop.signal,
     );
     expect((await journal.next())?.state).toBe("ready");
-    await worker.deliver();
+    await worker.deliver("turn");
     expect(send).toHaveBeenCalledTimes(count);
     expect(await journal.next()).toMatchObject({
       state: "published",
@@ -305,8 +305,8 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
       final_text: "ordinary reply",
     });
     await journal.initialize();
-    await worker.deliver();
-    await worker.deliver();
+    await worker.deliver("send");
+    await worker.deliver("send");
     expect(send).toHaveBeenCalledTimes(count + 1);
     expect(await journal.next()).toBeUndefined();
     expect(await journal.reservePart("auto", 0)).toMatchObject({
@@ -361,7 +361,7 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
   });
 
   it("keeps awaiting a Skill on old TeamHub but retires rejected turns and dispatches", async () => {
-    const attempts = [400, 403, 503, 409, 400, 403];
+    const attempts = [400, 400, 403, 503, 409, 400, 403];
     const hub = new HttpChannelsTeamHubClient({
       baseUrl: "https://hub.invalid",
       credential: "test",
@@ -377,19 +377,19 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     );
     await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event,source_key,state,message_id,expires_at)
       VALUES ('old-hub','room@chatroom',${JSON.stringify(event)}::text::jsonb,'old-hub','ready','old-input',now()+interval '1 minute')`;
-    await recovery.deliver();
+    await recovery.deliver("turn");
     expect((await journal.next())?.state).toBe("ready");
-    await recovery.deliver();
+    await recovery.deliver("turn");
     expect(await journal.next()).toBeUndefined();
     await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event,source_key,state)
       VALUES ('bad-post','room@chatroom',${JSON.stringify(event)}::text::jsonb,'bad-post','queued'),
       ('bad-result','room@chatroom',${JSON.stringify(event)}::text::jsonb,'bad-result','published')`;
-    await expect(recovery.deliver()).rejects.toThrow();
-    await recovery.deliver();
+    await expect(recovery.deliver("turn")).rejects.toThrow();
+    await recovery.deliver("turn");
     expect((await journal.next())?.source_key).toBe("bad-post");
-    await recovery.deliver();
+    await recovery.deliver("turn");
     expect((await journal.next())?.source_key).toBe("bad-result");
-    await recovery.deliver();
+    await recovery.deliver("send");
     expect(await journal.next()).toBeUndefined();
     expect(attempts).toHaveLength(0);
   });
@@ -406,12 +406,12 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     const count = send.mock.calls.length;
     await seed("recovered");
     await journal.receipt("recovered", 0, "pending");
-    await worker.deliver();
+    await worker.deliver("send");
     expect(await journal.reservePart("recovered", 0)).toMatchObject({
       confirmed: true,
     });
     await seed("lost");
-    await expect(worker.deliver()).rejects.toMatchObject({ status: 409 });
+    await expect(worker.deliver("send")).rejects.toMatchObject({ status: 409 });
     expect(send).toHaveBeenCalledTimes(count);
     await sql`UPDATE wechat_bot_binding SET enabled=false`;
     await expect(rebind()).rejects.toMatchObject({ status: 409 });
@@ -426,9 +426,145 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
       revision: rev,
       policy: { ...config.initial_policy, groupPolicy: "disabled" },
     });
-    await worker.deliver();
+    await worker.deliver("turn");
     expect(await journal.next()).toBeUndefined();
     expect(send).toHaveBeenCalledTimes(count);
+  });
+
+  it("queues identical mentions independently while sending and resumes only the unconfirmed parts", async () => {
+    await sql`TRUNCATE wechat_bot_receipts, wechat_bot_events, wechat_bot_binding`;
+    await journal.initialize();
+    await owner({ action: "connect", key: "key" });
+    await owner({ action: "control", enabled: true, revision: "2" });
+    const inbound = (id: string, senderId: string, serverId: string) =>
+      normalizeMessage(
+        { ...source, id, senderId, serverId },
+        id,
+        source.threadId,
+      );
+    const a = inbound("ask-a", "alice", "9223372036854775801");
+    const b = inbound("ask-b", "bob", "9223372036854775802");
+    const first = sourceKey(a);
+    const second = sourceKey(b);
+    await journal.ingest("c0", "a", a);
+    await journal.ingest("a", "b", b);
+    await journal.ingest("b", "again", a);
+    const post = vi
+      .fn()
+      .mockResolvedValueOnce({ message_id: "input-a" })
+      .mockResolvedValueOnce({
+        message_id: "input-a",
+        completion: {
+          run_id: "run-a",
+          published_message_id: "a-1",
+          text: "first",
+          files: [],
+          additional_replies: [
+            { published_message_id: "a-2", text: "second", files: [] },
+            { published_message_id: "a-3", text: "third", files: [] },
+          ],
+        },
+      })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ message_id: "input-b" })
+      .mockResolvedValueOnce({
+        message_id: "input-b",
+        completion: {
+          run_id: "run-b",
+          published_message_id: "b-1",
+          text: "other sender",
+          files: [],
+        },
+      })
+      .mockResolvedValueOnce({ message_id: "a-1", files: [] })
+      .mockResolvedValueOnce({ message_id: "b-1", files: [] });
+    const makeWorker = () =>
+      new Worker(
+        journal,
+        native,
+        { dispatchWeChatBot: post },
+        config,
+        logger,
+        stop.signal,
+      );
+    const queue = makeWorker();
+    await queue.deliver("turn");
+    const ready = (await journal.next("turn"))!;
+    const duplicate = { published_message_id: "a-1", text: "same", files: [] };
+    await expect(
+      journal.complete(ready, {
+        message_id: "input-a",
+        completion: {
+          ...duplicate,
+          run_id: "run-a",
+          additional_replies: [duplicate],
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await journal.next("send")).toBeUndefined();
+    await queue.deliver("turn");
+    expect(post.mock.calls[1]![0]).toMatchObject({
+      action: "resolve",
+      multiple: true,
+      message_id: "input-a",
+    });
+    const published = (await journal.next("send"))!;
+    expect(published.source_key).toBe(first);
+    await journal.advance(published, "delivering");
+    await journal.intend(first, 0);
+    await journal.receipt(first, 0, "pending");
+    await journal.confirmed(first, 0);
+    await journal.intend(first, 1);
+    await journal.receipt(first, 1, "pending");
+    await queue.deliver("turn");
+    expect(await journal.next("turn")).toMatchObject({
+      source_key: second,
+      state: "queued",
+    });
+    await queue.deliver("turn");
+    await queue.deliver("turn");
+    expect(await journal.next("turn")).toBeUndefined();
+    const inputs = post.mock.calls
+      .map(([req]) => req)
+      .filter((req) => req.action === "post");
+    expect(inputs.map((req) => req.source_key)).toEqual([
+      first,
+      second,
+      second,
+    ]);
+    expect(inputs[0].text).not.toBe(inputs[1].text);
+    expect(inputs[1].text).toBe(inputs[2].text);
+    expect(inputs.every((req) => req.text.endsWith("\ntext"))).toBe(true);
+
+    await journal.initialize();
+    const resumed = makeWorker();
+    const count = send.mock.calls.length;
+    await sql`UPDATE wechat_bot_binding SET last_send_at=NULL`;
+    await resumed.deliver("send");
+    expect(await journal.reservePart(first, 1)).toMatchObject({
+      confirmed: true,
+    });
+    await sql`UPDATE wechat_bot_binding SET last_send_at=NULL`;
+    await resumed.deliver("send");
+    expect(send.mock.calls.slice(count).map(([body]) => body)).toEqual([
+      {
+        threadId: source.threadId,
+        text: "third",
+        quote: { messageId: a.msg_id, serverId: a.quote!.server_id },
+      },
+      {
+        threadId: source.threadId,
+        text: "other sender",
+        quote: { messageId: b.msg_id, serverId: b.quote!.server_id },
+      },
+    ]);
+    expect(await journal.next()).toBeUndefined();
+    expect((await journal.binding()).event_cursor).toBe("again");
+    expect(
+      (
+        await sql`SELECT state FROM wechat_bot_events WHERE native_message_id IN ('ask-a','ask-b') ORDER BY seq`
+      ).map((row) => row.state),
+    ).toEqual(["delivered", "delivered"]);
   });
 
   it("previews only an explicitly authorized day and cannot claim, publish, or cross groups", async () => {

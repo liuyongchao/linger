@@ -158,7 +158,14 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
       if (request.action === "post" && response.status === 409) return;
       // Older TeamHub releases reject the optional completion lookup. Keep
       // awaiting an explicit Skill receipt during a rolling upgrade.
-      if (request.action === "resolve" && response.status === 400) return;
+      if (request.action === "resolve" && response.status === 400) {
+        if (request.multiple)
+          return this.dispatchWeChatBot(
+            { ...request, multiple: undefined },
+            signal,
+          );
+        return;
+      }
       if (!isRetryableTeamHubStatus(response.status))
         throw new DispatchRejected();
       throw new Error("TeamHub rejected WeChat Bot dispatch");

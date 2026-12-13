@@ -4348,6 +4348,8 @@ export interface components {
     WeChatBotInternalRequest: {
       /** @enum {string} */
       action: "post" | "resolve" | "result";
+      /** @description Opt in on resolve to receiving all final messages from the same verified Run, in presentation order. */
+      multiple?: boolean;
       tenant_id: string;
       account_id: string;
       human_id: string;
@@ -4363,11 +4365,18 @@ export interface components {
       files?: components["schemas"]["WeChatBotFile"][];
       shared_room_id?: string;
     };
+    WeChatBotReply: {
+      published_message_id: string;
+      text: string;
+      files: components["schemas"]["WeChatBotFile"][];
+    };
     WeChatBotCompletion: {
       run_id: string;
       published_message_id: string;
       text: string;
       files: components["schemas"]["WeChatBotFile"][];
+      /** @description Final Room messages following the first. Result returns downloads for all messages in the same order. */
+      additional_replies?: components["schemas"]["WeChatBotReply"][];
     };
     WeChatBotDownloadedFile: {
       name: string;

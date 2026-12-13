@@ -7,7 +7,7 @@ import {
   type HttpChannelsTeamHubClient,
 } from "../teamhub-client.js";
 import type { BotConfig } from "./config.js";
-import type { Job, Journal } from "./journal.js";
+import type { Job, Journal, Lane } from "./journal.js";
 import type { NativeClient, OutgoingFile } from "./native.js";
 import { admitted, BotFault, requireValue } from "./policy.js";
 
@@ -17,34 +17,42 @@ type Result = components["schemas"]["WeChatBotInternalResponse"];
 function parts(job: Job, result: Result) {
   const files = result.files ?? [];
   requireValue(
-    result.message_id === job.published_message_id &&
-      Array.isArray(files) &&
-      files.length === job.files.length,
+    result.message_id === job.published_message_id && Array.isArray(files),
   );
-  const output: (string | OutgoingFile)[] = job.final_text
-    ? [job.final_text]
-    : [];
+  const output: (string | OutgoingFile)[] = [];
   let total = 0;
-  for (const [i, file] of files.entries()) {
-    const manifest = job.files[i]!;
-    const bytes = Buffer.from(file.data_base64, "base64");
-    total += bytes.byteLength;
-    requireValue(
-      total <= 24 * 1024 * 1024 &&
-        file.name === manifest.name &&
-        file.sha256 === manifest.sha256 &&
-        sha256Hex(bytes) === manifest.sha256,
-    );
-    output.push({
-      name: file.name,
-      bytes,
-      kind:
-        manifest.delivery === "auto" && file.media_type.startsWith("image/")
-          ? "image"
-          : "file",
-    });
+  let index = 0;
+  function append(text: string, attachments: Dispatch["files"]) {
+    if (text) output.push(text);
+    requireValue(attachments);
+    for (const manifest of attachments) {
+      const file = files[index++];
+      requireValue(file);
+      const bytes = Buffer.from(file.data_base64, "base64");
+      total += bytes.byteLength;
+      requireValue(
+        total <= 24 * 1024 * 1024 &&
+          file.name === manifest.name &&
+          file.sha256 === manifest.sha256 &&
+          sha256Hex(bytes) === manifest.sha256,
+      );
+      output.push({
+        name: file.name,
+        bytes,
+        kind:
+          manifest.delivery === "auto" && file.media_type.startsWith("image/")
+            ? "image"
+            : "file",
+      });
+    }
   }
-  requireValue(output.length);
+  if (Array.isArray(job.files)) append(job.final_text, job.files);
+  else {
+    append(job.final_text, job.files.files);
+    for (const reply of job.files.additional_replies)
+      append(reply.text, reply.files);
+  }
+  requireValue(output.length && index === files.length);
   return output;
 }
 
@@ -79,15 +87,17 @@ export class Worker {
   async run() {
     await Promise.all([
       this.#loop("receive", 2000),
-      this.#loop("deliver", 500),
+      this.#loop("turn", 500),
+      this.#loop("send", 500),
     ]);
   }
 
-  async #loop(action: "receive" | "deliver", delay: number) {
+  async #loop(action: "receive" | Lane, delay: number) {
     let failures = 0;
     while (!this.#signal.aborted) {
       try {
-        await this[action]();
+        if (action === "receive") await this.receive();
+        else await this.deliver(action);
         failures = 0;
       } catch {
         if (this.#signal.aborted) break;
@@ -120,8 +130,8 @@ export class Worker {
     this.#healthy = true;
   }
 
-  async deliver() {
-    const job = await this.#journal.next();
+  async deliver(lane: Lane) {
+    const job = await this.#journal.next(lane);
     if (!job) return;
     if (!admitted((await this.#journal.binding()).policy, job.event)) {
       await this.#journal.advance(
@@ -148,6 +158,7 @@ export class Worker {
       const reply = await this.#dispatch(job, {
         ...identity,
         action: "resolve",
+        multiple: true,
         message_id: job.message_id,
         text: "",
       });
@@ -155,12 +166,13 @@ export class Worker {
       return;
     }
     if (job.state === "queued") {
-      const text = job.event.content.trim()
+      let text = job.event.content.trim()
         ? job.event.content
         : JSON.stringify({
             type: job.event.msg_type,
             source_event: job.event.raw,
           });
+      if (job.event.group_context) text = job.event.group_context + "\n" + text;
       const reply = await this.#dispatch(job, {
         ...identity,
         action: "post",
@@ -175,7 +187,7 @@ export class Worker {
       message_id: job.message_id,
       run_id: job.run_id!,
       published_message_id: job.published_message_id!,
-      files: job.files,
+      files: Array.isArray(job.files) ? job.files : job.files?.files,
       text: job.final_text,
       ...(c.shared_room_id ? { shared_room_id: c.shared_room_id } : {}),
     };

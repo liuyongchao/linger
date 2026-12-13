@@ -19,6 +19,8 @@ import {
 } from "./policy.js";
 
 type Wire = components["schemas"];
+type Reply = Hub["schemas"]["WeChatBotReply"];
+export type Lane = "turn" | "send";
 type State =
   | "queued"
   | "ready"
@@ -31,12 +33,14 @@ type State =
 export interface Job {
   state: State;
   source_key: string;
-  event: EventRecord;
+  event: EventRecord & { group_context?: string };
   chat_id: string;
   message_id: string;
   run_id: string | null;
   published_message_id: string | null;
-  files: Wire["WeChatBotFile"][];
+  files:
+    | Reply["files"]
+    | { files: Reply["files"]; additional_replies: Reply[] };
   final_text: string;
   expired: boolean;
 }
@@ -66,6 +70,32 @@ function manifest(value: unknown): Wire["WeChatBotFile"][] {
   });
 }
 
+function replyManifest(
+  result: Hub["schemas"]["WeChatBotCompletion"],
+): Job["files"] {
+  const ids = new Set<string>();
+  function checked(reply: Reply): Reply {
+    const { published_message_id: id, text } = reply;
+    const files = manifest(reply.files);
+    requireValue(
+      typeof id === "string" &&
+        id.trim() &&
+        !ids.has(id) &&
+        typeof text === "string" &&
+        (text.trim() || files.length),
+    );
+    ids.add(id);
+    return { published_message_id: id, text, files };
+  }
+  const { files } = checked(result);
+  if (result.additional_replies === undefined) return files;
+  requireValue(
+    Array.isArray(result.additional_replies) &&
+      result.additional_replies.length,
+  );
+  return { files, additional_replies: result.additional_replies.map(checked) };
+}
+
 function validateDay(day: unknown): asserts day is string {
   requireValue(
     typeof day === "string" &&
@@ -83,7 +113,7 @@ async function historyPage(
 ) {
   requireValue(typeof after === "string" && /^\d{1,18}$/u.test(after));
   const rows = await sql<{ seq: string; record: Record<string, unknown> }[]>`
-    SELECT seq::text, event || jsonb_build_object('received_at',received_at,'intake_paused',intake_paused,
+    SELECT seq::text, (event - 'group_context') || jsonb_build_object('received_at',received_at,'intake_paused',intake_paused,
       'channel','linger','should_forward',state <> 'archived') AS record
     FROM wechat_bot_events WHERE chat_id=${chat} AND event_day=${day} AND seq>${after}::bigint
     ORDER BY wechat_bot_events.seq LIMIT 101`;
@@ -121,7 +151,7 @@ async function previewMention(
   // Use the most recent actual mention of the account on this local day.
   // An ambiguous or revoked mention must not silently select an older identity.
   const [row] = await sql<{ event: EventRecord }[]>`
-    SELECT event FROM wechat_bot_events
+    SELECT event - 'group_context' AS event FROM wechat_bot_events
     WHERE chat_id=${group} AND event_day=${day} AND NOT intake_paused
       AND event #> '{raw,data,native_wake_mention}' = 'true'::jsonb
       AND event->'is_self' = 'false'::jsonb
@@ -261,8 +291,17 @@ export class Journal {
       const day = this.#days.format(
         event.timestamp ? event.timestamp * 1000 : Date.now(),
       );
+      // A pre-upgrade post can still need a byte-identical replay after a lost response.
+      const record: Job["event"] = { ...event };
+      if (queued && event.is_group) {
+        const group = sha256Hex(event.room_id).slice(0, 12);
+        const sender = sha256Hex(
+          JSON.stringify([event.room_id, event.from_user]),
+        ).slice(0, 12);
+        record.group_context = `[WeChat group=${group} sender=${sender}]`;
+      }
       await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event_day,event,intake_paused,source_key,state)
-        VALUES (${event.msg_id},${event.room_id || event.to_user},${day},${JSON.stringify(event)}::text::jsonb,
+        VALUES (${event.msg_id},${event.room_id || event.to_user},${day},${JSON.stringify(record)}::text::jsonb,
           ${!row.enabled},${sourceKey(event)},${queued ? "queued" : "archived"})
         ON CONFLICT (native_message_id) DO NOTHING`;
     });
@@ -364,13 +403,15 @@ export class Journal {
         if (job.state === "ready") {
           await sql`UPDATE wechat_bot_events SET state='claimed',run_id=${run_id} WHERE source_key=${key}`;
         }
+        const event = { ...job.event };
+        delete event.group_context;
         return {
           status: job.published_message_id
             ? ("published" as const)
             : ("claimed" as const),
           source_key: key,
           message_id: job.message_id,
-          event: { ...job.event },
+          event,
           published_message_id: job.published_message_id ?? undefined,
         };
       }
@@ -403,11 +444,18 @@ export class Journal {
     });
   }
 
-  async next() {
-    const [job] = await this.#db<
+  async next(lane?: Lane) {
+    const sql = this.#db;
+    const states =
+      lane === "turn"
+        ? sql`state IN ('queued','ready','claimed')`
+        : lane === "send"
+          ? sql`state IN ('published','delivering')`
+          : sql`state IN ('queued','ready','claimed','published','delivering')`;
+    const [job] = await sql<
       Job[]
     >`SELECT *,expires_at <= now() AS expired FROM wechat_bot_events
-      WHERE state IN ('queued','ready','claimed','published','delivering') ORDER BY seq LIMIT 1`;
+      WHERE ${states} ORDER BY seq LIMIT 1`;
     return job;
   }
 
@@ -415,15 +463,11 @@ export class Journal {
     const result = reply.completion;
     requireValue(reply.message_id === job.message_id);
     if (!result) return;
-    const files = manifest(result.files);
+    const files = replyManifest(result);
     requireValue(
       typeof result.run_id === "string" &&
         result.run_id.trim() &&
-        (!job.run_id || result.run_id === job.run_id) &&
-        typeof result.published_message_id === "string" &&
-        result.published_message_id.trim() &&
-        typeof result.text === "string" &&
-        (result.text.trim() || files.length),
+        (!job.run_id || result.run_id === job.run_id),
     );
     // An explicit Skill may claim or publish while TeamHub resolves the Run.
     // Do not replace its receipt or its original-file delivery preference.

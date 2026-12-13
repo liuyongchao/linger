@@ -494,6 +494,28 @@ describe("Native send receipts", () => {
     }
   });
 
+  it("retries a transient receipt read without sending twice", async () => {
+    const reads: string[] = [];
+    const client = new NativeClient(
+      fixture(),
+      new AbortController().signal,
+      async (url, init) => {
+        reads.push(init?.method + " " + new URL(requestUrlText(url)).pathname);
+        if (reads.length === 1) return new Response(null, { status: 503 });
+        return Response.json({ ...text, state: "sent" });
+      },
+    );
+    try {
+      await client.confirm(text.id, member.threadId, "text");
+      expect(reads).toEqual([
+        "GET /v1/accounts/wx/sends/send_1",
+        "GET /v1/accounts/wx/sends/send_1",
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("polls only the submitted job until the accepted media has a projected local ID", async () => {
     const polls: string[] = [];
     const client = new NativeClient(

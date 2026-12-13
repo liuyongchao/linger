@@ -6420,10 +6420,12 @@ type VoiceRuntimeProviderKeys struct {
 
 // WeChatBotCompletion defines model for WeChatBotCompletion.
 type WeChatBotCompletion struct {
-	Files              []WeChatBotFile `json:"files"`
-	PublishedMessageId string          `json:"published_message_id"`
-	RunId              string          `json:"run_id"`
-	Text               string          `json:"text"`
+	// AdditionalReplies Final Room messages following the first. Result returns downloads for all messages in the same order.
+	AdditionalReplies  *[]WeChatBotReply `json:"additional_replies,omitempty"`
+	Files              []WeChatBotFile   `json:"files"`
+	PublishedMessageId string            `json:"published_message_id"`
+	RunId              string            `json:"run_id"`
+	Text               string            `json:"text"`
 }
 
 // WeChatBotDownloadedFile defines model for WeChatBotDownloadedFile.
@@ -6450,18 +6452,21 @@ type WeChatBotInternalRequest struct {
 	Action    WeChatBotInternalRequestAction `json:"action"`
 
 	// AgentId Agent Actor ID for the Direct Room.
-	AgentId            string           `json:"agent_id"`
-	Files              *[]WeChatBotFile `json:"files,omitempty"`
-	HumanId            string           `json:"human_id"`
-	MessageId          *string          `json:"message_id,omitempty"`
-	PublishedMessageId *string          `json:"published_message_id,omitempty"`
-	RoomId             string           `json:"room_id"`
-	RunId              *string          `json:"run_id,omitempty"`
-	RuntimeAgentId     string           `json:"runtime_agent_id"`
-	SharedRoomId       *string          `json:"shared_room_id,omitempty"`
-	SourceKey          string           `json:"source_key"`
-	TenantId           string           `json:"tenant_id"`
-	Text               string           `json:"text"`
+	AgentId   string           `json:"agent_id"`
+	Files     *[]WeChatBotFile `json:"files,omitempty"`
+	HumanId   string           `json:"human_id"`
+	MessageId *string          `json:"message_id,omitempty"`
+
+	// Multiple Opt in on resolve to receiving all final messages from the same verified Run, in presentation order.
+	Multiple           *bool   `json:"multiple,omitempty"`
+	PublishedMessageId *string `json:"published_message_id,omitempty"`
+	RoomId             string  `json:"room_id"`
+	RunId              *string `json:"run_id,omitempty"`
+	RuntimeAgentId     string  `json:"runtime_agent_id"`
+	SharedRoomId       *string `json:"shared_room_id,omitempty"`
+	SourceKey          string  `json:"source_key"`
+	TenantId           string  `json:"tenant_id"`
+	Text               string  `json:"text"`
 }
 
 // WeChatBotInternalRequestAction defines model for WeChatBotInternalRequest.Action.
@@ -6472,6 +6477,13 @@ type WeChatBotInternalResponse struct {
 	Completion *WeChatBotCompletion       `json:"completion,omitempty"`
 	Files      *[]WeChatBotDownloadedFile `json:"files,omitempty"`
 	MessageId  string                     `json:"message_id"`
+}
+
+// WeChatBotReply defines model for WeChatBotReply.
+type WeChatBotReply struct {
+	Files              []WeChatBotFile `json:"files"`
+	PublishedMessageId string          `json:"published_message_id"`
+	Text               string          `json:"text"`
 }
 
 // WorkItemCommentCreateRequest Concatenating segment content in order must equal body.

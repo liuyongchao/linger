@@ -113,11 +113,12 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   state. Internal callbacks must match that provisioned Direct Room and job.
   Pausing intake preserves accepted work. Delivery may outlive the Run, but
   requires its exact reply, source, text and immutable file versions.
-  Without a Skill receipt, resolve only a successful foreground Run with a
-  single input and a unique final timeline message. Recheck that provenance
-  before delivering an unquoted reply, including on recovery. The
-  aggregate attachment limit is 24 MiB. A retry reuses the original input
-  and forward idempotency keys.
+  Without a Skill receipt, resolve only a successful foreground Run with
+  one input. Channels can opt in to all final timeline messages in output
+  event order. Legacy callers require a unique final message. Recheck the
+  entire batch before forwarding any part, including on recovery. The
+  attachment limit across all replies is 24 MiB. A retry reuses the
+  original input key and a forward key scoped to each source Message.
 - `internal/store/queries`: sqlc SQL sources; generated files live in `internal/store`.
 - `internal/skill`: parses Skill Packages, resolves effective Skill sets, and
   reconciles the repository-level built-in Skill catalog into TeamHub.

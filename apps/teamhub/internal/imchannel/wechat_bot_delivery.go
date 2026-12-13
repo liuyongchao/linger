@@ -1,6 +1,7 @@
 package imchannel
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,6 +25,9 @@ import (
 func (b *WeChatBot) Dispatch(ctx context.Context, req wire.WeChatBotInternalRequest) (wire.WeChatBotInternalResponse, error) {
 	var out wire.WeChatBotInternalResponse
 	if req.SourceKey == "" || len(req.SourceKey) > 128 || (req.Action != "post" && req.Action != "resolve" && req.Action != "result") {
+		return out, ErrInvalid
+	}
+	if req.Multiple != nil && req.Action != "resolve" {
 		return out, ErrInvalid
 	}
 	job, err := b.queries.GetWeChatBotJob(ctx, store.GetWeChatBotJobParams{
@@ -51,8 +55,22 @@ func (b *WeChatBot) Dispatch(ctx context.Context, req wire.WeChatBotInternalRequ
 			return out, ErrForbidden
 		}
 		out.MessageId = job.MessageID.String
-		out.Completion, err = b.completion(ctx, req, job)
-		return out, err
+		runID, replies, err := b.completedReplies(ctx, req, job)
+		if err != nil || len(replies) == 0 {
+			return out, err
+		}
+		first := replies[0]
+		out.Completion = &wire.WeChatBotCompletion{
+			RunId: runID, PublishedMessageId: first.PublishedMessageId, Text: first.Text, Files: first.Files,
+		}
+		if len(replies) > 1 {
+			if req.Multiple == nil || !*req.Multiple {
+				return wire.WeChatBotInternalResponse{}, ErrForbidden
+			}
+			more := replies[1:]
+			out.Completion.AdditionalReplies = &more
+		}
+		return out, nil
 	}
 	return b.result(ctx, req, job)
 }
@@ -107,11 +125,13 @@ func (b *WeChatBot) result(ctx context.Context, req wire.WeChatBotInternalReques
 	if req.SharedRoomId != nil {
 		shared = *req.SharedRoomId
 	}
-	var files []wire.WeChatBotFile
 	if (job.State != "published" && job.State != "delivering") || shared != job.SharedRoomID ||
 		!job.MessageID.Valid || job.MessageID.String != *req.MessageId || !job.PublishedMessageID.Valid || job.PublishedMessageID.String != *req.PublishedMessageId ||
-		!job.RunID.Valid || job.RunID.String != *req.RunId || !job.FinalText.Valid || job.FinalText.String != req.Text ||
-		json.Unmarshal(job.Files, &files) != nil || files == nil || !slices.Equal(files, *req.Files) {
+		!job.RunID.Valid || job.RunID.String != *req.RunId || !job.FinalText.Valid || job.FinalText.String != req.Text {
+		return out, ErrForbidden
+	}
+	replies := savedBotReplies(job)
+	if len(replies) == 0 || !slices.Equal(replies[0].Files, *req.Files) {
 		return out, ErrForbidden
 	}
 	// Publication may finish after the Run closes. Its input and output
@@ -125,26 +145,10 @@ func (b *WeChatBot) result(ctx context.Context, req wire.WeChatBotInternalReques
 	if !slices.Contains(sources, *req.MessageId) {
 		return out, ErrForbidden
 	}
-	reply, err := b.queries.GetWeChatBotReply(ctx, store.GetWeChatBotReplyParams{
-		TenantID: req.TenantId, RoomID: req.RoomId, AgentActorID: req.AgentId, MessageID: *req.PublishedMessageId,
-		RunID: *req.RunId, SourceID: *req.MessageId,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		// A Room reply without a quote is valid only with the same unique,
-		// completed turn that established its receipt. Recheck after restart.
-		completion, err := b.completion(ctx, req, job)
-		if err != nil {
-			return out, err
-		}
-		if completion == nil || completion.PublishedMessageId != *req.PublishedMessageId || completion.Text != req.Text || !slices.Equal(completion.Files, files) {
-			return out, ErrForbidden
-		}
-	} else if err != nil {
+	if err := b.verifyBotReplies(ctx, req, job, replies); err != nil {
 		return out, err
-	} else if int(reply.FileCount) != len(files) || !matchesBotText(reply, req.Text) {
-		return out, ErrForbidden
 	}
-	downloads, err := b.download(ctx, req, files)
+	downloads, err := b.download(ctx, req, replies)
 	if err != nil {
 		return out, err
 	}
@@ -153,13 +157,65 @@ func (b *WeChatBot) result(ctx context.Context, req wire.WeChatBotInternalReques
 		if err != nil || target.TenantID != req.TenantId {
 			return out, ErrForbidden
 		}
-		_, err = b.collab.ForwardMessage(ctx, req.AccountId, req.RoomId, *req.PublishedMessageId,
-			httpapi.MessageForwardRequest{Target: httpapi.MessageForwardTarget{Kind: "room", Id: shared}}, "wx-channel-forward-"+req.SourceKey)
-		if err != nil {
-			return out, err
+		for _, reply := range replies {
+			// ForwardMessage scopes this retry key to each source Message and destination.
+			_, err = b.collab.ForwardMessage(ctx, req.AccountId, req.RoomId, reply.PublishedMessageId,
+				httpapi.MessageForwardRequest{Target: httpapi.MessageForwardTarget{Kind: "room", Id: shared}}, "wx-channel-forward-"+req.SourceKey)
+			if err != nil {
+				return out, err
+			}
 		}
 	}
 	return wire.WeChatBotInternalResponse{MessageId: *req.PublishedMessageId, Files: &downloads}, nil
+}
+
+func savedBotReplies(job store.GetWeChatBotJobRow) []wire.WeChatBotReply {
+	first := wire.WeChatBotReply{PublishedMessageId: job.PublishedMessageID.String, Text: job.FinalText.String}
+	if bytes.HasPrefix(bytes.TrimSpace(job.Files), []byte("[")) {
+		if json.Unmarshal(job.Files, &first.Files) != nil {
+			return nil
+		}
+		return []wire.WeChatBotReply{first}
+	}
+	var manifest struct {
+		Files             []wire.WeChatBotFile  `json:"files"`
+		AdditionalReplies []wire.WeChatBotReply `json:"additional_replies"`
+	}
+	if json.Unmarshal(job.Files, &manifest) != nil || manifest.Files == nil || len(manifest.AdditionalReplies) == 0 {
+		return nil
+	}
+	first.Files = manifest.Files
+	return append([]wire.WeChatBotReply{first}, manifest.AdditionalReplies...)
+}
+
+func (b *WeChatBot) verifyBotReplies(ctx context.Context, req wire.WeChatBotInternalRequest, job store.GetWeChatBotJobRow, replies []wire.WeChatBotReply) error {
+	// A Skill can publish one explicitly quoted Message before the Run ends.
+	if len(replies) == 1 {
+		reply, err := b.queries.GetWeChatBotReply(ctx, store.GetWeChatBotReplyParams{
+			TenantID: req.TenantId, RoomID: req.RoomId, AgentActorID: req.AgentId, MessageID: *req.PublishedMessageId,
+			RunID: *req.RunId, SourceID: *req.MessageId,
+		})
+		if err == nil {
+			if int(reply.FileCount) != len(replies[0].Files) || !matchesBotText(reply, req.Text) {
+				return ErrForbidden
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	_, actual, err := b.completedReplies(ctx, req, job)
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(replies, actual, func(saved, current wire.WeChatBotReply) bool {
+		return saved.PublishedMessageId == current.PublishedMessageId && saved.Text == current.Text &&
+			saved.Files != nil && slices.Equal(saved.Files, current.Files)
+	}) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func matchesBotText(reply store.GetWeChatBotReplyRow, expected string) bool {
@@ -192,78 +248,102 @@ func botText(raw []byte, files int32) (string, bool) {
 	return strings.TrimSpace(text.String()), count == files
 }
 
-func (b *WeChatBot) completion(ctx context.Context, req wire.WeChatBotInternalRequest, job store.GetWeChatBotJobRow) (*wire.WeChatBotCompletion, error) {
-	turns, err := b.queries.ListWeChatBotCompletions(ctx, store.ListWeChatBotCompletionsParams{
+func (b *WeChatBot) completedReplies(ctx context.Context, req wire.WeChatBotInternalRequest, job store.GetWeChatBotJobRow) (string, []wire.WeChatBotReply, error) {
+	outputs, err := b.queries.ListWeChatBotCompletions(ctx, store.ListWeChatBotCompletionsParams{
 		TenantID: req.TenantId, RoomID: req.RoomId, AgentActorID: req.AgentId, RuntimeAgentID: req.RuntimeAgentId, SourceID: job.MessageID.String,
 	})
-	if err != nil || len(turns) == 0 {
-		return nil, err
+	if err != nil || len(outputs) == 0 {
+		return "", nil, err
 	}
-	turn := turns[0]
-	if len(turns) != 1 || (job.RunID.Valid && job.RunID.String != turn.RunID) {
-		return nil, ErrForbidden
+	first := outputs[0]
+	if (job.RunID.Valid && job.RunID.String != first.RunID) || outputs[len(outputs)-1].RunID != first.RunID {
+		return "", nil, ErrForbidden
 	}
-	if turn.Status == "queued" || turn.Status == "running" {
-		return nil, nil
+	if first.Status == "queued" || first.Status == "running" {
+		return "", nil, nil
 	}
-	text, ok := botText(turn.Segments, turn.FileCount)
-	if turn.Status != "succeeded" || turn.ReplyID == "" || !ok || (text == "" && turn.FileCount == 0) {
-		return nil, ErrForbidden
-	}
-	attachments, err := b.queries.ListMessageAttachments(ctx, []string{turn.ReplyID})
-	if err != nil {
-		return nil, err
-	}
-	if len(attachments) != int(turn.FileCount) {
-		return nil, ErrForbidden
-	}
-	files := make([]wire.WeChatBotFile, 0, len(attachments))
-	for _, file := range attachments {
-		if !file.Available || (file.SourceRoomID.Valid && file.SourceRoomID.String != req.RoomId) || strings.ContainsAny(file.Filename, "/\\\r\n") {
-			return nil, ErrForbidden
+	replies := make([]wire.WeChatBotReply, len(outputs))
+	ids := make([]string, len(outputs))
+	seen := make(map[string]bool, len(outputs))
+	for i, output := range outputs {
+		text, ok := botText(output.Segments, output.FileCount)
+		if output.Status != "succeeded" || output.ReplyID == "" || seen[output.ReplyID] || !ok || (text == "" && output.FileCount == 0) {
+			return "", nil, ErrForbidden
 		}
-		files = append(files, wire.WeChatBotFile{Name: file.Filename, Sha256: file.Sha256, Delivery: "auto"})
+		ids[i] = output.ReplyID
+		seen[output.ReplyID] = true
+		replies[i] = wire.WeChatBotReply{PublishedMessageId: output.ReplyID, Text: text, Files: []wire.WeChatBotFile{}}
 	}
-	return &wire.WeChatBotCompletion{RunId: turn.RunID, PublishedMessageId: turn.ReplyID, Text: text, Files: files}, nil
+	attachments, err := b.queries.ListMessageAttachments(ctx, ids)
+	if err != nil {
+		return "", nil, err
+	}
+	for i, output := range outputs {
+		for range output.FileCount {
+			if len(attachments) == 0 || attachments[0].MessageID != output.ReplyID {
+				return "", nil, ErrForbidden
+			}
+			file := attachments[0]
+			attachments = attachments[1:]
+			if !file.Available || (file.SourceRoomID.Valid && file.SourceRoomID.String != req.RoomId) || strings.ContainsAny(file.Filename, "/\\\r\n") {
+				return "", nil, ErrForbidden
+			}
+			replies[i].Files = append(replies[i].Files, wire.WeChatBotFile{Name: file.Filename, Sha256: file.Sha256, Delivery: "auto"})
+		}
+	}
+	if len(attachments) != 0 {
+		return "", nil, ErrForbidden
+	}
+	return first.RunID, replies, nil
 }
 
-func (b *WeChatBot) download(ctx context.Context, req wire.WeChatBotInternalRequest, files []wire.WeChatBotFile) ([]wire.WeChatBotDownloadedFile, error) {
-	attachments, err := b.queries.ListMessageAttachments(ctx, []string{*req.PublishedMessageId})
+func (b *WeChatBot) download(ctx context.Context, req wire.WeChatBotInternalRequest, replies []wire.WeChatBotReply) ([]wire.WeChatBotDownloadedFile, error) {
+	ids := make([]string, len(replies))
+	for i, reply := range replies {
+		ids[i] = reply.PublishedMessageId
+	}
+	attachments, err := b.queries.ListMessageAttachments(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	if len(attachments) != len(files) {
-		return nil, ErrForbidden
-	}
-	downloads := make([]wire.WeChatBotDownloadedFile, 0, len(files))
+	downloads := make([]wire.WeChatBotDownloadedFile, 0, len(attachments))
 	remaining := int64(24 << 20)
-	for i, file := range files {
-		actual := attachments[i]
-		if !actual.Available || file.Name != actual.Filename || file.Sha256 != actual.Sha256 ||
-			actual.SizeBytes < 0 || actual.SizeBytes > remaining {
-			return nil, ErrForbidden
+	for _, reply := range replies {
+		for _, file := range reply.Files {
+			if len(attachments) == 0 || attachments[0].MessageID != reply.PublishedMessageId {
+				return nil, ErrForbidden
+			}
+			actual := attachments[0]
+			attachments = attachments[1:]
+			if !actual.Available || file.Name != actual.Filename || file.Sha256 != actual.Sha256 ||
+				actual.SizeBytes < 0 || actual.SizeBytes > remaining {
+				return nil, ErrForbidden
+			}
+			version, err := b.documents.GetVersionContent(ctx, req.AccountId, actual.DocumentVersionID)
+			if err != nil {
+				return nil, err
+			}
+			reader, err := b.objects.Open(ctx, version.ObjectKey)
+			if err != nil {
+				return nil, err
+			}
+			data, err := io.ReadAll(io.LimitReader(reader, actual.SizeBytes+1))
+			err = errors.Join(err, reader.Close())
+			if err != nil {
+				return nil, err
+			}
+			digest := sha256.Sum256(data)
+			if int64(len(data)) != actual.SizeBytes || hex.EncodeToString(digest[:]) != file.Sha256 {
+				return nil, ErrForbidden
+			}
+			remaining -= actual.SizeBytes
+			downloads = append(downloads, wire.WeChatBotDownloadedFile{
+				Name: file.Name, Sha256: file.Sha256, MediaType: actual.MediaType, DataBase64: base64.StdEncoding.EncodeToString(data),
+			})
 		}
-		version, err := b.documents.GetVersionContent(ctx, req.AccountId, actual.DocumentVersionID)
-		if err != nil {
-			return nil, err
-		}
-		reader, err := b.objects.Open(ctx, version.ObjectKey)
-		if err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(reader, actual.SizeBytes+1))
-		err = errors.Join(err, reader.Close())
-		if err != nil {
-			return nil, err
-		}
-		digest := sha256.Sum256(data)
-		if int64(len(data)) != actual.SizeBytes || hex.EncodeToString(digest[:]) != file.Sha256 {
-			return nil, ErrForbidden
-		}
-		remaining -= actual.SizeBytes
-		downloads = append(downloads, wire.WeChatBotDownloadedFile{
-			Name: file.Name, Sha256: file.Sha256, MediaType: actual.MediaType, DataBase64: base64.StdEncoding.EncodeToString(data),
-		})
+	}
+	if len(attachments) != 0 {
+		return nil, ErrForbidden
 	}
 	return downloads, nil
 }

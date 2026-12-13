@@ -59,10 +59,8 @@ WHERE message.id=sqlc.arg(message_id)::text AND message.room_id=sqlc.arg(room_id
     AND message.message_kind='conversation' AND NOT message.continues;
 
 -- name: ListWeChatBotCompletions :many
--- A normal Room reply need not quote its source. Only one foreground Run with
--- one input and one final Room output can stand in for an explicit receipt.
--- Preserve missing/invalid outputs in this result so the caller rejects the
--- whole turn rather than picking whichever output happened to match.
+-- Keep every final output in presentation order, including failed joins.
+-- The caller rejects the whole turn if any output or Run is ambiguous.
 SELECT run.run_id, run.status,
        coalesce(message.id, '')::text AS reply_id, message.segments,
        coalesce(jsonb_array_length(message.attachments), 0)::integer AS file_count
@@ -100,4 +98,4 @@ LEFT JOIN messages message ON message.id=output.message_id AND message.id=output
 WHERE source.id=sqlc.arg(source_id)::text AND source.message_kind='conversation'
     AND room.id=sqlc.arg(room_id)::text AND room.tenant_id=sqlc.arg(tenant_id)::text
     AND member.actor_id=sqlc.arg(agent_actor_id)::text AND execution.agent_management_id=sqlc.arg(runtime_agent_id)::text
-LIMIT 2;
+ORDER BY run.run_id, output.event_ordinal;

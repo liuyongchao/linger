@@ -161,7 +161,7 @@ LEFT JOIN messages message ON message.id=output.message_id AND message.id=output
 WHERE source.id=$1::text AND source.message_kind='conversation'
     AND room.id=$2::text AND room.tenant_id=$3::text
     AND member.actor_id=$4::text AND execution.agent_management_id=$5::text
-LIMIT 2
+ORDER BY run.run_id, output.event_ordinal
 `
 
 type ListWeChatBotCompletionsParams struct {
@@ -180,10 +180,8 @@ type ListWeChatBotCompletionsRow struct {
 	FileCount int32  `json:"file_count"`
 }
 
-// A normal Room reply need not quote its source. Only one foreground Run with
-// one input and one final Room output can stand in for an explicit receipt.
-// Preserve missing/invalid outputs in this result so the caller rejects the
-// whole turn rather than picking whichever output happened to match.
+// Keep every final output in presentation order, including failed joins.
+// The caller rejects the whole turn if any output or Run is ambiguous.
 func (q *Queries) ListWeChatBotCompletions(ctx context.Context, arg ListWeChatBotCompletionsParams) ([]ListWeChatBotCompletionsRow, error) {
 	rows, err := q.db.Query(ctx, listWeChatBotCompletions,
 		arg.SourceID,
