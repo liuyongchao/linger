@@ -7,6 +7,7 @@ import type { components as Hub } from "@linger/wire-contracts/teamhub-internal/
 import type postgres from "postgres";
 
 import type { BotConfig } from "./config.js";
+import type { NativeClient, HistoryRequest } from "./native.js";
 import {
   admitted,
   BotFault,
@@ -94,12 +95,12 @@ async function historyPage(
 
 // TeamHub verifies the owner's structured Agent reference. A preview never
 // claims a delivery job, even if the requested group has a pending event.
-async function preview(
+async function previewMention(
   sql: postgres.TransactionSql,
   binding: Binding,
   { run_id, message_ids, request }: Wire["WeChatBotNodeAgentRequest"],
 ) {
-  const { group, day, after } = request;
+  const { group, day } = request;
   validateDay(day);
   requireValue(
     typeof group === "string" &&
@@ -144,11 +145,12 @@ async function preview(
     /[@\s,]/u.test(target)
   )
     throw new BotFault(403);
-  return {
-    status: "preview" as const,
-    event: { ...mention },
-    ...(await historyPage(sql, group, day, after)),
-  };
+  return mention;
+}
+
+interface NativeRead {
+  history: HistoryRequest;
+  response: Wire["WeChatBotAgentResponse"];
 }
 
 export class Journal {
@@ -268,7 +270,26 @@ export class Journal {
 
   async agent(
     input: Wire["WeChatBotNodeAgentRequest"],
+    native: Pick<NativeClient, "history">,
   ): Promise<Wire["WeChatBotAgentResponse"]> {
+    const result = await this.#resolve(input);
+    if (!("history" in result)) return result;
+
+    // Release the binding lock during I/O. A revoked grant or a new mention
+    // invalidates the page even when the original request was authorized.
+    const page = await native.history(result.history);
+    const current = await this.#resolve(input);
+    if (
+      !("history" in current) ||
+      current.history.scope !== result.history.scope
+    )
+      throw new BotFault(403);
+    return { ...current.response, ...page };
+  }
+
+  async #resolve(
+    input: Wire["WeChatBotNodeAgentRequest"],
+  ): Promise<Wire["WeChatBotAgentResponse"] | NativeRead> {
     const { run_id, message_ids, request } = input;
     requireValue(
       typeof run_id === "string" &&
@@ -279,9 +300,50 @@ export class Journal {
     return this.#db.begin(async (sql) => {
       const [binding] = await sql<
         Binding[]
-      >`SELECT connected,enabled,policy FROM wechat_bot_binding FOR SHARE`;
+      >`SELECT connected,enabled,revision::text,policy FROM wechat_bot_binding FOR SHARE`;
       if (!binding?.connected) throw new BotFault(403);
-      if (request.action === "preview") return preview(sql, binding, input);
+      const after = request.after;
+      const native = typeof after === "string" && after.startsWith("native:");
+      const read = async (
+        group: string,
+        source: EventRecord,
+        response: Wire["WeChatBotAgentResponse"],
+      ) => {
+        const { day } = request;
+        validateDay(day);
+        if (!native)
+          return {
+            ...response,
+            ...(await historyPage(sql, group, day, after)),
+          };
+        if (
+          !source.is_group ||
+          group !== source.room_id ||
+          !/^[\w.-]+@chatroom$/u.test(group) ||
+          !source.timestamp ||
+          day !== this.#days.format(source.timestamp * 1000)
+        )
+          throw new BotFault(403);
+        const scope = sha256Hex(
+          JSON.stringify([
+            binding.revision,
+            run_id,
+            message_ids,
+            request.action,
+            source.msg_id,
+            group,
+            day,
+          ]),
+        );
+        return { history: { scope, group, day, after }, response };
+      };
+      if (request.action === "preview") {
+        const mention = await previewMention(sql, binding, input);
+        return read(mention.room_id, mention, {
+          status: "preview",
+          event: { ...mention },
+        });
+      }
       const jobs = await sql<
         Job[]
       >`SELECT *,expires_at <= now() AS expired FROM wechat_bot_events
@@ -315,11 +377,9 @@ export class Journal {
       if (request.source_key !== key || job.run_id !== run_id)
         throw new BotFault(403);
       if (request.action === "archive") {
-        validateDay(request.day);
-        return {
-          status: "archive" as const,
-          ...(await historyPage(sql, job.chat_id, request.day, request.after)),
-        };
+        if (native && (job.state !== "claimed" || request.group !== undefined))
+          throw new BotFault(403);
+        return read(job.chat_id, job.event, { status: "archive" });
       }
       requireValue(
         request.action === "publish" &&

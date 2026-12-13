@@ -40,7 +40,7 @@ export async function command(
       input.agent_id !== c.runtime_agent_id
     )
       throw new BotFault(403);
-    return session.journal.agent(input);
+    return session.journal.agent(input, session.native);
   }
   const { request } = input;
   if (

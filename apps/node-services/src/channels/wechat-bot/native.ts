@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { isRecord, sleep } from "@linger/service-kit";
 import { readBoundedBytes } from "@linger/service-kit/channel-bridge";
+import { sha256Hex } from "@linger/service-kit/node";
 import type { components } from "@linger/wire-contracts/node-services-internal/types";
 import { Agent } from "undici";
 
@@ -9,6 +10,21 @@ import type { BotConfig } from "./config.js";
 import { normalizeMessage, requireValue, type EventRecord } from "./policy.js";
 
 type DirectoryItem = components["schemas"]["WeChatBotDirectoryItem"];
+export interface HistoryRequest {
+  scope: string;
+  group: string;
+  day: string;
+  after: string;
+}
+
+interface HistoryCursor {
+  scope: string;
+  cursor: string;
+  boundary: string;
+  expires: number;
+  oldest: number;
+}
+
 export interface OutgoingFile {
   name: string;
   kind: "file" | "image";
@@ -33,6 +49,8 @@ export class NativeClient {
   readonly #dispatcher: Agent;
   readonly #fetch: typeof fetch;
   readonly #signal: AbortSignal;
+  readonly #days: Intl.DateTimeFormat;
+  readonly #cursors = new Map<string, HistoryCursor>();
 
   constructor(
     config: BotConfig,
@@ -40,6 +58,9 @@ export class NativeClient {
     fetchImpl: typeof fetch = fetch,
   ) {
     this.#account = config.native_account_id;
+    this.#days = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: config.time_zone,
+    });
     this.#migrated = config.migrated_wake;
     this.#base =
       config.native_base_url +
@@ -141,6 +162,69 @@ export class NativeClient {
       message.accountId === undefined || message.accountId === this.#account,
     );
     return normalizeMessage(message, id, thread, this.#migrated);
+  }
+
+  async history({ scope, group, day, after }: HistoryRequest) {
+    const prior = this.#cursors.get(after);
+    requireValue(
+      after === "native:v1" ||
+        (prior?.scope === scope && prior.expires > Date.now() / 1000),
+    );
+    const query = new URLSearchParams({ limit: "100" });
+    if (prior) query.set("cursor", prior.cursor);
+    const page = await this.#json(
+      "/threads/" + segment(group) + "/messages?" + query.toString(),
+    );
+    const {
+      items,
+      coverage,
+      asOfEventCursor: boundary,
+      viewExpiresAt: expires,
+      nextCursor: cursor,
+    } = page;
+    requireValue(
+      Array.isArray(items) &&
+        items.length <= 100 &&
+        isRecord(coverage) &&
+        coverage.partial === false &&
+        validId(boundary) &&
+        typeof expires === "number" &&
+        expires > Date.now() / 1000 &&
+        (!prior ||
+          (boundary === prior.boundary && expires === prior.expires)) &&
+        (cursor === null ||
+          (validId(cursor) &&
+            cursor.length <= 8192 &&
+            cursor !== prior?.cursor &&
+            items.length > 0)),
+    );
+    const records: Record<string, unknown>[] = [];
+    let oldest = prior?.oldest ?? Infinity;
+    let past = false;
+    for (const item of items) {
+      requireValue(isRecord(item) && validId(item.id));
+      if (item.deleted === true) continue;
+      requireValue(
+        item.accountId === this.#account &&
+          item.threadId === group &&
+          typeof item.createdAt === "string" &&
+          /(?:Z|[+-]\d\d:\d\d)$/u.test(item.createdAt),
+      );
+      const event = normalizeMessage(item, item.id, group, this.#migrated);
+      requireValue(event.timestamp > 0 && event.timestamp <= oldest);
+      oldest = event.timestamp;
+      const local = this.#days.format(oldest * 1000);
+      if (local < day) past = true;
+      if (local === day) records.push({ ...event });
+    }
+    if (!cursor || past) return { records };
+
+    // Keep Native pagination and event cursors inside this channel session.
+    const next = "native:v1:" + sha256Hex(JSON.stringify([scope, cursor]));
+    this.#cursors.set(next, { scope, cursor, boundary, expires, oldest });
+    if (this.#cursors.size > 1024)
+      this.#cursors.delete(this.#cursors.keys().next().value!);
+    return { records, next };
   }
 
   async directory(): Promise<DirectoryItem[]> {

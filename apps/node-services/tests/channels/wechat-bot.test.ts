@@ -194,6 +194,125 @@ describe("Native access", () => {
 });
 
 describe("Native account-scoped transport", () => {
+  const query = {
+    after: "native:v1",
+    group: member.threadId,
+    day: "2026-10-21",
+    scope: "owner-preview",
+  };
+  const row = { ...member, accountId: "wx" };
+  const view = {
+    coverage: { partial: false },
+    viewExpiresAt: Math.floor(Date.now() / 1000) + 1800,
+    asOfEventCursor: "private-boundary",
+    nextCursor: null,
+    items: [row],
+  };
+
+  it("reads the authorized local day across empty pages, without releasing Native cursors", async () => {
+    const calls: (string | null)[] = [];
+    const client = new NativeClient(
+      fixture(),
+      new AbortController().signal,
+      async (url, init) => {
+        const target = new URL(requestUrlText(url));
+        expect(init?.method).toBe("GET");
+        expect(target.pathname).toBe(
+          "/v1/accounts/wx/threads/group%40chatroom/messages",
+        );
+        const cursor = target.searchParams.get("cursor");
+        calls.push(cursor);
+        if (!cursor)
+          return Response.json({
+            ...view,
+            nextCursor: "private-1",
+            items: [
+              { ...row, createdAt: "2026-10-21T16:00:00+00:00" },
+              { id: "deleted", deleted: true },
+            ],
+          });
+        if (cursor === "private-1")
+          return Response.json({
+            ...view,
+            nextCursor: "private-2",
+            items: [row],
+          });
+        return Response.json({
+          ...view,
+          nextCursor: "unneeded",
+          items: [
+            {
+              ...row,
+              id: "midnight",
+              direction: "outgoing",
+              createdAt: "2026-10-20T16:00:00Z",
+            },
+            { ...row, id: "old", createdAt: "2026-10-20T15:59:59Z" },
+          ],
+        });
+      },
+    );
+    try {
+      const first = await client.history(query);
+      expect(first).toEqual({
+        records: [],
+        next: expect.stringMatching(/^native:v1:[a-f0-9]{64}$/u),
+      });
+      const page = { ...query, after: first.next! };
+      await expect(
+        client.history({ ...page, scope: "different-run" }),
+      ).rejects.toThrow();
+      await expect(
+        client.history({ ...page, after: "native:v1:private-1" }),
+      ).rejects.toThrow();
+      const second = await client.history(page);
+      expect(second.records).toEqual([group()]);
+      expect(JSON.stringify(second)).not.toContain("private-");
+      const last = await client.history({ ...query, after: second.next! });
+      expect(last).toEqual({
+        records: [
+          expect.objectContaining({ msg_id: "midnight", is_self: true }),
+        ],
+      });
+      expect(calls).toEqual([null, "private-1", "private-2"]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects partial, stale, out-of-order or foreign history and malformed timestamps", async () => {
+    let response: unknown;
+    const client = new NativeClient(
+      fixture(),
+      new AbortController().signal,
+      async () => Response.json(response),
+    );
+    try {
+      for (const patch of [
+        { coverage: { partial: true } },
+        { coverage: null },
+        { viewExpiresAt: 0 },
+        { items: [{ ...row, accountId: "another" }] },
+        { items: [{ ...row, threadId: "other@chatroom" }] },
+        { items: [{ ...row, createdAt: null }] },
+        { items: [{ ...row, createdAt: "2026-10-21T00:00:00" }] },
+        { items: [{ ...row, createdAt: "2026-10-20T00:00:00Z" }, row] },
+        { items: [], nextCursor: "loop" },
+      ]) {
+        response = { ...view, ...patch };
+        await expect(client.history(query)).rejects.toThrow();
+      }
+      response = { ...view, nextCursor: "first" };
+      const first = await client.history(query);
+      const next = { ...query, after: first.next! };
+      await expect(client.history(next)).rejects.toThrow();
+      response = { ...view, asOfEventCursor: "other-view" };
+      await expect(client.history(next)).rejects.toThrow();
+    } finally {
+      await client.close();
+    }
+  });
+
   it("checks cursor, message and thread identity, keeps quote IDs exact, sends original bytes with stable keys", async () => {
     const requests: string[] = [];
     const client = new NativeClient(

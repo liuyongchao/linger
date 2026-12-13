@@ -69,6 +69,21 @@ the mention event and a page of that group's archive, without a delivery
 key. Return verified cards in the requesting Room only. Never reuse a
 preview for a WeChat publication.
 
+## Compare a digest with Native history
+
+Fetch the archive as usual. Request a second stream with the same `preview`
+or `archive` parameters and `after` set to `native:v1`. Pass each returned
+`next` as `after` until it is absent, even on empty pages. The Skill merges
+the two streams by `msg_id`. A live read requires a claimed group request
+and the day of its trigger in the configured time zone.
+
+Channels checks permission before and after each Native read. Continuations
+belong to one Run, source, policy revision, group, day and Native snapshot.
+If a view expires, coverage is partial or the channel restarts, discard the
+incomplete read and start a fresh comparison. Native lists only messages
+saved on that account. The comparison never enqueues messages, writes to
+the archive or moves the receiver cursor.
+
 ## Ordinary replies
 
 Send one final Room message. Mark progress as continuing. TeamHub resolves

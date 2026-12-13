@@ -44,6 +44,7 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     },
   };
   const stop = new AbortController();
+  const history = vi.fn<() => Promise<Response>>();
   const send = vi.fn(async (_input: unknown) =>
     Response.json({
       id: "sent",
@@ -73,6 +74,8 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
         ],
       });
     if (path.endsWith("/messages/one")) return Response.json(source);
+    if (path === "/v1/accounts/native/threads/room%40chatroom/messages")
+      return history();
     if (path.endsWith("/sends")) return send(JSON.parse(init?.body as string));
     if (path.endsWith("/sends/pending"))
       return Response.json({
@@ -546,5 +549,82 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     expect("records" in last && last.records).toHaveLength(2);
     await setRule({});
     await expect(preview({ after })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("checks the source before and after a Native read without advancing intake or claiming another job", async () => {
+    await sql`TRUNCATE wechat_bot_receipts, wechat_bot_events, wechat_bot_binding`;
+    await journal.initialize();
+    await owner({ action: "connect", key: "key" });
+    await owner({
+      action: "control",
+      enabled: true,
+      revision: (await journal.binding()).revision,
+    });
+    const group = source.threadId;
+    const day = "2026-11-11";
+    const after = "native:v1";
+    const preview = { action: "preview", group, day, after };
+    const archive = { action: "archive", source_key: key, day, after };
+    const read = () => agent(preview, "owner-run", ["owner-input"]);
+    const grant = async (allowDigestPreview: boolean) =>
+      owner({
+        action: "policy",
+        revision: (await journal.binding()).revision,
+        policy: {
+          ...config.initial_policy,
+          groups: { [group]: { allowDigestPreview } },
+        },
+      });
+    const incoming = { ...event, at_list: ["recipient"] };
+    await journal.ingest("c0", "c1", incoming);
+    await sql`UPDATE wechat_bot_events SET state='ready',message_id='message',expires_at=now()+interval '10 minutes' WHERE source_key=${key}`;
+    await expect(read()).rejects.toMatchObject({ status: 403 });
+    await expect(agent(archive)).rejects.toMatchObject({ status: 403 });
+    await agent({ action: "claim" });
+    await grant(true);
+    await expect(agent(archive, "wrong-run")).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      agent({ ...archive, group: "other@chatroom" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      agent({ ...archive, day: "2026-11-12" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(agent(preview)).rejects.toMatchObject({ status: 403 });
+    expect(history).not.toHaveBeenCalled();
+    const snapshot = () => sql`SELECT * FROM wechat_bot_events ORDER BY seq`;
+    const before = await snapshot();
+    const page = () =>
+      Response.json({
+        coverage: { partial: false },
+        nextCursor: "secret",
+        asOfEventCursor: "boundary",
+        viewExpiresAt: Math.floor(Date.now() / 1000) + 60,
+        items: [{ ...source, accountId: "native", id: "missing" }],
+      });
+    history.mockImplementation(async () => page());
+    const direct = await read();
+    const records = [
+      expect.objectContaining({ msg_id: "missing", room_id: group }),
+    ];
+    expect(direct).toMatchObject({
+      status: "preview",
+      event: incoming,
+      records,
+      next: expect.any(String),
+    });
+    expect(await agent(archive)).toMatchObject({ status: "archive", records });
+    await expect(
+      agent({ ...archive, after: "next" in direct ? direct.next : "" }),
+    ).rejects.toThrow();
+    expect(history).toHaveBeenCalledTimes(2);
+    history.mockImplementationOnce(async () => {
+      await grant(false);
+      return page();
+    });
+    await expect(read()).rejects.toMatchObject({ status: 403 });
+    expect(await journal.binding()).toMatchObject({ event_cursor: "c1" });
+    expect(await snapshot()).toEqual(before);
   });
 });
