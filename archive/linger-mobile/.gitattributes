@@ -1,0 +1,5 @@
+*.zip binary
+*.bundle binary
+*.tsv text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
