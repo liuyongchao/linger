@@ -722,6 +722,7 @@ class FailureLoopTracker {
   #repeatWarned = false;
   #blockedRepeatIds = new Set();
   #blockedRepeatTurns = [];
+  #blockedBeforeReread = [];
 
   reset() {
     this.#streakSignature = "";
@@ -731,6 +732,7 @@ class FailureLoopTracker {
     this.#repeatWarned = false;
     this.#blockedRepeatIds.clear();
     this.#blockedRepeatTurns = [];
+    this.#blockedBeforeReread = [];
   }
 
   beforeToolCall(event) {
@@ -744,6 +746,7 @@ class FailureLoopTracker {
 
   onTurnEnd(message) {
     const calls = requestedCalls(message);
+    this.#blockedBeforeReread = [];
     if (
       calls.length &&
       calls.every((call) => this.#blockedRepeatIds.has(call.id))
@@ -754,14 +757,31 @@ class FailureLoopTracker {
       if (this.#blockedRepeatTurns.length > REPEAT_LOOP_STOP_TURNS)
         this.#blockedRepeatTurns.shift();
     } else {
+      // A different read limit can return the exact same text. Allow that
+      // read, but remember the blocked calls for just the next response.
+      const last = this.#repeatHistory.at(-1);
+      if (
+        this.#blockedRepeatTurns.length >= REPEAT_LOOP_STOP_TURNS - 1 &&
+        calls.length === 1 &&
+        last?.readId &&
+        last.readId === calls[0].id &&
+        this.#repeatHistory.findLast(
+          (entry) => entry !== last && entry.region === last.region,
+        )?.result === last.result
+      ) {
+        this.#blockedBeforeReread = this.#blockedRepeatTurns;
+      }
       this.#blockedRepeatTurns = [];
     }
     this.#blockedRepeatIds.clear();
   }
 
   shouldStopRepeatedTurn(message) {
+    const blocked = this.#blockedBeforeReread.length
+      ? this.#blockedBeforeReread
+      : this.#blockedRepeatTurns;
     if (
-      this.#blockedRepeatTurns.length < REPEAT_LOOP_STOP_TURNS - 1 ||
+      blocked.length < REPEAT_LOOP_STOP_TURNS - 1 ||
       (message.stopReason !== "toolUse" && message.stopReason !== "stop")
     )
       return false;
@@ -771,7 +791,7 @@ class FailureLoopTracker {
       calls.every((call) => {
         const key = requestedCallKey(call);
         return (
-          this.#blockedRepeatTurns.some((turn) => turn.has(key)) ||
+          blocked.some((turn) => turn.has(key)) ||
           this.#blockRepeatLoop({ toolName: call.name, input: call.arguments })
         );
       })
@@ -827,7 +847,14 @@ class FailureLoopTracker {
     }
     const call = repeatLoopCall(event);
     const history = this.#repeatHistory;
-    history.push({ call, key: `${call}\0${repeatLoopResult(event)}` });
+    const result = repeatLoopResult(event);
+    const entry = { call, key: `${call}\0${result}` };
+    if (event.toolName === "read" && !event.isError && event.input?.path) {
+      entry.readId = event.toolCallId;
+      entry.region = stableJson([event.input.path, event.input.offset ?? 1]);
+      entry.result = result;
+    }
+    history.push(entry);
     if (history.length > REPEAT_LOOP_HISTORY) history.shift();
     const { period, rounds } = repeatLoopOf(history);
     if (rounds < REPEAT_LOOP_WARN_THRESHOLD) {

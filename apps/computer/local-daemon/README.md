@@ -898,8 +898,11 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   `REPEAT_LOOP_BLOCK_THRESHOLD = 5`, `REPEAT_LOOP_MAX_PERIOD = 3`). After two
   turns of only blocked repeats, another batch of the same calls ends the Run
   with a loop error (`REPEAT_LOOP_STOP_TURNS = 3`). A batch counts as one turn.
-  A new call in the batch lets Pi change course.
-  A changed input or result ends the count. `mcp__*` calls are not counted and start the
+  A new call in the batch lets Pi change course. If the only detour is
+  one successful reread of the same file at the same offset with identical
+  content, the next response is still checked against the blocked calls.
+  A changed result or a new read position clears that retry history.
+  `mcp__*` calls are not counted and start the
   count over, since a UI or browser call can move something and still read the
   same; calls made by a script (`parentToolCallId`) are ignored.
   An automatic compaction (`threshold` or `overflow`) carries no instructions

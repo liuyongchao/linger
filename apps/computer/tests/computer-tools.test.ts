@@ -2663,6 +2663,56 @@ describe("Pi repeat loop guard", () => {
     expect(run(guard, read("a.md")).note).toContain("3 times in a row");
   });
 
+  it("remembers a blocked pair for one response after a redundant read", async () => {
+    const guard = await tracker();
+    let id = 0;
+    interface Call {
+      toolName: string;
+      input: object;
+    }
+    const request = (call: Call, toolCallId = "next") => ({
+      stopReason: "toolUse",
+      content: [
+        {
+          type: "toolCall",
+          id: toolCallId,
+          name: call.toolName,
+          arguments: call.input,
+        },
+      ],
+    });
+    const turn = (call: Call, text: string) => {
+      const toolCallId = String(++id);
+      const step = run(guard, { ...call, toolCallId }, text);
+      guard.onTurnEnd(request(call, toolCallId));
+      return step;
+    };
+    const a = grep("first");
+    const b = grep("second");
+    const retry = {
+      toolName: "read",
+      input: { path: "notes.md", offset: 1, limit: 120 },
+    };
+    for (const text of ["same", "changed"]) {
+      guard.reset();
+      turn(read("notes.md"), "same");
+      for (let round = 0; round < 5; round++) {
+        turn(a, "A");
+        turn(b, "B");
+      }
+      expect(turn(a, "").blocked).toBeDefined();
+      expect(turn(b, "").blocked).toBeDefined();
+      expect(guard.shouldStopRepeatedTurn(request(retry))).toBe(false);
+      expect(turn(retry, text).blocked).toBeUndefined();
+      expect(guard.shouldStopRepeatedTurn(request(b))).toBe(text === "same");
+      expect(guard.shouldStopRepeatedTurn(request(read("other.md")))).toBe(
+        false,
+      );
+      turn(read("other.md"), "same");
+      expect(guard.shouldStopRepeatedTurn(request(b))).toBe(false);
+    }
+  });
+
   it.each(["bash", "powershell"])(
     "stops identical failing %s calls but lets the next approach run",
     async (name) => {
