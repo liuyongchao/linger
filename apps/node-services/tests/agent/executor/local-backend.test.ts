@@ -527,6 +527,55 @@ describe("Local Context Runtime backend", () => {
     }
   });
 
+  it.each(["create", "resume"] as const)(
+    "keeps the Codex base native on %s and delivers product rules once",
+    async (mode) => {
+      const { backend, targets } = backendFixture(viewContent(FIRST).content);
+      const request = requestFixture();
+      const activation = await backend.activate({
+        ...request,
+        agent: {
+          ...request.agent,
+          codexDirect: true,
+          developerInstructions:
+            "Approval required.\n\n<!-- LINGER_STATIC_PREFIX_END -->\n\nRoom context.",
+        },
+      });
+      try {
+        const { provider, sessionSpec } = activation;
+        const session =
+          mode === "create"
+            ? await provider.createSession(sessionSpec)
+            : await provider.resumeSession(
+                { threadId: "thread-1" },
+                sessionSpec,
+              );
+        activation.setActiveRunContext({ runId: "run-1", sourceInboxIds: [] });
+        const run = await provider.startRun(
+          session,
+          { type: "text", text: "hello" },
+          {
+            runContext: { executionRunRef: "run-1", sourceInboxIds: [] },
+          },
+        );
+        await run.wait();
+        const sent = targets.at(-1)!.request;
+        if (sent.kind !== "run.start") throw new Error("Missing run.start");
+        expect(sent.session_options).not.toHaveProperty("base_instructions");
+        expect(sent.session_options).not.toHaveProperty("codexDirect");
+        const developer = sent.session_options.developer_instructions!;
+        expect(developer).toContain("Verify the user's observable criteria");
+        expect(developer).toContain(
+          "Approval required.\n\n<!-- LINGER_STATIC_PREFIX_END -->\n\nBe useful.\n\nRoom context.",
+        );
+        expect(developer.split("Be useful.")).toHaveLength(2);
+      } finally {
+        activation.setActiveRunContext(null);
+        await activation.deactivate();
+      }
+    },
+  );
+
   it("wraps compact and minimal instructions in the compact Codex rules", async () => {
     const baseInstructions = async (tier: "full" | "compact" | "minimal") => {
       const { backend, targets } = backendFixture(viewContent(FIRST).content);

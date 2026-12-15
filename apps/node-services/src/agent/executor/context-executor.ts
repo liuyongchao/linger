@@ -105,6 +105,7 @@ export interface RuntimeHistoryInspectionRequest<TRuntimeSettings> {
 
 /** Process-wide services every Context executor runs its Runtime with. */
 export interface ExecutorServices<TRuntimeSettings> {
+  readonly codexDirect?: boolean;
   readonly activator: ContextRuntimeActivator<TRuntimeSettings>;
   readonly stateFactory: ContextRuntimeStateFactory<TRuntimeSettings>;
   readonly statusPublisher?: RuntimeStatusPublisher;
@@ -351,9 +352,17 @@ export class ContextExecutor<TRuntimeSettings> {
     // Each activation renders the instructions again with the facts it
     // reads; until one does, they are the full version with the connected
     // app commands.
+    const codexDirect =
+      this.#services.codexDirect === true &&
+      this.identity.agentType === "anotherme" &&
+      this.record.ref.kind === "meta" &&
+      this.record.roomKind === "direct" &&
+      this.record.roomChannel === undefined &&
+      configuredRuntimeName(this.runtime) === "codex";
     this.#runtimeAgent = Object.freeze(
       snapshotConfiguration(
         instructedAgent(composed, this.#ghost.agent, this.record, {
+          ...(codexDirect ? { codexDirect } : {}),
           connectedApps: true,
           connectedAppKeys: [],
           connectableAppKeys: [],
@@ -1885,9 +1894,11 @@ export class ContextExecutor<TRuntimeSettings> {
         // Enable Runtime stop-hook bridging only when a matched Context
         // feature declares `onRunBeforeStop`.
         ...(features.hasRunStopHooks ? { stopHook: true as const } : {}),
-        renderDeveloperInstructions: (facts) =>
-          instructedAgent(features, this.#ghost.agent, this.record, facts)
-            .developerInstructions,
+        renderDeveloperInstructions: ({ codexDirect: _ignored, ...facts }) =>
+          instructedAgent(features, this.#ghost.agent, this.record, {
+            ...facts,
+            ...(agent.codexDirect ? { codexDirect: true } : {}),
+          }).developerInstructions,
         activationId,
         ...(wakeLocalModel ? { wakeLocalModel: true } : {}),
         ...(onLoadingLocalModel ? { onLoadingLocalModel } : {}),

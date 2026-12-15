@@ -52,6 +52,7 @@ export interface SessionSpec {
   /** Exact destinations permitted for commands when general network access is denied. */
   networkAllowedDomains?: readonly string[];
   ephemeral?: boolean;
+  readonly codexDirect?: true;
   baseInstructions?: string;
   developerInstructions?: string;
 }

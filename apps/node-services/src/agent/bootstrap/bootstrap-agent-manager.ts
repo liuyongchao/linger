@@ -55,6 +55,7 @@ import {
 } from "../task-manager/index.js";
 
 export interface BootstrapAgentManagerOptions {
+  codexDirect?: boolean;
   signal?: AbortSignal;
   runGracePeriodMs?: number;
   shutdownProgress?: ShutdownProgress;
@@ -141,6 +142,7 @@ export const bootstrapAgentManager = async (
         })
       : undefined;
   const application = createAgentManagerApplication({
+    codexDirect: options.codexDirect,
     // Reply rhythm sends through TeamHub's message sequences.
     replyRhythm: {},
     proactive: {

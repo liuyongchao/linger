@@ -17,7 +17,10 @@ import type {
   LlmWikiGenerateRequest,
   WikiInput,
 } from "../../src/llm-wiki/backend.js";
-import { PERSONAL_WIKI_NODE_TYPES } from "../../src/llm-wiki/personal-wiki-node-types.js";
+import {
+  PERSONAL_WIKI_NODE_TYPES,
+  personalWikiIdentityRules,
+} from "../../src/llm-wiki/personal-wiki-node-types.js";
 import { rawSourceReference } from "../../src/llm-wiki/personal-wiki-policy.js";
 import {
   renderWikiPage,
@@ -1250,7 +1253,14 @@ ${filler}
       0,
       route.instructions!.indexOf("\n\n## Objects you may write"),
     );
-    expect(Buffer.byteLength(sharedPrefix, "utf8")).toBeGreaterThan(25_000);
+    const routing = await readFile(
+      new URL("../../prompts/llm-wiki/personal/routing.md", import.meta.url),
+      "utf8",
+    );
+    expect(sharedPrefix).toContain(routing.replaceAll("\r\n", "\n").trim());
+    expect(sharedPrefix.endsWith(personalWikiIdentityRules().trim())).toBe(
+      true,
+    );
     expect(meeting.instructions!.startsWith(sharedPrefix)).toBe(true);
     expect(meeting.instructions).toContain("using the routing rules above");
 

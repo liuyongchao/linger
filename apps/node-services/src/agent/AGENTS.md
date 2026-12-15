@@ -525,6 +525,24 @@ take precedence.
   `smoke:local-runner:live` may use an authenticated provider and must remain
   outside the default gate.
 
+## Codex direct chats
+
+`LINGER_CODEX_DIRECT` defaults to `on` in the Agent service. Set it to
+`off` and restart that service to select the stock policy for new threads.
+The executor checks the trusted runtime, identity and Room record. Only
+internal one-to-one Codex chats with the personal Agent (`anotherme`) use
+`prompt/codex-direct.ts`. General Agents can share untagged direct Rooms
+with external integrations. Keep them, channel Rooms, collaboration,
+background Tasks, Documents and other providers outside this policy.
+
+The Agent service supplies the ordered platform, identity and context
+sections through Codex developer instructions. Leave base instructions
+unset and keep the host guide slot. A resumed thread can retain both
+its original base and developer instructions even after a restart. Test each
+switch with a fresh native thread. Preserve existing history. No extra file scan or remote request precedes provider readiness.
+Check the configuration, direct prompt tiers, registry, local backend,
+provider and hook traces with the Agent tests after sync.
+
 ## Structure
 
 - `src/agent/executor`: the Agent executor. The process assembly

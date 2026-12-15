@@ -4089,10 +4089,9 @@ test("ensureLocalmodelsTool reports changed=true on install and repair and chang
   // Tampering a kit file forces in-place repair and reports changed=true.
   const kitDir = path.dirname(installed.moduleDir);
   await reopenDirectories(kitDir);
-  await writeFile(
-    path.join(installed.moduleDir, "localmodels/__init__.py"),
-    "corrupt",
-  );
+  const kitFile = path.join(installed.moduleDir, "localmodels/__init__.py");
+  await chmod(kitFile, 0o600);
+  await writeFile(kitFile, "corrupt");
   const repaired = await ensureLocalmodelsTool(
     f.home,
     {},

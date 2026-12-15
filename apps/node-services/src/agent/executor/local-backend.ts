@@ -695,6 +695,7 @@ async function activateLocalContextRuntime(
         threadName: request.agent.name,
         model: modelId,
         sandboxMode: "workspace-write" as const,
+        ...(request.agent.codexDirect ? { codexDirect: true as const } : {}),
         baseInstructions: request.agent.instructions,
         developerInstructions: request.agent.developerInstructions,
         resources: Object.freeze({ mcpServers: Object.freeze([]) }),

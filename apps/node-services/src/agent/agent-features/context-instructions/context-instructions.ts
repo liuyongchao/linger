@@ -61,6 +61,7 @@ export type ExecutionContextDeveloperInstructionsInput =
       | {
           readonly contextKind: "meta";
           readonly roomId: string;
+          readonly codexDirect?: boolean;
           readonly roomKind: MetaRoomKind;
           readonly roomChannel?: MetaRoomChannel;
           readonly taskId?: never;
@@ -105,6 +106,7 @@ export function assembleExecutionContextDeveloperInstructions(
       agentType: input.agentType,
       representedHuman,
       roomId: input.roomId,
+      codexDirect: input.codexDirect,
       roomKind: input.roomKind,
       ...(input.roomChannel !== undefined
         ? { roomChannel: input.roomChannel }

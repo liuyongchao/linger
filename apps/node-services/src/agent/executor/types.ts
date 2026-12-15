@@ -53,6 +53,7 @@ export interface AgentDefinition {
   name: string;
   instructions: string;
   developerInstructions?: string;
+  readonly codexDirect?: true;
 }
 
 export type MessageSourceType = "agent" | "user";

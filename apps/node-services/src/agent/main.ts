@@ -182,6 +182,7 @@ export async function startAgentService(
     await removeRetiredAgentState(config.home, config.contextHostRoot);
     signal.throwIfAborted();
     const application = await bootstrapAgentManager({
+      codexDirect: config.codexDirect,
       signal,
       shutdownProgress,
       runGracePeriodMs: RUN_DRAIN_TIMEOUT_MS,

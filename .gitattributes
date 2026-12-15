@@ -6,6 +6,10 @@ scripts/local-computer-node-distributions.mjs text eol=lf
 # hashbang strip needs LF here too.
 scripts/with-local-env.mjs text eol=lf
 
+# Wiki and Memory read prompt headings and fenced sections with LF delimiters.
+apps/node-services/prompts/llm-wiki/personal/*.md text eol=lf
+apps/node-services/prompts/memory/proactive/*.md text eol=lf
+
 # The PowerShell installer templates are matched line by line when they are rendered.
 scripts/install-linger-computer.ps1 text eol=lf
 scripts/uninstall-linger-computer.ps1 text eol=lf

@@ -996,6 +996,44 @@ describe("Raw Chunk search with PG Raw BM25 fallback", () => {
     ).toContain("39");
   });
 
+  it.runIf(process.platform === "win32")(
+    "recovers from a sharing violation without losing the previous manifest on persistent denial",
+    async () => {
+      const f = await fixture();
+      const directory = rawDirectory(f.workspace);
+      const [before] = await listRawSources(f.workspace, identity);
+      f.collection.rooms[0]!.messages[0]!.body = "Cobalt updated to 39";
+      const rename = fs.rename.bind(fs);
+      const denied = Object.assign(new Error("access denied"), {
+        code: "EPERM",
+      });
+      let busy = true;
+      let attempts = 0;
+      vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (to === path.join(directory, "manifest.json")) {
+          attempts++;
+          if (busy || attempts === 1) throw denied;
+        }
+        return rename(from, to);
+      });
+      await expect(stageSessionSource(f.root, f.collection)).rejects.toBe(
+        denied,
+      );
+      expect(await listRawSources(f.workspace, identity)).toEqual([before]);
+      expect(await readRawSource(f.workspace, before!)).toContain("37.5");
+      expect(
+        (await fs.readdir(directory)).some((name) => name.endsWith(".tmp")),
+      ).toBe(false);
+      busy = false;
+      attempts = 0;
+      await stageSessionSource(f.root, f.collection);
+      expect(attempts).toBe(2);
+      const [updated] = await listRawSources(f.workspace, identity);
+      expect(await readRawSource(f.workspace, updated!)).toContain("39");
+      expect(await fs.readdir(directory)).toHaveLength(2);
+    },
+  );
+
   it("does not overwrite or prune another identity at the same date and Room path", async () => {
     const f = await fixture();
     const [before] = await listRawSources(f.workspace, identity);

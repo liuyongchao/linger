@@ -601,6 +601,7 @@ function uiExecCodeSignature(input) {
 // to REPEAT_LOOP_MAX_PERIOD calls coming round again with the same results.
 const REPEAT_LOOP_WARN_THRESHOLD = 3;
 const REPEAT_LOOP_BLOCK_THRESHOLD = 5;
+const REPEAT_LOOP_STOP_TURNS = 3;
 const REPEAT_LOOP_MAX_PERIOD = 3;
 const REPEAT_LOOP_HISTORY =
   REPEAT_LOOP_MAX_PERIOD * (REPEAT_LOOP_BLOCK_THRESHOLD + 1);
@@ -684,12 +685,24 @@ function repeatLoopOf(history) {
   return found;
 }
 
+function requestedCalls(message) {
+  return Array.isArray(message?.content)
+    ? message.content.filter((block) => block?.type === "toolCall")
+    : [];
+}
+
+function requestedCallKey(call) {
+  return repeatLoopCall({ toolName: call.name, input: call.arguments });
+}
+
 class FailureLoopTracker {
   #streakSignature = "";
   #streakCount = 0;
   #uiConsecutiveErrors = 0;
   #repeatHistory = [];
   #repeatWarned = false;
+  #blockedRepeatIds = new Set();
+  #blockedRepeatTurns = [];
 
   reset() {
     this.#streakSignature = "";
@@ -697,10 +710,53 @@ class FailureLoopTracker {
     this.#uiConsecutiveErrors = 0;
     this.#repeatHistory = [];
     this.#repeatWarned = false;
+    this.#blockedRepeatIds.clear();
+    this.#blockedRepeatTurns = [];
   }
 
   beforeToolCall(event) {
-    return this.#blockFailureLoop(event) ?? this.#blockRepeatLoop(event);
+    const failure = this.#blockFailureLoop(event);
+    if (failure) return failure;
+    const repeat = this.#blockRepeatLoop(event);
+    if (repeat && event.toolCallId)
+      this.#blockedRepeatIds.add(event.toolCallId);
+    return repeat;
+  }
+
+  onTurnEnd(message) {
+    const calls = requestedCalls(message);
+    if (
+      calls.length &&
+      calls.every((call) => this.#blockedRepeatIds.has(call.id))
+    ) {
+      // Pi can coerce arguments before tool_call. Match the next response
+      // against what the model requested, using IDs to confirm actual blocks.
+      this.#blockedRepeatTurns.push(new Set(calls.map(requestedCallKey)));
+      if (this.#blockedRepeatTurns.length > REPEAT_LOOP_STOP_TURNS)
+        this.#blockedRepeatTurns.shift();
+    } else {
+      this.#blockedRepeatTurns = [];
+    }
+    this.#blockedRepeatIds.clear();
+  }
+
+  shouldStopRepeatedTurn(message) {
+    if (
+      this.#blockedRepeatTurns.length < REPEAT_LOOP_STOP_TURNS - 1 ||
+      (message.stopReason !== "toolUse" && message.stopReason !== "stop")
+    )
+      return false;
+    const calls = requestedCalls(message);
+    return (
+      calls.length > 0 &&
+      calls.every((call) => {
+        const key = requestedCallKey(call);
+        return (
+          this.#blockedRepeatTurns.some((turn) => turn.has(key)) ||
+          this.#blockRepeatLoop({ toolName: call.name, input: call.arguments })
+        );
+      })
+    );
   }
 
   onToolResult(event) {
@@ -3143,14 +3199,20 @@ export const INCOMPLETE_OVERFLOW_RESPONSE_ERROR = JSON.stringify({
  * non-retryable error before Pi's tool-call loop executes or fakes tool errors,
  * preserves the raw entry in the session transcript as trace evidence and for
  * usage accounting, and omits it from future model context and compaction via
- * context_edit. Non-tool-call context overflows stay untouched so Pi's overflow
+ * context_edit. Persistent blocked tool loops take the same error path.
+ * Non-tool-call context overflows stay untouched so Pi's overflow
  * compaction recovery continues to own them.
  */
-export function registerIncompleteResponseGuard(pi) {
+export function registerIncompleteResponseGuard(pi, failureLoop) {
   if (typeof pi?.on !== "function") {
     return false;
   }
   const incompleteMessages = new WeakSet();
+  function failTurn(message, errorMessage) {
+    incompleteMessages.add(message);
+    return { message: { ...message, stopReason: "error", errorMessage } };
+  }
+
   let lastRequestMeta = {};
   let assistantStreaming = false;
 
@@ -3195,6 +3257,12 @@ export function registerIncompleteResponseGuard(pi) {
     assistantStreaming = false;
     const requestMeta = lastRequestMeta;
     lastRequestMeta = {};
+    if (failureLoop?.shouldStopRepeatedTurn(message)) {
+      return failTurn(
+        message,
+        "[Linger loop guard] Stopped because the model kept requesting the same blocked tool calls without making progress.",
+      );
+    }
     if (message.stopReason !== "length") {
       return undefined;
     }
@@ -3212,19 +3280,16 @@ export function registerIncompleteResponseGuard(pi) {
     if (isOverflow && !hasToolCalls) {
       return undefined;
     }
-    incompleteMessages.add(message);
-    return {
-      message: {
-        ...message,
-        stopReason: "error",
-        errorMessage: isOverflow
-          ? INCOMPLETE_OVERFLOW_RESPONSE_ERROR
-          : INCOMPLETE_RESPONSE_ERROR,
-      },
-    };
+    return failTurn(
+      message,
+      isOverflow
+        ? INCOMPLETE_OVERFLOW_RESPONSE_ERROR
+        : INCOMPLETE_RESPONSE_ERROR,
+    );
   });
 
   pi.on("turn_end", (event) => {
+    failureLoop?.onTurnEnd(event?.message);
     if (!incompleteMessages.delete(event?.message) || !event?.messageEntryId) {
       return undefined;
     }
@@ -3289,14 +3354,14 @@ export default async function managedExtension(pi) {
   registerProviderRequestTelemetry(pi);
   registerKvCacheTelemetry(pi, { strataPinActive: Boolean(strataPinConfig) });
   registerCompactionGuard(pi);
+  const failureLoop = createFailureLoopTracker();
   if (strataPinConfig) {
     registerStrataPinHooks(pi, strataPinConfig);
   } else {
-    registerIncompleteResponseGuard(pi);
+    registerIncompleteResponseGuard(pi, failureLoop);
     registerUiObservationMasking(pi);
     registerThinkingBudgetGears(pi);
   }
-  const failureLoop = createFailureLoopTracker();
   let cachedPowerShell51;
   const isPowerShell51 = () => {
     if (cachedPowerShell51 === undefined) {

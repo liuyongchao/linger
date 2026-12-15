@@ -445,6 +445,7 @@ const shouldPrepareRoomMetaContext: NonNullable<
 > = ({ ref }) => ref.kind === "meta";
 
 interface HarnessOptions {
+  readonly codexDirect?: boolean;
   readonly identityResolver?: (
     agentId: string,
   ) => Promise<ResolvedAgentIdentity>;
@@ -522,12 +523,15 @@ const createHarness = (options: HarnessOptions = {}) => {
         options.identityResolver ??
         (async (agentId) => resolvedIdentity(agentId)),
     },
-    executorServices: fakeActivator((ref) => {
-      const fake = options.createRuntime?.(ref) ?? new FakeRuntime();
-      fake.history ??= availableHistory();
-      fakes.set(encodeExecutionContextRef(ref), fake);
-      return fake;
-    }),
+    executorServices: {
+      codexDirect: options.codexDirect,
+      ...fakeActivator<TestRuntime>((ref) => {
+        const fake = options.createRuntime?.(ref) ?? new FakeRuntime();
+        fake.history ??= availableHistory();
+        fakes.set(encodeExecutionContextRef(ref), fake);
+        return fake;
+      }),
+    },
     ghostStore,
     contextStore,
     features: {
@@ -3688,6 +3692,80 @@ describe("Execution Context AgentManager", () => {
       expect.objectContaining({ bootstrap: "new", target: metaRef() }),
     ]);
   });
+
+  it.each([
+    ["codex", true, "direct", undefined, true, "anotherme"],
+    ["codex", true, "direct", undefined, false, "general"],
+    ["codex", false, "direct", undefined, false, "anotherme"],
+    ["codex", true, "direct", "wechat", false, "anotherme"],
+    ["codex", true, "direct", "imessage", false, "anotherme"],
+    ["codex", true, "collaboration", undefined, false, "anotherme"],
+    ["claude", true, "direct", undefined, false, "anotherme"],
+    ["pi", true, "direct", undefined, false, "anotherme"],
+    ["freehand", true, "direct", undefined, false, "anotherme"],
+  ] as const)(
+    "selects the Codex policy at binding and refresh for %s, enabled=%s, %s, channel=%s, direct=%s, agent=%s",
+    async (
+      runtimeType,
+      enabled,
+      roomKind,
+      roomChannel,
+      expected,
+      agentType,
+    ) => {
+      const contextStore = createInMemoryExecutionContextStore();
+      const ensure = contextStore.ensure.bind(contextStore);
+      contextStore.ensure = async (...args) => {
+        const result = await ensure(...args);
+        return {
+          ...result,
+          record: { ...result.record, roomKind, roomChannel },
+        };
+      };
+      const harness = createHarness({
+        contextStore,
+        codexDirect: enabled,
+        identityResolver: async (agentId) => ({
+          ...resolvedIdentity(agentId),
+          agentType,
+          ...(agentType === "anotherme"
+            ? { representedHuman: resolvedIdentity(agentId).sponsor }
+            : {}),
+        }),
+      });
+      const runtime = {
+        type: "local",
+        model: "test-model",
+        placement: { runtimeType },
+      };
+      await harness.manager.registerAgent(
+        { ...registration, runtime },
+        { agentId: "agent-1" },
+      );
+      await harness.manager.ensureBinding(metaRef());
+      const activation = await activationOf(harness, metaRef());
+      expect(Boolean(activation.agent.codexDirect)).toBe(expected);
+      const refreshed = activation.renderDeveloperInstructions!({
+        codexDirect: !expected,
+        connectedApps: false,
+        connectedAppKeys: [],
+        connectableAppKeys: [],
+        instructionTier: "compact",
+        shellDialect: "windows",
+      });
+      for (const instructions of [
+        activation.agent.developerInstructions,
+        refreshed,
+      ]) {
+        expect(
+          instructions?.includes(
+            "Work directly in this conversation by default",
+          ),
+        ).toBe(expected);
+        expect(instructions).toContain("teamhub message send");
+      }
+    },
+  );
 
   it("materializes an alterEgo with the same Ghost", async () => {
     const harness = createHarness();

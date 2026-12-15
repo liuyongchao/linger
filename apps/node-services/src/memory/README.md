@@ -466,8 +466,10 @@ source, local manifests are never enumerated to restore candidates, and a databa
 file fallback. When no Chunk matches, BM25 may run over the Raw text in the database, never over the disk as a second
 authority. A returned Evidence ID is rechecked against the database's current version and hash when read.
 
-Writing a Raw projection still needs atomic replacement and the workspace lock, and old files of the same source are
-reclaimed only after the new projection is published; this produces or changes no graph. The `memory-state/raw/`
+Writing a Raw projection requires atomic replacement under the workspace lock. Reclaim old files only after
+publication. On Windows, retry busy reads and replacements up to five times, rechecking the path or lock on
+each attempt. A failed replacement preserves the previous manifest. Projection writes leave the graph
+unchanged. The `memory-state/raw/`
 directory name refers only to the original-text projection, not to the deleted old graph format. Graph cache cleanup
 must keep original text and version data; a lost projection does not affect sources in the database, and reads do not
 rebuild projections.

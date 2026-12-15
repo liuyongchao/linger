@@ -24,24 +24,29 @@ const alwaysOn = {
 
 describe("reply rhythm", () => {
   it("renders an activated directive that requires sequences outside explicit exemptions", () => {
-    expect(renderReplyRhythmDirective()).toContain(
-      "This is an activated reply-rhythm turn",
-    );
-    expect(renderReplyRhythmDirective()).toContain(
+    const directive = renderReplyRhythmDirective({
+      canSendMessageSequence: true,
+    });
+    expect(directive).toContain("This is an activated reply-rhythm turn");
+    expect(directive).toContain(
       "MUST deliver the entire user-visible answer through teamhub message sequence",
     );
-    expect(renderReplyRhythmDirective()).toContain(
-      "rather than arbitrary sentence lengths",
-    );
-    expect(renderReplyRhythmDirective()).toContain(
-      "Do not treat a reflective conversation",
-    );
-    expect(renderReplyRhythmDirective()).toContain(
+    expect(directive).toContain("rather than arbitrary sentence lengths");
+    expect(directive).toContain("Do not treat a reflective conversation");
+    expect(directive).toContain(
       "The short bubble may appear at the beginning, middle, or end",
     );
-    expect(renderReplyRhythmDirective()).toContain(
-      "Do not always place the short bubble last",
-    );
+    expect(directive).toContain("Do not always place the short bubble last");
+    expect(directive).toContain("ranging from 2 up to the configured maximum");
+  });
+
+  it("requests one reply when the Room cannot send sequences", () => {
+    const directive = renderReplyRhythmDirective({
+      canSendMessageSequence: false,
+    });
+    expect(directive).toBe(renderReplyRhythmDirective());
+    expect(directive).toContain("Use one ordinary reply");
+    expect(directive).not.toContain("teamhub message sequence");
   });
 
   it("requires a structured message sequence when the current Room supports it", () => {

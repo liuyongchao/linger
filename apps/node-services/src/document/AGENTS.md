@@ -155,8 +155,11 @@ changed`, and each client reconnects with a fresh token. The Runtime counts
   Document reopens from its saved body in the same process.
 - Before failed-queue release, capture a JSON file under
   `<AGENT_HOME>/document-runtime/failure-evidence`.
-  Startup creates a `0700` directory. Files use `0600` and are named
-  `<document_id>-<failure_at_iso>.json`. A directory-wide 256 MiB budget evicts oldest files first.
+  POSIX uses a `0700` directory and `0600` files. On Windows, restrict the
+  directory to the current user and SYSTEM at startup and before capture.
+  Create files exclusively so they inherit that ACL. Name files
+  `<document_id>-<failure_at_iso>.json`, replacing timestamp colons with
+  hyphens only in Windows filenames. Evict oldest files first at 256 MiB.
 - Fields: `document_id`, `failure_code`, `failure_at`, `released_at`, complete
   `head` (`DocumentDurableHead`), `pending`, `pending_bytes`,
   `runtime_instance_id`. Each pending entry has `kind`, `actor_id`,

@@ -185,8 +185,10 @@ export function instructedAgent(
   record: Pick<ExecutionContextRecord, "ref" | "roomKind">,
   facts: ContextInstructionFacts,
 ): AgentDefinition {
+  // Only the current binding can enable direct mode, never stored Agent data.
+  const { codexDirect: _ignored, ...definition } = agent;
   return withExecutionContextContract(
-    agent,
+    facts.codexDirect ? { ...definition, codexDirect: true } : definition,
     record.ref,
     record.roomKind,
     composed.contextInstructions(facts),

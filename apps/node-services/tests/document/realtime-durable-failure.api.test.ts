@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   open,
   readFile,
@@ -13,9 +14,14 @@ import {
   fingerprintRoomDocumentState,
   readRoomDocumentBlocks,
 } from "@linger/document-model";
+import {
+  WINDOWS_PRIVATE_SCRIPT,
+  windowsPowerShellArguments,
+} from "@linger/service-kit/windows-private";
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 
+import { readWindowsPowerShellConfig } from "../../src/document/config.js";
 import {
   addCommentMarkToFirstText,
   appendToFirstText,
@@ -144,8 +150,28 @@ describe("Document Runtime permanent durable save failure", () => {
         .toBe(1);
       const [filename] = await readdir(harness.directory);
       const path = join(harness.directory, filename!);
-      expect((await stat(path)).mode & 0o777).toBe(0o600);
-      expect((await stat(harness.directory)).mode & 0o777).toBe(0o700);
+      if (process.platform === "win32") {
+        const { executable, env } = readWindowsPowerShellConfig();
+        for (const target of [
+          { path: harness.directory, kind: "directory" },
+          { path, kind: "file" },
+        ]) {
+          const check = spawnSync(
+            executable,
+            windowsPowerShellArguments(WINDOWS_PRIVATE_SCRIPT),
+            {
+              env,
+              input: JSON.stringify({ ...target, repair: false }),
+              windowsHide: true,
+              timeout: 5_000,
+            },
+          );
+          expect(check.status).toBe(0);
+        }
+      } else {
+        expect((await stat(path)).mode & 0o777).toBe(0o600);
+        expect((await stat(harness.directory)).mode & 0o777).toBe(0o700);
+      }
       const evidence = JSON.parse(await readFile(path, "utf8"));
       expect(evidence).toMatchObject({
         document_id: documentId,
@@ -165,7 +191,11 @@ describe("Document Runtime permanent durable save failure", () => {
       expect(Date.parse(evidence.released_at)).toBeGreaterThanOrEqual(
         Date.parse(evidence.failure_at),
       );
-      expect(filename).toBe(`${documentId}-${evidence.failure_at}.json`);
+      const iso = new Date(evidence.failure_at).toISOString();
+      expect(evidence.failure_at).toBe(iso);
+      const timestamp =
+        process.platform === "win32" ? iso.replaceAll(":", "-") : iso;
+      expect(filename).toBe(`${documentId}-${timestamp}.json`);
       const recovered = new Y.Doc();
       Y.applyUpdate(recovered, harness.initial.stateBytes);
       Y.applyUpdate(

@@ -326,6 +326,28 @@ before a Run, the downloaded model that Run's Agent names.
   that Run the same error, but a Run whose own budget ran out does not. A
   model that is not in the library, or a status read that fails, lets the
   Run start as before.
+- Cold Pi resumes. The Daemon tracks sessions from their first successful
+  turn start or completion on a loaded local library model. Restarting
+  the Daemon or reloading the model clears that knowledge. A Task resuming
+  after a yield skips rotation because the Agent Service cannot retry it in
+  a fresh session. For other unknown sessions the Daemon checks for saved
+  PolyStrata, llama.cpp, or Splash conversations for that model, including
+  `caches/<id>-<quant>` when the plan specifies quantization. Any saved
+  conversation skips rotation. Configured roots can live under symlinked
+  directories. Symlinks and static prompt pins below those roots do not count.
+  With no cache, the Daemon counts Pi's effective system prompt once, including
+  the assembled instructions and, when applicable, the compact skill index
+  read from `.agents/skills`. Transcript system messages count only when that
+  prompt is empty. The estimate also includes the incoming message and Pi's
+  active context after edits, with the latest compaction summary, any turns
+  it kept, and 1,200 tokens per image. These local reads happen outside the
+  admission lock and add no network requests. Unverifiable sessions follow
+  normal Pi resume handling. If a validated prompt exceeds 6,144 tokens, the
+  Daemon returns `context_too_long` before Pi starts and the Agent Service
+  retries with recent messages in a fresh session. For ten minutes the
+  Daemon can match that previous session once and instruct
+  Pi to check recent history and only the relevant tail of any exported
+  transcript before acting. Other recovery hints stay unchanged.
 - Installer lock. A quit starts the installer's stop after the app is gone;
   it cancels and unloads the library's models while holding the installer's
   local-models lock, `operation.sqlite` beside the tool's state directory
@@ -840,8 +862,11 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   three calls (tool and input) have come round with identical results 3 times
   it adds one warning to the result, and after 5 rounds it blocks every call
   of that round until the Run does something else (`REPEAT_LOOP_WARN_THRESHOLD = 3`,
-  `REPEAT_LOOP_BLOCK_THRESHOLD = 5`, `REPEAT_LOOP_MAX_PERIOD = 3`). A changed
-  input or result ends the count. `mcp__*` calls are not counted and start the
+  `REPEAT_LOOP_BLOCK_THRESHOLD = 5`, `REPEAT_LOOP_MAX_PERIOD = 3`). After two
+  turns of only blocked repeats, another batch of the same calls ends the Run
+  with a loop error (`REPEAT_LOOP_STOP_TURNS = 3`). A batch counts as one turn.
+  A new call in the batch lets Pi change course.
+  A changed input or result ends the count. `mcp__*` calls are not counted and start the
   count over, since a UI or browser call can move something and still read the
   same; calls made by a script (`parentToolCallId`) are ignored.
   An automatic compaction (`threshold` or `overflow`) carries no instructions

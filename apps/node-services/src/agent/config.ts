@@ -32,6 +32,7 @@ export interface AgentServiceConfig {
    * a speech model.
    */
   readonly localSpeech: boolean;
+  readonly codexDirect: boolean;
   /** Present when AGENT_RUNNER_PUBLIC_GATEWAY_URL turns the Runner Gateway on. */
   readonly runnerGateway?: {
     readonly configuration: RunnerGatewayConfiguration;
@@ -62,7 +63,14 @@ export function readAgentServiceConfig(
     teamHubBaseUrl: baseUrl,
     teamHubCliBaseUrl: environment.TEAMHUB_CLI_BASE_URL?.trim() || baseUrl,
     ...(webPublicOrigin ? { webPublicOrigin } : {}),
-    localSpeech: parseLocalSpeech(environment.LINGER_LOCAL_SPEECH),
+    localSpeech: parseSwitch(
+      "LINGER_LOCAL_SPEECH",
+      environment.LINGER_LOCAL_SPEECH,
+    ),
+    codexDirect: parseSwitch(
+      "LINGER_CODEX_DIRECT",
+      environment.LINGER_CODEX_DIRECT,
+    ),
     serviceToken: requiredSecret(
       serviceCredential("teamhub-internal", environment),
     ),
@@ -86,7 +94,10 @@ export function readAgentServiceConfig(
   };
 }
 
-function parseLocalSpeech(value: string | undefined): boolean {
+function parseSwitch(
+  name: "LINGER_LOCAL_SPEECH" | "LINGER_CODEX_DIRECT",
+  value: string | undefined,
+): boolean {
   switch (value?.trim() ?? "") {
     case "":
     case "on":
@@ -94,7 +105,7 @@ function parseLocalSpeech(value: string | undefined): boolean {
     case "off":
       return false;
     default:
-      throw new TypeError("LINGER_LOCAL_SPEECH must be on or off");
+      throw new TypeError(`${name} must be on or off`);
   }
 }
 

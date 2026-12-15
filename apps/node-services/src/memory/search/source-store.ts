@@ -11,6 +11,7 @@ import {
 } from "../session-source.js";
 import type { PersonalKnowledgeQueryRequest } from "@linger/wire-contracts/node-services-internal/client";
 import { SESSION_ITEM_LABELS } from "@linger/knowledge-format/sections";
+import { isNodeError, sleep } from "@linger/service-kit";
 import { localIsoString } from "../date.js";
 import { markMemoryChanged } from "../fs-utils.js";
 import { agentWorkspaceRoot } from "../paths.js";
@@ -130,16 +131,16 @@ export async function readWorkspaceText(
   )
     return undefined;
   try {
-    let current = workspaceRoot;
-    for (const part of ["", ...parts]) {
-      if (part) current = path.join(current, part);
-      const stat = await fs.lstat(current);
-      if (stat.isSymbolicLink()) return undefined;
-    }
-    const file = await fs.open(
-      current,
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
+    const file = await retryWindowsSharingViolation(async () => {
+      let current = workspaceRoot;
+      for (const part of ["", ...parts]) {
+        if (part) current = path.join(current, part);
+        const stat = await fs.lstat(current);
+        if (stat.isSymbolicLink()) return undefined;
+      }
+      return fs.open(current, constants.O_RDONLY | constants.O_NOFOLLOW);
+    });
+    if (!file) return undefined;
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size > maxBytes) return undefined;
@@ -1006,12 +1007,35 @@ async function atomicWrite(target: string, content: string): Promise<void> {
   try {
     assertDirectoryLock();
     await fs.writeFile(temporary, content, { flag: "wx", mode: 0o600 });
-    assertDirectoryLock();
-    await fs.rename(temporary, target);
+    await retryWindowsSharingViolation(() => {
+      assertDirectoryLock();
+      return fs.rename(temporary, target);
+    });
   } finally {
     await fs.unlink(temporary).catch((error: unknown) => {
       if (!isMissing(error)) throw error;
     });
+  }
+}
+
+// A Windows reader can briefly block replacement, and opening a snapshot
+// pending deletion can fail with EPERM before it becomes ENOENT.
+async function retryWindowsSharingViolation<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (
+        process.platform !== "win32" ||
+        attempt >= 5 ||
+        !isNodeError(error) ||
+        !["EPERM", "EACCES", "EBUSY"].includes(error.code!)
+      )
+        throw error;
+      await sleep(10 * 2 ** attempt);
+    }
   }
 }
 

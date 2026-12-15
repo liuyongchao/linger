@@ -6,7 +6,7 @@ import {
   RunnerGatewayError,
   type RunnerCapacityPermit,
 } from "./runner-operation.js";
-import { codexAgentInstructions } from "../codex-agent-instructions.js";
+import { codexSessionInstructions } from "../codex-agent-instructions.js";
 import type { InstructionTier } from "../prompt/instruction-tier.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as waitForAdmission } from "node:timers/promises";
@@ -378,7 +378,7 @@ export class RemoteRuntimeProvider implements AgentProvider {
       this.#runtime.type === "codex"
         ? {
             ...options,
-            ...codexAgentInstructions({
+            ...codexSessionInstructions({
               ...options,
               ...(this.#instructionTier
                 ? { instructionTier: this.#instructionTier }
@@ -429,7 +429,7 @@ export class RemoteRuntimeProvider implements AgentProvider {
       this.#runtime.type === "codex"
         ? {
             ...options,
-            ...codexAgentInstructions({
+            ...codexSessionInstructions({
               ...options,
               ...(this.#instructionTier
                 ? { instructionTier: this.#instructionTier }
