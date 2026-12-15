@@ -2481,7 +2481,7 @@ describe("Pi repeat loop guard", () => {
 });
 
 describe("Pi character scans", () => {
-  async function harness() {
+  async function harness(toolName = "bash") {
     type Handler = (event: Record<string, unknown>) => unknown;
     const hooks = new Map<string, Handler>();
     const { registerIncompleteResponseGuard } = (await import(
@@ -2503,7 +2503,7 @@ describe("Pi character scans", () => {
       content: [
         {
           type: "toolCall",
-          name: "bash",
+          name: toolName,
           id: callId(index),
           arguments: { command },
         },
@@ -2514,7 +2514,7 @@ describe("Pi character scans", () => {
       expect(emit("message_end", { message })).toBeUndefined();
       return emit("tool_result", {
         toolCallId: callId(index),
-        toolName: "bash",
+        toolName,
         content: [{ type: "text", text }],
         isError: false,
         structuredContent: { exitCode: 0 },
@@ -2550,6 +2550,57 @@ describe("Pi character scans", () => {
     expect(emit("turn_end", { message, messageEntryId: "entry" })).toEqual({
       entries: [{ type: "context_edit", targetId: "entry", replacement: null }],
     });
+  });
+
+  it("counts PowerShell scans only after matching one-character results", async () => {
+    const { emit, request, read } = await harness("powershell");
+    for (let i = 0; i < 5; i++) {
+      const result = read(i);
+      if (i === 2)
+        expect(result).toMatchObject({
+          content: [
+            { text: "x\n" },
+            { text: expect.stringContaining("range") },
+          ],
+        });
+      else expect(result).toBeUndefined();
+    }
+    const other = request(5);
+    other.content[0]!.name = "bash";
+    expect(emit("message_end", { message: other })).toBeUndefined();
+    emit("tool_result", {
+      toolName: "powershell",
+      toolCallId: "c5",
+      isError: false,
+      content: [{ type: "text", text: "x" }],
+    });
+    for (let i = 6; i < 11; i++) read(i);
+    expect(emit("message_end", { message: request(11) })).toMatchObject({
+      message: {
+        stopReason: "error",
+        errorMessage: expect.stringContaining("one character"),
+      },
+    });
+  });
+
+  it("ignores missing cut operands, shell operators, and unrelated tool results", async () => {
+    const { emit, request, read } = await harness();
+    for (const tail of ["   ", "   ;", "   | tail", "   $file", "  >file"]) {
+      for (let i = 1; i <= 6; i++)
+        expect(read(i, "x", "cut -c " + i + tail)).toBeUndefined();
+    }
+    for (let i = 0; i < 5; i++) {
+      expect(emit("message_end", { message: request(i) })).toBeUndefined();
+      expect(
+        emit("tool_result", {
+          toolName: "powershell",
+          toolCallId: "c" + i,
+          isError: false,
+          content: [{ type: "text", text: "x" }],
+        }),
+      ).toBeUndefined();
+    }
+    expect(read(5)).toBeUndefined();
   });
 
   it("tracks cut positions but allows a range or a new user instruction", async () => {
