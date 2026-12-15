@@ -716,11 +716,11 @@ class FailureLoopTracker {
 
   beforeToolCall(event) {
     const failure = this.#blockFailureLoop(event);
-    if (failure) return failure;
+    // The failure guard can also match a repeat. Keep its advice, but count the block.
     const repeat = this.#blockRepeatLoop(event);
     if (repeat && event.toolCallId)
       this.#blockedRepeatIds.add(event.toolCallId);
-    return repeat;
+    return failure ?? repeat;
   }
 
   onTurnEnd(message) {

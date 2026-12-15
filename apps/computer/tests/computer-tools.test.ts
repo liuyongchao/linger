@@ -2227,6 +2227,8 @@ it("warns at 3 consecutive failures, blocks at 5, preserves structuredContent, e
 
 describe("Pi repeat loop guard", () => {
   interface Tracker {
+    onTurnEnd: (message: unknown) => void;
+    shouldStopRepeatedTurn: (message: unknown) => boolean;
     reset: () => void;
     beforeToolCall: (
       event: Record<string, unknown>,
@@ -2446,6 +2448,50 @@ describe("Pi repeat loop guard", () => {
       ).toEqual({ note: undefined });
     expect(run(guard, read("a.md")).note).toContain("3 times in a row");
   });
+
+  it.each(["bash", "powershell"])(
+    "stops identical failing %s calls but lets the next approach run",
+    async (name) => {
+      const guard = await tracker();
+      const input = { command: "cat missing.txt" };
+      const message = (id: string) => ({
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id, name, arguments: input }],
+      });
+      for (let i = 1; i < 8; i++) {
+        const id = String(i);
+        expect(guard.shouldStopRepeatedTurn(message(id))).toBe(false);
+        const step = run(
+          guard,
+          { toolName: name, input, toolCallId: id },
+          "file not found",
+          true,
+        );
+        if (i <= 5) expect(step.blocked).toBeUndefined();
+        else
+          expect(step.blocked).toContain(
+            "Blocked after 5 consecutive failures",
+          );
+        guard.onTurnEnd(message(id));
+      }
+      expect(guard.shouldStopRepeatedTurn(message("8"))).toBe(true);
+      const mixed = message("9");
+      mixed.content.push({
+        type: "toolCall",
+        id: "10",
+        name,
+        arguments: { command: "ls" },
+      });
+      expect(guard.shouldStopRepeatedTurn(mixed)).toBe(false);
+      guard.onTurnEnd(mixed);
+      expect(guard.shouldStopRepeatedTurn(message("11"))).toBe(false);
+      guard.reset();
+      expect(
+        run(guard, { toolName: name, input, toolCallId: "12" }).blocked,
+      ).toBeUndefined();
+    },
+  );
 
   it("counts a failing call of any Pi tool, gives a failing command one note, and resets", async () => {
     const guard = await tracker();
