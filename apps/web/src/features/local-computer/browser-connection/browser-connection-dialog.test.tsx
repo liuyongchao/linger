@@ -1,3 +1,4 @@
+import { sleep } from "@linger/service-kit";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -11,6 +12,7 @@ import { TeamHubError } from "@/features/teamhub/teamhub-error";
 import { TeamHubRuntimeProvider } from "@/features/teamhub/teamhub-runtime";
 import type { TeamHubBrowserConnectionStatus } from "@/features/teamhub/teamhub-types";
 
+import { browserConnectionQueryKey } from "./browser-connection-api";
 import { BrowserConnectionDialog } from "./browser-connection-dialog";
 
 const tenantId = "tenant-northstar";
@@ -43,7 +45,14 @@ const mac = {
   status: "online",
 };
 
-function setup(browser: BrowserRoute, computers = [mac]) {
+function setup(
+  browser: BrowserRoute,
+  computers = [mac],
+  options?: {
+    listTenantLocalComputers?: () => Promise<{ items: typeof computers }>;
+    queryClient?: QueryClient;
+  },
+) {
   const route = vi.fn(browser);
   const request = vi.fn(async (path: string, init: SentRequestInit) => {
     const match =
@@ -73,13 +82,18 @@ function setup(browser: BrowserRoute, computers = [mac]) {
     }),
     onAuthenticationRequired: vi.fn(),
   });
+  const listTenantLocalComputers = vi.fn(
+    options?.listTenantLocalComputers ?? (async () => ({ items: computers })),
+  );
   const client = {
-    listTenantLocalComputers: vi.fn().mockResolvedValue({ items: computers }),
+    listTenantLocalComputers,
     api,
   };
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  const queryClient =
+    options?.queryClient ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
   const onClose = vi.fn();
   render(
     <QueryClientProvider client={queryClient}>
@@ -88,7 +102,7 @@ function setup(browser: BrowserRoute, computers = [mac]) {
       </TeamHubRuntimeProvider>
     </QueryClientProvider>,
   );
-  return { onClose, queryClient, request, route };
+  return { listTenantLocalComputers, onClose, queryClient, request, route };
 }
 
 describe("BrowserConnectionDialog", () => {
@@ -265,22 +279,190 @@ describe("BrowserConnectionDialog", () => {
     expect(screen.getByRole("button", { name: "Reconnect" })).toBeVisible();
   });
 
-  it("shows a single install link without an info banner when the extension is not installed", async () => {
-    setup(async () => ({
+  it("prompts to install, polls every 2s after clicking Install, and stops polling once installed", async () => {
+    vi.useFakeTimers();
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    let installed = false;
+    let statusGets = 0;
+    const pairingPending: TeamHubBrowserConnectionStatus = {
       ...isolatedPairingReady,
-      extension_installed: false,
-    }));
+      pairing: {
+        code: "4821",
+        expires_at: "2026-10-22T10:05:00.000Z",
+        request_id: "pair-after-install",
+        state: "pending",
+      },
+    };
+    const { route } = setup(async (method, _body, suffix) => {
+      if (suffix === "/pairing" && method === "POST") return pairingPending;
+      statusGets += 1;
+      return {
+        ...isolatedPairingReady,
+        extension_installed: installed,
+      };
+    });
+
+    try {
+      await vi.waitFor(() => {
+        expect(
+          screen.getByText("Install Linger Extension first"),
+        ).toBeVisible();
+      });
+      expect(statusGets).toBe(1);
+      expect(
+        screen.queryByRole("button", { name: "Connect Chrome" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("link", { name: /Install Linger Chrome Extension/ }),
+      ).toBeNull();
+      expect(screen.queryByText(/Linger Browser Bridge/i)).toBeNull();
+      expect(screen.queryByText(/Playwright/i)).toBeNull();
+
+      // Does not poll before the user clicks Install.
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(statusGets).toBe(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Install" }));
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://chromewebstore.google.com/detail/linger/iimfdanpgnpccnaobfpiiofkegjeckjh",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      expect(route).not.toHaveBeenCalledWith(
+        "POST",
+        expect.anything(),
+        "/pairing",
+      );
+      expect(screen.queryByText("Confirmation code")).toBeNull();
+
+      // Polls every 2s while awaiting install and transitions once installed.
+      installed = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Connect Chrome" }),
+        ).toBeVisible();
+      });
+      expect(statusGets).toBe(2);
+
+      // Polling stops once extension_installed becomes true.
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(statusGets).toBe(2);
+
+      fireEvent.click(screen.getByRole("button", { name: "Connect Chrome" }));
+      await vi.waitFor(() => {
+        expect(screen.getByText("4821")).toBeVisible();
+      });
+      expect(route).toHaveBeenCalledWith("POST", {}, "/pairing");
+    } finally {
+      openSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("refreshes extension_installed on window focus without clicking Install and ignores focus once installed", async () => {
+    let installed = false;
+    let statusGets = 0;
+    setup(async () => {
+      statusGets += 1;
+      return {
+        ...isolatedPairingReady,
+        extension_installed: installed,
+      };
+    });
 
     expect(
-      await screen.findByRole("link", {
-        name: /Install Linger Chrome Extension/,
-      }),
-    ).toHaveAttribute(
-      "href",
-      "https://chromewebstore.google.com/detail/linger/iimfdanpgnpccnaobfpiiofkegjeckjh",
+      await screen.findByText("Install Linger Extension first"),
+    ).toBeVisible();
+    expect(statusGets).toBe(1);
+
+    installed = true;
+    window.dispatchEvent(new Event("focus"));
+
+    expect(
+      await screen.findByRole("button", { name: "Connect Chrome" }),
+    ).toBeVisible();
+    expect(statusGets).toBe(2);
+
+    // No extra refetch on window focus once the extension is installed.
+    window.dispatchEvent(new Event("focus"));
+    await sleep(0);
+    expect(statusGets).toBe(2);
+  });
+
+  it("shows error feedback when refreshing browser status fails over cached data", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(
+      browserConnectionQueryKey(tenantId, mac.computer_id),
+      isolatedPairingReady,
     );
-    expect(screen.queryByText(/Linger Browser Bridge/i)).toBeNull();
-    expect(screen.queryByText(/Playwright/i)).toBeNull();
+    setup(
+      async () => {
+        throw new TeamHubError({
+          code: "BROWSER_CONNECTION_TIMEOUT",
+          message: "timed out",
+          status: 504,
+        });
+      },
+      [mac],
+      { queryClient },
+    );
+
+    expect(
+      await screen.findByText(
+        "Connection timed out. Make sure Chrome is open and the extension is enabled, then try again.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect Chrome" })).toBeNull();
+  });
+
+  it("refetches extension_installed on mount even when a fresh false entry is cached", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    queryClient.setQueryData(
+      browserConnectionQueryKey(tenantId, mac.computer_id),
+      {
+        ...isolatedPairingReady,
+        extension_installed: false,
+      },
+    );
+    const { route } = setup(async () => isolatedPairingReady, [mac], {
+      queryClient,
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Connect Chrome" }),
+    ).toBeVisible();
+    expect(route).toHaveBeenCalledWith("GET", undefined, "");
+  });
+
+  it("hides footer actions when refreshing the Computers inventory fails while cached data exists", async () => {
+    let failInventory = false;
+    const { queryClient } = setup(async () => isolatedPairingReady, [mac], {
+      listTenantLocalComputers: async () => {
+        if (failInventory) {
+          throw new Error("inventory failed");
+        }
+        return { items: [mac] };
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Connect Chrome" }),
+    ).toBeVisible();
+
+    failInventory = true;
+    await queryClient.refetchQueries({
+      queryKey: ["teamhub", tenantId, "local-computers"],
+    });
+
+    expect(
+      await screen.findByText("Can't load your Computers right now."),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Connect Chrome" })).toBeNull();
   });
 
   it("keeps Disconnect visible when a replacement pairing failed on an active connection", async () => {
