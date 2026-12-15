@@ -609,7 +609,7 @@ function LocalQuickSetupPanel({
   }, [effectivePolicy]);
 
   const selectedSpeech = resolveSelectedSpeechModel(
-    speechModels,
+    speechQuery.data?.available ? speechQuery.data.models : [],
     settings.local_model_id,
     speechQuery.data?.config?.model_id,
   );
@@ -1006,8 +1006,9 @@ function LocalQuickSetupPanel({
     },
   });
 
+  // A cancelled Legacy retry returns to absent and disappears from the picker.
   const watchedSpeech = enablingSpeechId
-    ? speechModels.find((model) => model.id === enablingSpeechId)
+    ? speechQuery.data?.models.find((model) => model.id === enablingSpeechId)
     : undefined;
   const watchedSpeechObservedAt = speechQuery.data?.observed_at;
   const watchedSpeechPendingAction = enablingSpeechId

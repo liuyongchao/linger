@@ -74,7 +74,7 @@ func TestWarmupPiPrefix(t *testing.T) {
 					"NODE_PATH":     "/existing/node_modules",
 				},
 			}
-			if err := WarmupPiPrefix(t.Context(), profile, workDir, instructionsPath, "localmodels/test-qwen", pin, tc.mcpConfig); err != nil {
+			if err := WarmupPiPrefix(t.Context(), profile, workDir, instructionsPath, "localmodels/test-qwen", "", pin, tc.mcpConfig); err != nil {
 				t.Fatalf("WarmupPiPrefix: %v", err)
 			}
 
@@ -192,7 +192,7 @@ func TestWarmupPiPrefixCancelsCleanly(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- WarmupPiPrefix(ctx, profile, temp, instructionsPath, "localmodels/test", StrataPinSpec{
+		errCh <- WarmupPiPrefix(ctx, profile, temp, instructionsPath, "localmodels/test", "", StrataPinSpec{
 			Name:        "linger-meta",
 			PrefillOnly: true,
 			Resident:    "ram",
@@ -240,7 +240,7 @@ func TestWarmupPiPrefixStopReasonHandling(t *testing.T) {
 			ManagedMCPExtension: extPath,
 			Env:                 map[string]string{piFakeEnv: "prefix-warmup-length"},
 		}
-		if err := WarmupPiPrefix(t.Context(), profile, temp, instructionsPath, "localmodels/test-qwen", pin, nil); err != nil {
+		if err := WarmupPiPrefix(t.Context(), profile, temp, instructionsPath, "localmodels/test-qwen", "", pin, nil); err != nil {
 			t.Fatalf("WarmupPiPrefix with prefill_only stopReason=length = %v, want nil", err)
 		}
 	})
@@ -251,9 +251,150 @@ func TestWarmupPiPrefixStopReasonHandling(t *testing.T) {
 			ManagedMCPExtension: extPath,
 			Env:                 map[string]string{piFakeEnv: "prefix-warmup-error"},
 		}
-		err := WarmupPiPrefix(t.Context(), profile, temp, instructionsPath, "localmodels/test-qwen", pin, nil)
+		err := WarmupPiPrefix(t.Context(), profile, temp, instructionsPath, "localmodels/test-qwen", "", pin, nil)
 		if err == nil || !strings.Contains(err.Error(), "exceed_context_size_error") {
 			t.Fatalf("WarmupPiPrefix error = %v, want exceed_context_size_error failure", err)
 		}
 	})
+}
+
+func TestWarmupPiPrefixEffortAndDiskPin(t *testing.T) {
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp := t.TempDir()
+	extPath := filepath.Join(temp, "pi-mcp.mjs")
+	if err := os.WriteFile(extPath, []byte("// fake extension\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instructionsPath := filepath.Join(temp, "meta.md")
+	if err := os.WriteFile(instructionsPath, []byte("Static"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	argvPath := filepath.Join(temp, "argv.txt")
+	recordPath := filepath.Join(temp, "record.json")
+	profile := Profile{
+		Program:             program,
+		ManagedMCPExtension: extPath,
+		Env: map[string]string{
+			piFakeEnv:       "prefix-warmup-reasoning",
+			piFakeArgvEnv:   argvPath,
+			piFakeRecordEnv: recordPath,
+		},
+	}
+	pin := StrataPinSpec{
+		Name:        "linger-meta-xhigh",
+		PrefillOnly: true,
+		Resident:    "disk",
+		Anchor:      "<!-- LINGER_STATIC_PREFIX_END -->",
+	}
+	if err := WarmupPiPrefix(t.Context(), profile, temp, instructionsPath, "localmodels/test-qwen", "xhigh", pin, nil); err != nil {
+		t.Fatalf("WarmupPiPrefix xhigh disk: %v", err)
+	}
+	rawArgv, err := os.ReadFile(argvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := strings.Split(strings.TrimSpace(string(rawArgv)), "\n")
+	thinkIdx := slices.Index(argv, "--thinking")
+	if thinkIdx < 0 || thinkIdx+1 >= len(argv) || argv[thinkIdx+1] != "xhigh" {
+		t.Fatalf("argv = %q, want --thinking xhigh", argv)
+	}
+	rawRecord, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		StrataPin        string `json:"strata_pin"`
+		SetThinkingLevel string `json:"set_thinking_level"`
+	}
+	if err := json.Unmarshal(rawRecord, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.SetThinkingLevel != "xhigh" {
+		t.Fatalf("set_thinking_level = %q, want xhigh (reconciled when get_state starts at low)", record.SetThinkingLevel)
+	}
+	var decodedPin map[string]any
+	if err := json.Unmarshal([]byte(record.StrataPin), &decodedPin); err != nil {
+		t.Fatal(err)
+	}
+	if decodedPin["name"] != "linger-meta-xhigh" || decodedPin["resident"] != "disk" {
+		t.Fatalf("strata_pin = %#v, want name=linger-meta-xhigh resident=disk", decodedPin)
+	}
+
+	// Explicit-effort warm-up must fail closed when Pi clamps the effort (including
+	// "none" when a reasoning model sets "off": null), returns malformed get_state
+	// JSON, or runs against a non-reasoning model profile.
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		effort    string
+		wantMatch string
+	}{
+		{name: "clamped", mode: "prefix-warmup-clamped", effort: "xhigh", wantMatch: "does not support warm-up effort"},
+		{name: "reasoning_off_null", mode: "prefix-warmup-reasoning", effort: "none", wantMatch: "does not support warm-up effort"},
+		{name: "bad_state", mode: "prefix-warmup-bad-state", effort: "xhigh", wantMatch: "could not be parsed"},
+		{name: "non_reasoning", mode: "prefix-warmup-non-reasoning", effort: "xhigh", wantMatch: "does not support reasoning"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recPath := filepath.Join(temp, tc.name+"-record.json")
+			failProfile := Profile{
+				Program:             program,
+				ManagedMCPExtension: extPath,
+				Env: map[string]string{
+					piFakeEnv:       tc.mode,
+					piFakeRecordEnv: recPath,
+				},
+			}
+			err := WarmupPiPrefix(t.Context(), failProfile, temp, instructionsPath, "localmodels/test-qwen", tc.effort, pin, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.wantMatch) {
+				t.Fatalf("WarmupPiPrefix(%s) error = %v, want substring %q", tc.name, err, tc.wantMatch)
+			}
+			if _, statErr := os.Stat(recPath); !os.IsNotExist(statErr) {
+				t.Fatalf("WarmupPiPrefix(%s) sent prompt despite unsupported effort", tc.name)
+			}
+		})
+	}
+
+	// Explicit "none" succeeds when a reasoning model maps "off" to a non-null
+	// effort or when the model is non-reasoning.
+	for _, tc := range []struct {
+		name               string
+		mode               string
+		wantSetThinkingLvl string
+	}{
+		{name: "reasoning_with_off", mode: "prefix-warmup-reasoning-with-off", wantSetThinkingLvl: "off"},
+		{name: "non_reasoning_none", mode: "prefix-warmup-non-reasoning", wantSetThinkingLvl: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recPath := filepath.Join(temp, tc.name+"-record.json")
+			okProfile := Profile{
+				Program:             program,
+				ManagedMCPExtension: extPath,
+				Env: map[string]string{
+					piFakeEnv:       tc.mode,
+					piFakeRecordEnv: recPath,
+				},
+			}
+			nonePin := StrataPinSpec{Name: "linger-meta-none", PrefillOnly: true, Resident: "disk"}
+			if err := WarmupPiPrefix(t.Context(), okProfile, temp, instructionsPath, "localmodels/test-qwen", "none", nonePin, nil); err != nil {
+				t.Fatalf("WarmupPiPrefix(%s) error = %v, want nil", tc.name, err)
+			}
+			rawRec, err := os.ReadFile(recPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var rec struct {
+				SetThinkingLevel string `json:"set_thinking_level"`
+			}
+			if err := json.Unmarshal(rawRec, &rec); err != nil {
+				t.Fatal(err)
+			}
+			if rec.SetThinkingLevel != tc.wantSetThinkingLvl {
+				t.Fatalf("WarmupPiPrefix(%s) set_thinking_level = %q, want %q", tc.name, rec.SetThinkingLevel, tc.wantSetThinkingLvl)
+			}
+		})
+	}
 }
