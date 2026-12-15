@@ -441,9 +441,10 @@
   the Daemon classifies the abort as `failed` with `context_too_long` /
   `contextWindowExceeded`, while caller/scheduler cancellation still takes
   precedence).
-- The managed Pi extension tracks consecutive single-call Bash turns that
-  read one character at a time with Python or `cut -c`. After three successful
-  reads at adjacent offsets it suggests reading a range. After five, another
+- The managed Pi extension tracks consecutive turns that each read one
+  character using Python in Bash or PowerShell, or `cut -c` in Bash. Each
+  turn must contain only that call. After three successful reads at adjacent
+  offsets it suggests reading a range. After five, another
   step stops the Run before execution. The rejected call stays in the
   transcript and is omitted from future model context. A different command,
   a larger result or a new user message breaks the sequence.
