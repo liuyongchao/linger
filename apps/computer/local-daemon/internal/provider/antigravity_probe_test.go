@@ -231,6 +231,10 @@ func TestProbeAntigravityEmptyCatalogRejectedUnlessCatalogSkipped(t *testing.T) 
 	if skipped.Diagnostics[0].Status != "ready" || skipped.Diagnostics[0].Error != nil {
 		t.Fatalf("SkipModelCatalog Discover diagnostic = %+v, want ready", skipped.Diagnostics[0])
 	}
+	auth := probeAntigravityAuthentication(t.Context(), executable, env, 5*time.Second, probeOptions{tempBase: tempBase, skipModelCatalog: true})
+	if auth.Status != "ready" || auth.catalog != nil {
+		t.Fatalf("auth-only probe should not publish a catalog: %+v", auth)
+	}
 
 	// Defense-in-depth: probedRuntimeModels never accepts an empty Antigravity catalog.
 	empty := native.ModelList{}
@@ -309,6 +313,16 @@ func TestProbeAntigravityAuthenticationLogsAndCategorizesFailures(t *testing.T) 
 		t.Fatal(err)
 	}
 
+	t.Run("shutdown_error_does_not_mask_sign_out", func(t *testing.T) {
+		logged := captureProbeLog(t)
+		probe := native.AntigravityProbe{Stage: "shutdown", AuthenticationRequired: true}
+		outcome := antigravityProbeOutcome(t.Context(), time.Now(), probe, errors.New("exit unconfirmed"), false)
+		if outcome.Status != "authentication_required" || outcome.Code != "RUNTIME_AUTHENTICATION_REQUIRED" ||
+			!strings.Contains(logged.String(), "stage=shutdown") || !strings.Contains(logged.String(), "exit unconfirmed") {
+			t.Fatalf("outcome=%+v log=%s", outcome, logged)
+		}
+	})
+
 	t.Run("prepare_failed", func(t *testing.T) {
 		root := t.TempDir()
 		fileBase := filepath.Join(root, "blocked-temp-base")
@@ -337,6 +351,24 @@ func TestProbeAntigravityAuthenticationLogsAndCategorizesFailures(t *testing.T) 
 		}
 	})
 
+	t.Run("expired_budget_skips_preparation_and_start", func(t *testing.T) {
+		root := t.TempDir()
+		meta := filepath.Join(root, "meta.json")
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		defer cancel()
+		logged := captureProbeLog(t)
+		outcome := probeAntigravityAuthentication(ctx, executable, map[string]string{
+			"HOME": root, testAgyProtocolHelperEnv: meta,
+		}, 5*time.Second, probeOptions{tempBase: executable})
+		if outcome.Status != "error" || outcome.Message != "Antigravity authentication check timed out" ||
+			!strings.Contains(logged.String(), "budget_ms=0") || strings.Contains(logged.String(), "prepare_failed") {
+			t.Fatalf("outcome = %+v, log = %s", outcome, logged)
+		}
+		if _, err := os.Stat(meta); !os.IsNotExist(err) {
+			t.Fatalf("ACP started after its deadline: stat = %v", err)
+		}
+	})
+
 	t.Run("probe_failed", func(t *testing.T) {
 		root := t.TempDir()
 		tempBase := filepath.Join(root, "state", "operation-tmp")
@@ -356,7 +388,7 @@ func TestProbeAntigravityAuthenticationLogsAndCategorizesFailures(t *testing.T) 
 			t.Fatalf("outcome = %+v, want probe failure RUNTIME_DIAGNOSTIC_FAILED", outcome)
 		}
 		logOutput := logged.String()
-		for _, want := range []string{"runner.runtime_auth.probe_failed", "runtime_type=antigravity"} {
+		for _, want := range []string{"runner.runtime_auth.probe_failed", "runtime_type=antigravity", "stage=session_new", "duration_ms=", "budget_ms="} {
 			if !strings.Contains(logOutput, want) {
 				t.Fatalf("log lacks %q: %s", want, logOutput)
 			}

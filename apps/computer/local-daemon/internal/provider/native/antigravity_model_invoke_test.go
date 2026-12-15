@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,22 @@ func seedFakeAntigravityHome(t *testing.T, base string) string {
 		t.Fatal(err)
 	}
 	return userHome
+}
+
+func TestAntigravityOutputLimitLogs(t *testing.T) {
+	for _, tc := range []struct{ stage, wire, field string }{
+		{"frame", "private-reply" + strings.Repeat("x", modelStreamMaxLineBytes), "max_bytes=4194304"},
+		{"stream", `{"event":"step_update","step_update":{"text_delta":"private-reply"}}`, "max_output_chars=4"},
+	} {
+		var logs strings.Builder
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		stops := 0
+		out := readAntigravityTurnStream(bufio.NewReader(strings.NewReader(tc.wire)), logger, 4, false, nil, func() { stops++ })
+		if !out.overflowed || stops != 1 || !strings.Contains(logs.String(), "stage="+tc.stage) ||
+			!strings.Contains(logs.String(), tc.field) || strings.Contains(logs.String(), "private-reply") {
+			t.Fatalf("%s: overflow=%t stops=%d log=%s", tc.stage, out.overflowed, stops, logs.String())
+		}
+	}
 }
 
 func TestInvokeAntigravityModelIsolatedAndStructured(t *testing.T) {

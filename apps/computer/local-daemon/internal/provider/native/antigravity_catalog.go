@@ -33,9 +33,11 @@ func wrapAntigravityProbePrepareError(err error) error {
 	return fmt.Errorf("%w: %w", ErrAntigravityProbePrepare, err)
 }
 
-// AntigravityProbe is what one ACP session/new tells about the signed-in
-// account: whether a session opens and which models it offers.
+// AntigravityProbe reports authentication and model availability. An explicit
+// login requirement remains authoritative even when process cleanup fails.
 type AntigravityProbe struct {
+	// Stage identifies the last probe step for local failure diagnostics.
+	Stage                  string
 	AuthenticationRequired bool
 	Models                 ModelList
 }
@@ -93,9 +95,10 @@ type AntigravityProbeOptions struct {
 	// TempBase holds per-probe temporary directories inside the Daemon's
 	// private state directory; empty falls back to the hardened OS temp dir.
 	TempBase string
-	// SkipContextWindows skips per-model context-window sweeping after
-	// session/new (used on steady-state authentication refreshes that carry
-	// previously resolved windows forward and on stateless auth-only probes).
+	// SkipModelCatalog stops after the first authenticated session/new.
+	SkipModelCatalog bool
+	// SkipContextWindows lets steady-state authentication refreshes carry
+	// previously resolved windows forward.
 	SkipContextWindows bool
 }
 
@@ -114,18 +117,30 @@ func ProbeAntigravity(ctx context.Context, inv Invocation, tempBase string) (Ant
 
 // ProbeAntigravityWithOptions is ProbeAntigravity with explicit probe options.
 func ProbeAntigravityWithOptions(ctx context.Context, inv Invocation, opts AntigravityProbeOptions) (AntigravityProbe, error) {
+	result := AntigravityProbe{Stage: "prepare"}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	env := invocationEnvironment(inv)
 	if localworkspace.AntigravityUserAppDataDir(env) == "" {
-		return AntigravityProbe{}, errors.New("Antigravity probe requires HOME")
+		return result, errors.New("Antigravity probe requires HOME")
 	}
 	probeArgs, workDir, release, err := prepareAntigravityProbe(opts.TempBase, env, true)
 	if err != nil {
-		return AntigravityProbe{}, err
+		return result, err
 	}
 	defer release()
+	result.Stage = "start"
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	observer := newAntigravityUsageObserver()
-	var result AntigravityProbe
-	err = withACPProcess(ctx, inv, workDir, probeArgs, observer.handle, func(conn *acpConn) error {
+	proc, err := startACP(inv, workDir, nil, observer.handle, probeArgs...)
+	if err != nil {
+		return result, err
+	}
+	exchange := func(conn *acpConn) error {
+		result.Stage = "initialize"
 		if _, err := acpInitialize(ctx, conn); err != nil {
 			return err
 		}
@@ -145,47 +160,64 @@ func ProbeAntigravityWithOptions(ctx context.Context, inv Invocation, opts Antig
 			}
 			return session, false, nil
 		}
+		result.Stage = "session_new"
 		session, needsAuth, err := openSession()
-		if needsAuth {
-			result.AuthenticationRequired = true
-			return nil
-		}
-		if err != nil {
+		if err != nil || needsAuth || opts.SkipModelCatalog {
+			result.AuthenticationRequired = needsAuth
 			return err
 		}
 		if !antigravitySessionHasModels(session) {
-			if updated, ok := observer.waitConfigOptions(ctx, session.SessionID, antigravityProbeCatalogWait); ok {
-				session.ConfigOptions = updated
-			}
+			result.Stage = "catalog"
+			session = observer.waitConfigOptions(ctx, session)
 		}
-		if (!antigravitySessionHasModels(session) || !antigravitySessionHasAvailableModels(session)) && ctx.Err() == nil {
-			// In a cold isolated --gemini-dir, agy may still be populating
-			// its model catalog when the first session/new answers. Even when
-			// config_option_update delivers model families, reasoning efforts
-			// come from session.Models.AvailableModels, so retry once on the
-			// same process while preserving any config_option_update fallback.
-			retrySession, retryNeedsAuth, retryErr := openSession()
-			if retryNeedsAuth {
+		hasModels := antigravitySessionHasModels(session)
+		if (!hasModels || !antigravitySessionHasAvailableModels(session)) && ctx.Err() == nil {
+			// An isolated CLI may publish families late. One retry can
+			// recover both families and availableModels (reasoning efforts).
+			result.Stage = "session_retry"
+			retry, retryNeedsAuth, retryErr := openSession()
+			retryHasModels := antigravitySessionHasModels(retry)
+			switch {
+			case retryNeedsAuth:
 				result.AuthenticationRequired = true
 				return nil
-			}
-			if retryErr == nil {
-				if antigravitySessionHasModels(retrySession) && (antigravitySessionHasAvailableModels(retrySession) || !antigravitySessionHasModels(session)) {
-					session = retrySession
-				} else if antigravitySessionHasModels(session) && antigravitySessionHasAvailableModels(retrySession) {
-					session.Models = retrySession.Models
+			case retryErr != nil && !hasModels:
+				// Updates preceding the retry error have already been delivered.
+				if err := ctx.Err(); err != nil {
+					return err
 				}
+				updated, ok := observer.updatedSession(session)
+				if !ok {
+					return retryErr
+				}
+				session = updated
+			case !hasModels && !retryHasModels:
+				// Either session can publish its catalog while the retry is in flight.
+				result.Stage = "catalog_retry"
+				session = observer.waitConfigOptions(ctx, retry, session)
+			case retryHasModels && (!hasModels || antigravitySessionHasAvailableModels(retry)):
+				session = retry
+			case antigravitySessionHasAvailableModels(retry):
+				session.Models = retry.Models
 			}
 		}
+		if !antigravitySessionHasModels(session) {
+			return ctx.Err()
+		}
 		var windows map[string]int
-		if !opts.SkipContextWindows && antigravitySessionHasModels(session) {
+		if !opts.SkipContextWindows {
 			windowCtx, windowCancel := antigravityContextWindowContext(ctx)
 			windows = probeAntigravityContextWindows(windowCtx, conn, env, workDir, observer, session)
 			windowCancel()
 		}
 		result.Models = antigravityCatalog(session, windows)
 		return nil
-	})
+	}
+	err = exchange(proc.conn)
+	if !proc.stop() && err == nil {
+		result.Stage = "shutdown"
+		err = errors.New("Antigravity probe process did not exit")
+	}
 	return result, err
 }
 
@@ -196,11 +228,11 @@ func ProbeAntigravityWithOptions(ctx context.Context, inv Invocation, opts Antig
 // ErrAntigravityProbePrepare.
 func DiscoverAntigravityModels(ctx context.Context, inv Invocation, tempBase string) (ModelList, error) {
 	probe, err := ProbeAntigravity(ctx, inv, tempBase)
+	if probe.AuthenticationRequired {
+		return ModelList{}, errors.Join(errors.New("Antigravity sign-in is required to list models"), err)
+	}
 	if err != nil {
 		return ModelList{}, err
-	}
-	if probe.AuthenticationRequired {
-		return ModelList{}, errors.New("Antigravity sign-in is required to list models")
 	}
 	if len(probe.Models.Models) == 0 {
 		return ModelList{}, errors.New("Antigravity returned no selectable models")
@@ -307,35 +339,46 @@ func (o *antigravityUsageObserver) handle(frame acpFrame) {
 	}
 }
 
-func (o *antigravityUsageObserver) waitConfigOptions(ctx context.Context, sessionID string, totalWait time.Duration) ([]acpConfigOption, bool) {
-	check := func() ([]acpConfigOption, bool) {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		state, ok := o.sessions[sessionID]
-		if !ok || len(state.configOptions) == 0 {
-			return nil, false
+func (o *antigravityUsageObserver) updatedSession(session acpSession) (acpSession, bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	state := o.sessions[session.SessionID]
+	if state == nil || len(state.configOptions) == 0 {
+		return session, false
+	}
+	session.ConfigOptions = state.configOptions
+	return session, true
+}
+
+func (o *antigravityUsageObserver) waitConfigOptions(ctx context.Context, primary acpSession, fallbacks ...acpSession) acpSession {
+	check := func() (acpSession, bool) {
+		if session, ok := o.updatedSession(primary); ok {
+			return session, true
 		}
-		return state.configOptions, true
+		for _, fallback := range fallbacks {
+			if session, ok := o.updatedSession(fallback); ok {
+				return session, true
+			}
+		}
+		return primary, false
 	}
-	if options, ok := check(); ok {
-		return options, true
+	if session, ok := check(); ok {
+		return session
 	}
-	if totalWait <= 0 {
-		return nil, false
-	}
-	timer := time.NewTimer(totalWait)
+	timer := time.NewTimer(antigravityProbeCatalogWait)
 	defer timer.Stop()
 	for {
 		select {
 		case <-o.notifyCh:
-			if options, ok := check(); ok {
-				return options, true
+			if session, ok := check(); ok {
+				return session
 			}
+			continue
 		case <-timer.C:
-			return check()
 		case <-ctx.Done():
-			return check()
 		}
+		session, _ := check()
+		return session
 	}
 }
 
@@ -761,20 +804,6 @@ func antigravityCatalog(session acpSession, windows map[string]int) ModelList {
 // antigravityLevels are the product reasoning efforts Antigravity also
 // names, in ascending order.
 var antigravityLevels = []string{"none", "low", "medium", "high", "xhigh", "max"}
-
-// withACPProcess runs exchange against a fresh `agy acp` in dir, then
-// reaps the process tree. ctx bounds the exchange only.
-func withACPProcess(ctx context.Context, inv Invocation, dir string, extraArgs []string, handle func(acpFrame), exchange func(*acpConn) error) error {
-	proc, err := startACP(inv, dir, nil, handle, extraArgs...)
-	if err != nil {
-		return err
-	}
-	exchangeErr := exchange(proc.conn)
-	if !proc.stop() && exchangeErr == nil {
-		exchangeErr = errors.New("Antigravity probe process did not exit")
-	}
-	return exchangeErr
-}
 
 // invocationEnvironment reads back the environment an Invocation carries.
 func invocationEnvironment(inv Invocation) map[string]string {
