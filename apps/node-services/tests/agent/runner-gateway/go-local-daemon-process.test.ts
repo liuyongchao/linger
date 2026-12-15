@@ -2655,6 +2655,10 @@ const stagePiComputerTools = async (root: string): Promise<void> => {
   const copied: ReadonlyArray<readonly [string, string]> = [
     ["extensions/pi-mcp.mjs", path.join(computerRoot, "tools/pi-mcp.mjs")],
     [
+      "extensions/pi-loop-recovery.mjs",
+      path.join(computerRoot, "tools/pi-loop-recovery.mjs"),
+    ],
+    [
       "extensions/pi-ui-obs-meta.mjs",
       path.join(computerRoot, "tools/pi-ui-obs-meta.mjs"),
     ],

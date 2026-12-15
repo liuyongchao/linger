@@ -16,6 +16,10 @@ func TestParseUIFeatures(t *testing.T) {
 	if got := ParseUIFeatures("off"); got.Any() || got.Encode() != "off" {
 		t.Fatalf("off = %+v (%q), want off", got, got.Encode())
 	}
+	recovery := ParseUIFeatures("-pi_recovery")
+	if recovery.PiRecovery || !recovery.Mask || !recovery.ThinkGears || !DefaultUIFeatures().PiRecovery {
+		t.Fatalf("Pi loop recovery should be independently switchable: %+v", recovery)
+	}
 	sub := ParseUIFeatures("-pip,-think_gears")
 	if sub.PiP || sub.ThinkGears {
 		t.Fatalf("subtractions did not disable flags: %+v", sub)

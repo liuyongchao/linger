@@ -197,7 +197,10 @@ the active Codex custom provider's `base_url`, else Codex's `chatgpt.com` and
 them; Claude's `ANTHROPIC_BASE_URL`, else `api.anthropic.com`; for Pi, the base
 URL of the custom provider in `models.json` that its default model is on. The
 call is unavailable only when none of them, nor the proxy `HTTPS_PROXY`,
-`HTTP_PROXY` and `NO_PROXY` choose for each, accepts a TCP connection. For Pi,
+`HTTP_PROXY` and `NO_PROXY` choose for each, accepts a TCP connection.
+Desktop's authenticated loopback proxy requires a successful CONNECT to
+the model host. The check sends no model request and runs only after a
+failed or timed-out call. For Pi,
 `modelNetworkUnavailable` branches on the requested model prefix first: a local
 library model (`localmodels-lib-*`, or legacy `localmodels/` /
 `localmodels-library/`) needs nothing, while a BYOK model (`localmodels-byok/*`)
@@ -404,6 +407,11 @@ before a Run, the downloaded model that Run's Agent names.
   nor undoes the `ready`; its retain rules treat a Pi published `ready` this way like a natively ready one, so a probe that times out during a load does not report it failed. A remembered entry the catalog schema would refuse is dropped, never sent. A status read whose set of such models differs
   from the last one, including the first read that finds any and the first
   after a failed read, asks for discovery again.
+- Desktop routing. The daemon applies `LINGER_RUNTIME_HTTPS_PROXY` and
+  `LINGER_RUNTIME_HTTP_PROXY` only to Runtime environments and their
+  reachability checks. Its own HTTP clients keep their destination checks
+  on direct connections. Detached jobs and managed services keep the host
+  proxy settings, so they can continue after the daemon's relay closes.
 - Jobs. A download or load runs in its own process group and writes its event
   lines to a file under `state/local-models/jobs`, which the Daemon tails, so
   a Daemon restart neither signals the job nor breaks its output. `cancel` is
@@ -825,7 +833,10 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
 `$(...)`, and the positional parameters of a shell function pass.
 
 - Claude checks it in its tool policy, on both the PreToolUse hook and
-  `can_use_tool`.
+  `can_use_tool`. On Windows, Claude's tool policy also refuses Git Bash `find`
+  invocations targeting `/` or `/proc` (`permission.WindowsGitBashRootFind`)
+  before execution or permission review so they cannot hang in MSYS2's
+  `/proc/registry`.
 - Codex runs `linger-computer-daemon shell-text-hook` as a
   PreToolUse hook for every shell command. Codex on Windows runs PowerShell,
   so it gets no hook.
@@ -842,13 +853,18 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   is available and the connected Agent Service advertises `windows_git_bash` in
   `runner.welcome.service_features`, Pi exposes both `bash` (with `pipefail`,
   explicit `shellPath` via `LINGER_PI_GIT_BASH_PATH`, `MSYS_NO_PATHCONV=1`,
-  `MSYS2_ARG_CONV_EXCL=*`, UTF-8 locale defaults, and `teamhub` → `teamhub.exe`
-  dispatch) and `powershell` (overridden to set UTF-8 `$OutputEncoding` and
-  console encodings); on bash-less hosts or older Agent Services, Windows Pi
-  falls back to `powershell` only (skipping `pipefail`). Windows Pi also passes
-  `LINGER_PI_SHELL_TEXT_HOOK` so the extension invokes
-  `linger-computer-daemon shell-text-hook` for both `bash` and `powershell`
-  calls (`powershell` passes `tool_name: "powershell"` and `powershell_51` for
+  `MSYS2_ARG_CONV_EXCL=*`, UTF-8 locale defaults, a 120-second default timeout,
+  and `teamhub` → `teamhub.exe` dispatch) and `powershell` (overridden to set
+  UTF-8 `$OutputEncoding` and console encodings); on bash-less hosts or older
+  Agent Services, Windows Pi falls back to `powershell` only (skipping
+  `pipefail`). Windows Pi also passes `LINGER_PI_SHELL_TEXT_HOOK` so the
+  extension invokes `linger-computer-daemon shell-text-hook` in
+  `pi.on("tool_call")` before permission review and `pipefail` for both `bash`
+  (fast-pathed on `teamhub` with `$`/backticks or `find`/`find.exe` with `/` or
+  `\`, refusing root/`/proc` `find` searches via
+  `permission.WindowsGitBashRootFind` so they never traverse MSYS2's
+  `/proc/registry`) and `powershell` calls (`powershell` passes
+  `tool_name: "powershell"` and `powershell_51` for
   `teamhub` commands containing `"`, `<<`, or `$`), refusing
   POSIX heredocs (`<<'EOF'`), unescaped numeric dollar amounts (`$6` in
   `"$6.4M"`), and bash-escaped `\$` in double quotes, double-quoted
@@ -874,7 +890,8 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   `REPEAT_LOOP_BLOCK_THRESHOLD = 5`, `REPEAT_LOOP_MAX_PERIOD = 3`). After two
   turns of only blocked repeats, another batch of the same calls ends the Run
   with a loop error (`REPEAT_LOOP_STOP_TURNS = 3`). A batch counts as one turn.
-  A new call in the batch lets Pi change course.
+  A new call in the batch lets Pi change course. A repeated Bash or PowerShell
+  request blocked by both guards counts once and keeps the failure advice.
   A changed input or result ends the count. `mcp__*` calls are not counted and start the
   count over, since a UI or browser call can move something and still read the
   same; calls made by a script (`parentToolCallId`) are ignored.
@@ -2251,11 +2268,17 @@ with `schtasks /IT`.
 During development, `LINGER_COMPUTER_CUA_PATH` makes the Daemon use an already
 authorized Cua executable.
 
-`LINGER_COMPUTER_UI_FEATURES` (default `"all"`) controls the 10 CUA and
-Browser-Use runtime feature flags (`guide_v2`, `settle_v2`, `save_v2`,
-`ax_boost`, `browser_fast`, `mask`, `think_gears`, `micro_prefix`,
+`LINGER_COMPUTER_UI_FEATURES` (default `"all"`) controls the Computer Use
+and Pi runtime flags (`guide_v2`, `settle_v2`, `save_v2`,
+`ax_boost`, `browser_fast`, `mask`, `think_gears`, `pi_recovery`, `micro_prefix`,
 `app_hints`, `pip`). Disable individual flags with `-<flag>` (for example
 `"-pip,-think_gears"`) or set `"off"` for a complete runtime rollback.
+
+After a loop stop, Pi marks earlier plans as historical before the next
+user input. This also works for a resumed session. Set
+`LINGER_COMPUTER_UI_FEATURES=-pi_recovery` and restart the Daemon to disable
+this context adjustment. Both loop guards stay active. Recovery never
+replays tools or writes to the transcript.
 
 Before delivery, still run `make check BASE=<target-branch>` from the repository
 root; it includes the Computer's fast checks.

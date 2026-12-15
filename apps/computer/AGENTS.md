@@ -432,6 +432,13 @@
   only structured allowlisted metadata (never raw upstream error details) after
   `run.started` until real progress resumes or the Run ends.
 
+- An explicit `user_stop` during a Pi model request may leave a resident for
+  the same session. Require an empty confirmed queue, the matching abort and
+  aborted settle, no pending steer, and the usual idle, transcript and release
+  checks. A stopped first turn can reuse the same reserved ID until its first
+  successful Run. Report cancellation with confirmed turn cleanup, without
+  claiming process exit. Tool execution, uncertain cleanup, legacy cancellation,
+  scheduler yield and shutdown keep the process retirement path.
 - A Pi assistant message with `stopReason: "aborted"` interrupts the turn.
   A scheduler cancellation resumes the same Run only after the native turn
   stops for that cancellation and cleanup is confirmed. If Pi reports an abort
@@ -443,12 +450,22 @@
   the Daemon classifies the abort as `failed` with `context_too_long` /
   `contextWindowExceeded`, while caller/scheduler cancellation still takes
   precedence).
-- The managed Pi extension tracks consecutive single-call Bash turns that
-  read one character at a time with Python or `cut -c`. After three successful
+- The managed Pi extension tracks consecutive single-call turns that read
+  one character at a time with Python in Bash or PowerShell, or with Bash
+  `cut -c`. Match the shell and call ID to the result. After three successful
   reads at adjacent offsets it suggests reading a range. After five, another
   step stops the Run before execution. The rejected call stays in the
   transcript and is omitted from future model context. A different command,
-  a larger result or a new user message breaks the sequence.
+  a larger result or a new user message breaks the sequence. Identical
+  failed shell calls keep the failure message and still count toward a
+  repeated blocked turn when the repeat guard also matches.
+- After a repeat-loop or character-scan stop, the next Pi user prompt
+  gets a temporary boundary before the new input. Check the active branch
+  for the omitted guard error, including on resume. An empty provider
+  failure leaves recovery pending. Omit only matching batches of fully
+  blocked retries from this request. Keep summaries, user messages, mixed
+  batches, actual results and receipts. Never modify the saved transcript
+  or retry a tool as part of recovery.
 - For every completed Pi assistant turn with usage data, the managed extension
   (`tools/pi-mcp.mjs`) emits fire-and-forget `linger.kv_cache` status telemetry
   and the Daemon logs `pi.turn.kv_cache` (`operation_id`, 0-based `turn_index`,
@@ -520,10 +537,10 @@
   `internal/computerconfig/ui_features.go` and forwarded as canonical JSON
   booleans to `extensions/pi-mcp.mjs` and its sibling modules
   `pi-ui-obs-meta.mjs` / `pi-ui-compaction.mjs` / `pi-ui-masking.mjs` /
-  `pi-think-gears.mjs`, default `"all"`) provides a
-  unified runtime rollback switch across the 10 CUA/Browser-Use optimization
+  `pi-think-gears.mjs` / `pi-loop-recovery.mjs`, default `"all"`) provides a
+  unified runtime rollback switch across Computer Use and Pi
   flags (`guide_v2`, `settle_v2`, `save_v2`, `ax_boost`, `browser_fast`, `mask`,
-  `think_gears`, `micro_prefix`, `app_hints`, `pip`). Prefix any flag with `-`
+  `think_gears`, `pi_recovery`, `micro_prefix`, `app_hints`, `pip`). Prefix any flag with `-`
   to disable it individually (for example `"-pip,-think_gears"`), or set `"off"`
   to restore legacy pre-overhaul behavior across Daemon, QuickJS runtime, and Pi
   extension (note: `micro_prefix` reverts the Daemon's local Pi skill-index

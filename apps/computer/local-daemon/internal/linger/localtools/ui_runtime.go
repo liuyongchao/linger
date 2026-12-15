@@ -266,6 +266,7 @@ func uiFeatureFlagMap(f computerconfig.UIFeatures) map[string]bool {
 		"browser_fast": f.BrowserFast,
 		"mask":         f.Mask,
 		"think_gears":  f.ThinkGears,
+		"pi_recovery":  f.PiRecovery,
 		"micro_prefix": f.MicroPrefix,
 		"app_hints":    f.AppHints,
 		"pip":          f.PiP,

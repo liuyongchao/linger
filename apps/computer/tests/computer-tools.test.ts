@@ -273,6 +273,206 @@ it("registers the UTF-8 PowerShell override only on Windows", async () => {
   ]);
 });
 
+it.skipIf(process.platform === "win32")(
+  "routes Windows bash find commands to shell-text-hook with a find/path fast-path",
+  async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "linger-pi-win-find-hook-"));
+    try {
+      const hook = path.join(root, "daemon");
+      const logFile = path.join(root, "calls.jsonl");
+      const refusal =
+        "Searching / or /proc with find in Windows Git Bash traverses MSYS2 /proc/registry and can hang. Use find . or search an explicit workspace subdirectory.";
+      await writeFile(
+        hook,
+        `#!${process.execPath}
+const fs = require("node:fs");
+let input = "";
+process.stdin.on("data", (chunk) => (input += chunk));
+process.stdin.on("end", () => {
+  const payload = JSON.parse(input);
+  fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv: process.argv.slice(2), payload }) + "\\n");
+  if (payload.tool_input.command.includes("$(pwd)/")) {
+    process.exit(0);
+  }
+  process.stderr.write(${JSON.stringify(refusal)} + "\\n");
+  process.exit(2);
+});
+`,
+        { mode: 0o700 },
+      );
+
+      const entry = new URL("../tools/pi-mcp.mjs", import.meta.url).href;
+      const { refuseRewrittenShellText } = (await import(entry)) as {
+        refuseRewrittenShellText: (
+          event: { toolName: string; input?: { command?: string } },
+          hook?: string,
+          options?: { platform?: string },
+        ) => Promise<{ block: boolean; reason: string } | undefined>;
+      };
+
+      const bash = (command: string) => ({
+        toolName: "bash",
+        input: { command },
+      });
+
+      // Unrelated commands and find without path separators skip the hook on Windows.
+      for (const skipped of [
+        "ls -la /",
+        "echo hello",
+        'find . -name "*.ts"',
+        "myfind /",
+      ]) {
+        expect(
+          await refuseRewrittenShellText(bash(skipped), hook, {
+            platform: "win32",
+          }),
+        ).toBeUndefined();
+      }
+
+      // Non-Windows platforms skip the Windows root-find hook fast-path.
+      for (const platform of ["darwin", "linux"]) {
+        expect(
+          await refuseRewrittenShellText(
+            bash('find / -name "CHANGELOG*"'),
+            hook,
+            { platform },
+          ),
+        ).toBeUndefined();
+      }
+
+      // Windows find invocations with path separators invoke shell-text-hook.
+      const blockedCmds = [
+        'find / -name "CHANGELOG*"',
+        String.raw`"C:\Program Files\Git\usr\bin\find.exe" -L / -maxdepth 6`,
+        "env -u FOO find /.",
+      ];
+      for (const command of blockedCmds) {
+        expect(
+          await refuseRewrittenShellText(bash(command), hook, {
+            platform: "win32",
+          }),
+        ).toEqual({ block: true, reason: refusal });
+      }
+
+      // Valid workspace command-substitution suffix passes when hook exits 0.
+      const allowedCmd = "find $(pwd)/ -maxdepth 2";
+      expect(
+        await refuseRewrittenShellText(bash(allowedCmd), hook, {
+          platform: "win32",
+        }),
+      ).toBeUndefined();
+
+      const recorded = (await readFile(logFile, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(recorded).toEqual(
+        [...blockedCmds, allowedCmd].map((command) => ({
+          argv: ["shell-text-hook"],
+          payload: { tool_name: "bash", tool_input: { command } },
+        })),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "refuses Windows root find in pi.on('tool_call') before reviewToolCall and enablePipefail",
+  async () => {
+    const root = await mkdtemp(
+      path.join(tmpdir(), "linger-pi-win-find-order-"),
+    );
+    try {
+      const hook = path.join(root, "daemon.mjs");
+      const recorded = path.join(root, "commands.jsonl");
+      const refusal =
+        "Searching / or /proc with find in Windows Git Bash traverses MSYS2 /proc/registry and can hang. Use find . or search an explicit workspace subdirectory.";
+      const blockedCmd = "find -L / -iname CHANGELOG*";
+      const allowedCmd = "find $(pwd)/ -maxdepth 2";
+      await writeFile(
+        hook,
+        `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+let input = "";
+process.stdin.on("data", (chunk) => (input += chunk));
+process.stdin.on("end", () => {
+  const { tool_input } = JSON.parse(input);
+  appendFileSync(${JSON.stringify(recorded)}, JSON.stringify(tool_input.command) + "\\n");
+  if (process.argv[2] !== "shell-text-hook" || tool_input.command !== ${JSON.stringify(blockedCmd)}) {
+    process.exit(0);
+  }
+  process.stderr.write(${JSON.stringify(refusal)} + "\\n");
+  process.exit(2);
+});
+`,
+        { mode: 0o700 },
+      );
+
+      const result = await run(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `
+      import assert from "node:assert/strict";
+      import managedExtension, { PIPEFAIL_PREFIX } from ${JSON.stringify(new URL("../tools/pi-mcp.mjs", import.meta.url).href)};
+      let toolCall;
+      await managedExtension(
+        {
+          on: (event, handler) => {
+            if (event === "tool_call") toolCall = handler;
+          },
+        },
+        { platform: "win32" },
+      );
+      let uiCalls = 0;
+      const ui = {
+        input: async () => {
+          uiCalls += 1;
+          return JSON.stringify({ allow: true });
+        },
+      };
+
+      const blockedEvent = { toolName: "bash", input: { command: ${JSON.stringify(blockedCmd)} } };
+      const blocked = await toolCall(blockedEvent, { ui });
+      assert.deepEqual(blocked, { block: true, reason: ${JSON.stringify(refusal)} });
+      assert.equal(uiCalls, 0);
+      assert.equal(blockedEvent.input.command, ${JSON.stringify(blockedCmd)});
+
+      const allowedEvent = { toolName: "bash", input: { command: ${JSON.stringify(allowedCmd)} } };
+      const allowed = await toolCall(allowedEvent, { ui });
+      assert.equal(allowed, undefined);
+      assert.equal(uiCalls, 1);
+      assert.equal(allowedEvent.input.command, PIPEFAIL_PREFIX + ${JSON.stringify(allowedCmd)});
+      console.log("windows root find pre-review order verified");
+    `,
+        ],
+        {
+          timeout: 20_000,
+          env: {
+            ...process.env,
+            LINGER_PI_SHELL_TEXT_HOOK: hook,
+          },
+        },
+      );
+      expect(result.stdout).toContain(
+        "windows root find pre-review order verified",
+      );
+      const seen = (await readFile(recorded, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(seen).toEqual([blockedCmd, allowedCmd]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  30_000,
+);
+
 it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCONV", async () => {
   const entry = new URL("../tools/pi-mcp.mjs", import.meta.url).href;
   const {
@@ -303,6 +503,7 @@ it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCON
             options: {
               onData: (data: Buffer) => void;
               env?: Record<string, string>;
+              timeout?: number;
             },
           ) => Promise<{ exitCode: number }>;
         };
@@ -341,16 +542,23 @@ it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCON
     cwd: string;
     opts?: Record<string, unknown>;
   }> = [];
+  const metadata = {
+    name: "bash",
+    label: "Bash",
+    description: "Run a shell command",
+    parameters: { type: "object" },
+  };
   const stubOk = registerWindowsBashTool(fakePi, {
     platform: "win32",
     cwd: "C:\\workspace",
     shellPath: "  C:\\Linger\\resources\\runtime\\git-bash\\bin\\bash.exe  ",
     createToolDefinition: (cwd, opts) => {
       capturedCalls.push({ cwd, opts });
-      return { name: "bash", stub: true };
+      return metadata;
     },
   });
   expect(stubOk).toBe(true);
+  expect(registered[0]).toMatchObject(metadata);
   expect(capturedCalls).toHaveLength(1);
   expect(capturedCalls[0]?.cwd).toBe("C:\\workspace");
   expect(capturedCalls[0]?.opts?.shellPath).toBe(
@@ -403,14 +611,15 @@ it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCON
     command: string;
     cwd: string;
     env?: Record<string, string>;
+    timeout?: number;
   }> = [];
   const ok = registerWindowsBashTool(fakePi, {
     platform: "win32",
     cwd: "C:\\workspace",
     shellPath: envBashPath,
     operations: {
-      exec: async (command, cwd, { onData, env }) => {
-        executed.push({ command, cwd, env });
+      exec: async (command, cwd, { onData, env, timeout }) => {
+        executed.push({ command, cwd, env, timeout });
         onData(Buffer.from("ok\n", "utf8"));
         return { exitCode: 0 };
       },
@@ -422,7 +631,7 @@ it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCON
   expect(tool?.name).toBe("bash");
   const execute = tool?.execute as (
     toolCallId: string,
-    params: { command: string },
+    params: { command: string; timeout?: number | null },
   ) => Promise<unknown>;
   await execute("call_1", {
     command: 'teamhub message send --content "/plan"',
@@ -438,6 +647,11 @@ it("registers the Windows Git Bash override only on Windows with MSYS_NO_PATHCON
     LC_ALL: WINDOWS_BASH_ENV.LC_ALL,
   });
   expect(executed[0]?.env?.LANG).toContain("UTF-8");
+
+  for (const timeout of [undefined, null, 240.5]) {
+    await execute("scoped-search", { command: "find .", timeout });
+  }
+  expect(executed.map((call) => call.timeout)).toEqual([120, 120, 120, 240.5]);
 });
 
 it("synchronizes managed MCP servers dynamically and reports structured verdicts", async () => {
@@ -2227,6 +2441,8 @@ it("warns at 3 consecutive failures, blocks at 5, preserves structuredContent, e
 
 describe("Pi repeat loop guard", () => {
   interface Tracker {
+    onTurnEnd: (message: unknown) => void;
+    shouldStopRepeatedTurn: (message: unknown) => boolean;
     reset: () => void;
     beforeToolCall: (
       event: Record<string, unknown>,
@@ -2447,6 +2663,50 @@ describe("Pi repeat loop guard", () => {
     expect(run(guard, read("a.md")).note).toContain("3 times in a row");
   });
 
+  it.each(["bash", "powershell"])(
+    "stops identical failing %s calls but lets the next approach run",
+    async (name) => {
+      const guard = await tracker();
+      const input = { command: "cat missing.txt" };
+      const message = (id: string) => ({
+        role: "assistant",
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id, name, arguments: input }],
+      });
+      for (let i = 1; i < 8; i++) {
+        const id = String(i);
+        expect(guard.shouldStopRepeatedTurn(message(id))).toBe(false);
+        const step = run(
+          guard,
+          { toolName: name, input, toolCallId: id },
+          "file not found",
+          true,
+        );
+        if (i <= 5) expect(step.blocked).toBeUndefined();
+        else
+          expect(step.blocked).toContain(
+            "Blocked after 5 consecutive failures",
+          );
+        guard.onTurnEnd(message(id));
+      }
+      expect(guard.shouldStopRepeatedTurn(message("8"))).toBe(true);
+      const mixed = message("9");
+      mixed.content.push({
+        type: "toolCall",
+        id: "10",
+        name,
+        arguments: { command: "ls" },
+      });
+      expect(guard.shouldStopRepeatedTurn(mixed)).toBe(false);
+      guard.onTurnEnd(mixed);
+      expect(guard.shouldStopRepeatedTurn(message("11"))).toBe(false);
+      guard.reset();
+      expect(
+        run(guard, { toolName: name, input, toolCallId: "12" }).blocked,
+      ).toBeUndefined();
+    },
+  );
+
   it("counts a failing call of any Pi tool, gives a failing command one note, and resets", async () => {
     const guard = await tracker();
     const edit = {
@@ -2481,8 +2741,8 @@ describe("Pi repeat loop guard", () => {
 });
 
 describe("Pi character scans", () => {
-  async function harness() {
-    type Handler = (event: Record<string, unknown>) => unknown;
+  async function harness(toolName = "bash") {
+    type Handler = (event: Record<string, unknown>, ctx?: unknown) => unknown;
     const hooks = new Map<string, Handler>();
     const { registerIncompleteResponseGuard } = (await import(
       new URL("../tools/pi-mcp.mjs", import.meta.url).href
@@ -2494,8 +2754,11 @@ describe("Pi character scans", () => {
     registerIncompleteResponseGuard({
       on: (name, handler) => hooks.set(name, handler),
     });
-    const emit = (name: string, event: Record<string, unknown> = {}) =>
-      hooks.get(name)?.(event);
+    const emit = (
+      name: string,
+      event: Record<string, unknown> = {},
+      ctx?: unknown,
+    ) => hooks.get(name)?.(event, ctx);
     const callId = (index: number) => "c" + index;
     const request = (index: number, command = scan(index)) => ({
       role: "assistant",
@@ -2503,7 +2766,7 @@ describe("Pi character scans", () => {
       content: [
         {
           type: "toolCall",
-          name: "bash",
+          name: toolName,
           id: callId(index),
           arguments: { command },
         },
@@ -2514,7 +2777,7 @@ describe("Pi character scans", () => {
       expect(emit("message_end", { message })).toBeUndefined();
       return emit("tool_result", {
         toolCallId: callId(index),
-        toolName: "bash",
+        toolName,
         content: [{ type: "text", text }],
         isError: false,
         structuredContent: { exitCode: 0 },
@@ -2544,13 +2807,205 @@ describe("Pi character scans", () => {
     expect(emit("message_end", { message })).toMatchObject({
       message: {
         stopReason: "error",
-        errorMessage: expect.stringContaining("one character"),
+        errorMessage:
+          "[Linger loop guard] Stopped because the model kept reading a file one character at a time.",
       },
     });
     expect(emit("turn_end", { message, messageEntryId: "entry" })).toEqual({
       entries: [{ type: "context_edit", targetId: "entry", replacement: null }],
     });
   });
+
+  it("recognizes an omitted scan on resume without treating quoted failures as stops", async () => {
+    const { emit, request, read } = await harness();
+    for (let i = 0; i < 5; i++) read(i);
+    const { message } = emit("message_end", { message: request(5) }) as {
+      message: { errorMessage: string };
+    };
+    const failure = { type: "message", id: "s", message };
+    const edit = {
+      type: "context_edit",
+      targetId: "s",
+      parentId: "s",
+      replacement: null,
+    };
+    const summary = {
+      role: "compactionSummary",
+      summary: "Read the agreement",
+    };
+    const receipt = { role: "toolResult", content: "Delivered once" };
+    const user = { role: "user", content: message.errorMessage, timestamp: 42 };
+    const messages = [summary, receipt, user];
+    const start = (leaf: unknown) =>
+      emit(
+        "before_agent_start",
+        { messageType: "user" },
+        {
+          sessionManager: {
+            getLeafEntry: () => leaf,
+            getEntry: (id: string) => (id === "s" ? failure : undefined),
+          },
+        },
+      );
+
+    start(edit);
+    const boundary = expect.objectContaining({
+      customType: "linger.loop_stop",
+      display: false,
+    });
+    expect(emit("context", { messages })).toEqual({
+      messages: [summary, receipt, boundary, user],
+    });
+    const steer = { ...user, timestamp: 43 };
+    expect(emit("context", { messages: [...messages, steer] })).toEqual({
+      messages: [summary, receipt, boundary, user, steer],
+    });
+    const savedError = message.errorMessage;
+    message.errorMessage =
+      "[Linger loop guard] Stopped a scan that kept reading one character per call. Read a range in one call.";
+    start(edit);
+    expect(emit("context", { messages })).toEqual({
+      messages: [summary, receipt, boundary, user],
+    });
+    message.errorMessage = savedError;
+    start(failure);
+    expect(emit("context", { messages })).toBeUndefined();
+    start({ type: "message", message: user });
+    expect(emit("context", { messages })).toBeUndefined();
+  });
+
+  it("counts PowerShell scans only after matching one-character results", async () => {
+    const { emit, request, read } = await harness("powershell");
+    for (let i = 0; i < 5; i++) {
+      const result = read(i);
+      if (i === 2)
+        expect(result).toMatchObject({
+          content: [
+            { text: "x\n" },
+            { text: expect.stringContaining("range") },
+          ],
+        });
+      else expect(result).toBeUndefined();
+    }
+    const other = request(5);
+    other.content[0]!.name = "bash";
+    expect(emit("message_end", { message: other })).toBeUndefined();
+    emit("tool_result", {
+      toolName: "powershell",
+      toolCallId: "c5",
+      isError: false,
+      content: [{ type: "text", text: "x" }],
+    });
+    for (let i = 6; i < 11; i++) read(i);
+    expect(emit("message_end", { message: request(11) })).toMatchObject({
+      message: {
+        stopReason: "error",
+        errorMessage: expect.stringContaining("one character"),
+      },
+    });
+  });
+
+  it("ignores missing cut operands, shell operators, and unrelated tool results", async () => {
+    const { emit, request, read } = await harness();
+    for (const tail of ["   ", "   ;", "   | tail", "   $file", "  >file"]) {
+      for (let i = 1; i <= 6; i++)
+        expect(read(i, "x", "cut -c " + i + tail)).toBeUndefined();
+    }
+    for (let i = 0; i < 5; i++) {
+      expect(emit("message_end", { message: request(i) })).toBeUndefined();
+      expect(
+        emit("tool_result", {
+          toolName: "powershell",
+          toolCallId: "c" + i,
+          isError: false,
+          content: [{ type: "text", text: "x" }],
+        }),
+      ).toBeUndefined();
+    }
+    expect(read(5)).toBeUndefined();
+  });
+
+  it.each(["bash", "powershell"])(
+    "keeps real %s failures but omits confirmed blocked retries on resume",
+    async (toolName) => {
+      const { emit } = await harness(toolName);
+      const { REPEAT_LOOP_STOP_ERROR } = await import(
+        new URL("../tools/pi-loop-recovery.mjs", import.meta.url).href
+      );
+      const request = (id: string) => ({
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id,
+            name: toolName,
+            arguments: { command: "cat missing.txt" },
+          },
+        ],
+      });
+      const result = (id: string, text: string, timestamp: number) => ({
+        role: "toolResult",
+        toolName,
+        toolCallId: id,
+        timestamp,
+        isError: true,
+        content: [{ type: "text", text }],
+      });
+      const cause = "file not found";
+      const blocked =
+        "[Linger loop guard] Blocked after 5 consecutive failures of " +
+        toolName +
+        ":cat missing.txt. Do not keep retrying the same failing command; inspect the error, change approach, or stop and explain the blocker to the user.";
+      const real = [request("run"), result("run", cause, 1)];
+      const last = result("retry", blocked, 2);
+      const failure = {
+        id: "stop",
+        type: "message",
+        parentId: "blocked",
+        message: {
+          ...request("stop"),
+          stopReason: "error",
+          errorMessage: REPEAT_LOOP_STOP_ERROR,
+        },
+      };
+      const edit = {
+        type: "context_edit",
+        targetId: "stop",
+        replacement: null,
+        parentId: "stop",
+      };
+      const user = { role: "user", timestamp: 4, content: "hello" };
+      const start = (record: typeof last) => {
+        emit(
+          "before_agent_start",
+          { messageType: "user" },
+          {
+            sessionManager: {
+              getLeafEntry: () => edit,
+              getEntry: (id: string) =>
+                id === "stop" ? failure : { type: "message", message: record },
+            },
+          },
+        );
+        return emit("context", {
+          messages: [...real, request("retry"), record, user],
+        });
+      };
+      const boundary = expect.objectContaining({
+        customType: "linger.loop_stop",
+        display: false,
+      });
+      expect(start(last)).toEqual({ messages: [...real, boundary, user] });
+      const other = result(
+        "retry",
+        "[Linger loop guard] Blocked after a network error",
+        2,
+      );
+      expect(start(other)).toEqual({
+        messages: [...real, request("retry"), other, boundary, user],
+      });
+    },
+  );
 
   it("tracks cut positions but allows a range or a new user instruction", async () => {
     const { emit, read, request } = await harness();
@@ -6382,12 +6837,33 @@ it("stops and omits length-truncated Pi responses and persistent blocked Pi tool
       ), false);
 
       results.length = 0;
+      scripted.unshift({
+        message: { ...answer, content: [], stopReason: "error", errorMessage: "offline" },
+      });
+      await session.prompt("question during outage");
+      assert.equal(assistantEnds.at(-1).stopReason, "error");
       scripted.unshift(...repeat(), read("example.txt", "other.txt"));
+      const firstRecovery = observedContexts.length;
+      const beforeRecovery = structuredClone(sessionManager.getBranch());
       await session.prompt("try another file");
+      const restored = observedContexts[firstRecovery];
+      assert.match(JSON.stringify(restored), /question during outage/);
+      assert.match(JSON.stringify(restored.at(-2)), /previous attempt stopped in a tool loop/i);
+      assert.match(JSON.stringify(restored.at(-1)), /try another file/);
+      assert.equal(restored.filter((m) => m.role === "toolResult").length, 5,
+        "keep actual reads, omit both fully blocked retry batches");
+      assert.equal(restored.flatMap((m) => m.content).filter((b) => b.type === "toolCall").length, 5);
+      assert.deepEqual(sessionManager.getBranch().slice(0, beforeRecovery.length), beforeRecovery,
+        "the audit trail is unchanged");
       assert.equal(results[0].isError, false);
       assert.equal(results.at(-2).isError, true);
       assert.equal(results.at(-1).content[0].text, "new evidence");
       assert.equal(assistantEnds.at(-1).stopReason, "stop");
+
+      scripted.push({ message: answer });
+      await session.prompt("what did the other file say?");
+      assert.doesNotMatch(JSON.stringify(observedContexts.at(-1)), /previous attempt stopped in a tool loop/i);
+      assert.match(JSON.stringify(observedContexts.at(-1)), /new evidence/);
 
       session.dispose();
 

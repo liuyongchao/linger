@@ -6,7 +6,7 @@ import (
 )
 
 // UIFeaturesEnvKey is the single process environment variable controlling
-// rollback toggles for Computer-Use and Browser-Use optimizations.
+// rollback toggles for Computer Use and managed Pi behavior.
 const UIFeaturesEnvKey = "LINGER_COMPUTER_UI_FEATURES"
 
 // UIFeatures holds the resolved rollout toggles for Local Computer UI
@@ -21,6 +21,7 @@ type UIFeatures struct {
 	BrowserFast bool `json:"browser_fast"`
 	Mask        bool `json:"mask"`
 	ThinkGears  bool `json:"think_gears"`
+	PiRecovery  bool `json:"pi_recovery"`
 	MicroPrefix bool `json:"micro_prefix"`
 	AppHints    bool `json:"app_hints"`
 	PiP         bool `json:"pip"`
@@ -36,6 +37,7 @@ func DefaultUIFeatures() UIFeatures {
 		BrowserFast: true,
 		Mask:        true,
 		ThinkGears:  true,
+		PiRecovery:  true,
 		MicroPrefix: true,
 		AppHints:    true,
 		PiP:         true,
@@ -132,6 +134,8 @@ func ParseUIFeatures(raw string) UIFeatures {
 			features.Mask = enable
 		case "think_gears":
 			features.ThinkGears = enable
+		case "pi_recovery":
+			features.PiRecovery = enable
 		case "micro_prefix":
 			features.MicroPrefix = enable
 		case "app_hints":
@@ -162,7 +166,7 @@ func (f UIFeatures) Encode() string {
 	if !f.Any() {
 		return "off"
 	}
-	enabled := make([]string, 0, 10)
+	enabled := make([]string, 0, 11)
 	if f.GuideV2 {
 		enabled = append(enabled, "guide_v2")
 	}
@@ -183,6 +187,9 @@ func (f UIFeatures) Encode() string {
 	}
 	if f.ThinkGears {
 		enabled = append(enabled, "think_gears")
+	}
+	if f.PiRecovery {
+		enabled = append(enabled, "pi_recovery")
 	}
 	if f.MicroPrefix {
 		enabled = append(enabled, "micro_prefix")

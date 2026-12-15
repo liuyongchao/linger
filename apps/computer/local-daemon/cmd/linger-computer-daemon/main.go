@@ -222,7 +222,7 @@ func run(args []string) (resultErr error) {
 	}
 	localModelsStateDir := resolveLocalModelsStateDir(computer, environment)
 	currentProviderEnvironment := func() map[string]string {
-		return localmodels.OverlayEnvironment(baseProviderEnvironment, localModelsStateDir)
+		return agentRuntimeEnvironment(baseProviderEnvironment, localModelsStateDir)
 	}
 	// A load or unload changes Pi's model list: the library asks for a
 	// full Runtime discovery.
@@ -336,9 +336,10 @@ func run(args []string) (resultErr error) {
 		}
 		return result, err
 	}
-	providerEnvironment := currentProviderEnvironment()
+	hostEnvironment := localmodels.OverlayEnvironment(baseProviderEnvironment, localModelsStateDir)
 	initialRuntimes, backfillRuntimes := startupDiscoverySplit(computer.PreferredRuntime, computer.EnabledRuntimes)
 	initialOptions := currentDiscoveryOptions()
+	providerEnvironment := initialOptions.Environment
 	if len(backfillRuntimes) > 0 {
 		initialOptions.Runtimes = initialRuntimes
 	}
@@ -380,7 +381,7 @@ func run(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	managedServices, err := localprocess.NewManagedServiceRegistry(computer.StateDirectory, providerEnvironment)
+	managedServices, err := localprocess.NewManagedServiceRegistry(computer.StateDirectory, hostEnvironment)
 	if err != nil {
 		return err
 	}
@@ -465,7 +466,7 @@ func run(args []string) (resultErr error) {
 		}
 		uiFeatures := computer.UIFeatures
 		toolManager, err = localtools.New(localtools.Options{
-			StateDirectory: computer.StateDirectory, Environment: providerEnvironment,
+			StateDirectory: computer.StateDirectory, Environment: hostEnvironment,
 			NodePath: toolInstallation.NodePath, PlaywrightEntry: toolInstallation.PlaywrightEntry, CuaPath: cuaPath,
 			ComputerID: computer.ComputerID, DisplayName: computer.DisplayName,
 			NativeHostExecutable: localtools.ResolveNativeHostExecutable(executable),
@@ -1638,6 +1639,17 @@ func withBundledWindowsRuntimeDir(env map[string]string, executablePath, goos st
 	}
 	cloned["PATH"] = provider.AppendWindowsSearchPath(existing, filepath.Dir(executablePath))
 	return cloned
+}
+
+// Each discovery or source refresh gets its own map. The shared host
+// environment also starts detached jobs that can outlive Desktop's relay.
+func agentRuntimeEnvironment(base map[string]string, stateDir string) map[string]string {
+	env := localmodels.OverlayEnvironment(base, stateDir)
+	// Some clients prefer lowercase variables even when their value is empty.
+	for name, proxy := range computerconfig.RuntimeProxyEnvironment() {
+		setEnvFold(env, name, proxy)
+	}
+	return env
 }
 
 func runtimeProviderEnvironment(source map[string]string, gatewayToken, codexAuthFile string) map[string]string {

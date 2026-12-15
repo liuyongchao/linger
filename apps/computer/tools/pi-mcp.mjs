@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { isAbsolute, win32 } from "node:path";
 import {
+  CHARACTER_SCAN_STOP_ERROR,
+  REPEAT_LOOP_STOP_ERROR,
+  registerLoopRecovery,
+} from "./pi-loop-recovery.mjs";
+import {
   buildUiObservationMaskStub,
   extractUiExecObservationMeta,
   isPlainRecord,
@@ -48,6 +53,7 @@ const UI_FEATURE_KEYS = [
   "browser_fast",
   "mask",
   "think_gears",
+  "pi_recovery",
   "micro_prefix",
   "app_hints",
   "pip",
@@ -186,10 +192,12 @@ export function applyWindowsBashEnv(env) {
 export const WINDOWS_BASH_PREFIX =
   'if command -v teamhub.exe >/dev/null 2>&1; then teamhub() { command teamhub.exe "$@"; }; export -f teamhub; fi';
 
+const DEFAULT_WINDOWS_BASH_TIMEOUT_SEC = 120;
+
 // Overrides Pi's built-in bash tool on Windows so Git Bash runs with MSYS2
 // path conversion disabled, UTF-8 locale defaults, explicit shellPath (preventing
-// WSL System32\bash.exe hijacking), and direct teamhub.exe dispatch. Pi activates
-// the tool only when --tools allows "bash".
+// WSL System32\bash.exe hijacking), direct teamhub.exe dispatch, and a default
+// 120-second timeout. Pi activates the tool only when --tools allows "bash".
 export function registerWindowsBashTool(
   pi,
   {
@@ -211,17 +219,24 @@ export function registerWindowsBashTool(
     typeof shellPath === "string" && shellPath.trim()
       ? shellPath.trim()
       : undefined;
-  pi.registerTool(
-    createToolDefinition(cwd, {
-      commandPrefix: WINDOWS_BASH_PREFIX,
-      ...(resolvedShellPath ? { shellPath: resolvedShellPath } : {}),
-      ...(operations ? { operations } : {}),
-      spawnHook: (context) => ({
-        ...context,
-        env: applyWindowsBashEnv(context.env),
-      }),
+  const tool = createToolDefinition(cwd, {
+    commandPrefix: WINDOWS_BASH_PREFIX,
+    ...(resolvedShellPath ? { shellPath: resolvedShellPath } : {}),
+    ...(operations ? { operations } : {}),
+    spawnHook: (context) => ({
+      ...context,
+      env: applyWindowsBashEnv(context.env),
     }),
-  );
+  });
+  pi.registerTool({
+    ...tool,
+    async execute(toolCallId, params, ...rest) {
+      if (params?.timeout == null) {
+        params = { ...params, timeout: DEFAULT_WINDOWS_BASH_TIMEOUT_SEC };
+      }
+      return tool.execute(toolCallId, params, ...rest);
+    },
+  });
   return true;
 }
 
@@ -333,6 +348,7 @@ export function applyOrderedActiveTools(pi, next) {
 
 const TEAMHUB_PROGRAM_PATTERN = /\bteamhub(?:\.(?:exe|cmd))?\b/iu;
 const TEAMHUB_SUBCOMMAND_PATTERN = /^[a-z][a-z0-9-]*$/u;
+const WINDOWS_FIND_PROGRAM_PATTERN = /\bfind(?:\.exe)?\b/iu;
 
 /**
  * Reports whether Pi's Windows powershell tool resolves to Windows PowerShell
@@ -358,16 +374,15 @@ export function isWindowsPowerShell51({
 }
 
 /**
- * Refuses a bash or powershell call whose TeamHub text the shell would corrupt,
- * by invoking the Daemon's shell-text-hook. Fast-paths skip the hook (and
- * PowerShell 5.1 detection) unless the command names teamhub and contains
- * characters that the target shell can corrupt. A hook that cannot run lets
- * the call proceed.
+ * Refuses a bash or powershell call that the Daemon's shell-text-hook rejects
+ * (corrupted TeamHub text, or on Windows a Git Bash root/proc find search).
+ * Fast-paths skip the hook (and PowerShell 5.1 detection) unless the command
+ * matches a guarded pattern. A hook that cannot run lets the call proceed.
  */
 export async function refuseRewrittenShellText(
   event,
   hook = shellTextHook,
-  { isPowerShell51 } = {},
+  { isPowerShell51, platform = process.platform } = {},
 ) {
   const command = event?.input?.command;
   if (!hook || typeof command !== "string") {
@@ -375,7 +390,13 @@ export async function refuseRewrittenShellText(
   }
   let payload;
   if (event.toolName === "bash") {
-    if (!TEAMHUB_PROGRAM_PATTERN.test(command) || !/[$`]/u.test(command)) {
+    const checkTeamHub =
+      TEAMHUB_PROGRAM_PATTERN.test(command) && /[$`]/u.test(command);
+    const checkWindowsRootFind =
+      platform === "win32" &&
+      WINDOWS_FIND_PROGRAM_PATTERN.test(command) &&
+      /[\\/]/u.test(command);
+    if (!checkTeamHub && !checkWindowsRootFind) {
       return undefined;
     }
     payload = { tool_name: "bash", tool_input: { command } };
@@ -716,11 +737,11 @@ class FailureLoopTracker {
 
   beforeToolCall(event) {
     const failure = this.#blockFailureLoop(event);
-    if (failure) return failure;
+    // The failure guard can also match a repeat. Keep its advice, but count the block.
     const repeat = this.#blockRepeatLoop(event);
     if (repeat && event.toolCallId)
       this.#blockedRepeatIds.add(event.toolCallId);
-    return repeat;
+    return failure ?? repeat;
   }
 
   onTurnEnd(message) {
@@ -3196,16 +3217,23 @@ export const INCOMPLETE_OVERFLOW_RESPONSE_ERROR = JSON.stringify({
 function nextCharacterRead(message, last) {
   if (message.stopReason !== "toolUse" && message.stopReason !== "stop") return;
   if (!Array.isArray(message.content)) return;
-  const calls = message.content.filter((block) => block.type === "toolCall");
-  if (calls.length !== 1 || calls[0].name !== "bash") return;
+  const calls = message.content.filter((block) => block?.type === "toolCall");
+  if (calls.length !== 1) return;
   const [call] = calls;
+  const toolName = call.name;
+  if (toolName !== "bash" && toolName !== "powershell") return;
   const command = call.arguments?.command;
   if (!call.id || typeof command !== "string") return;
+  // Match a real operand, keeping trailing whitespace out of the pattern.
+  const trimmed = command.trimEnd();
   const match =
-    /^\s*cut\s+-c\s*(\d+)\s+[^;&|<>$\x60\r\n]+\s*$/d.exec(command) ??
-    (command.includes(".read(") &&
-      /\bprint\(\s*(?:\w+|open\([^;\r\n)]*\)\.read\(\))\[\s*(?:\w+\s*\+\s*)?(\d+)\s*\]\s*\)\s*["']?\s*$/d.exec(
-        command,
+    (toolName === "bash" &&
+      /^[ \t]*cut[ \t]+-c[ \t]*(\d+)[ \t]+[^\s;&|<>$\x60][^;&|<>$\x60\r\n]*$/d.exec(
+        trimmed,
+      )) ||
+    (trimmed.includes(".read(") &&
+      /\bprint\(\s*(?:\w+|open\([^;\r\n)]*\)\.read\(\))\[\s*(?:\w+\s*\+\s*)?(\d+)\s*\]\s*\)(?:\s*["'])?$/d.exec(
+        trimmed,
       ));
   if (!match) return;
   const offset = Number(match[1]);
@@ -3215,47 +3243,35 @@ function nextCharacterRead(message, last) {
     ...call.arguments,
     command: [command.slice(0, start), command.slice(end)],
   });
-  const continued = last?.key === key && offset === last.offset + 1;
-  return { id: call.id, offset, key, count: continued ? last.count + 1 : 1 };
+  const continued =
+    last?.toolName === toolName &&
+    last.key === key &&
+    offset === last.offset + 1;
+  return {
+    id: call.id,
+    toolName,
+    offset,
+    key,
+    count: continued ? last.count + 1 : 1,
+  };
 }
 
-/**
- * Matches Codex's ResponseIncomplete handling for output-limit truncation (and
- * any truncated tool call): turns stopReason="length" into a terminal
- * non-retryable error before Pi's tool-call loop executes or fakes tool errors,
- * preserves the raw entry in the session transcript as trace evidence and for
- * usage accounting, and omits it from future model context and compaction via
- * context_edit. Persistent blocked tool loops take the same error path.
- * Non-tool-call context overflows stay untouched so Pi's overflow
- * compaction recovery continues to own them.
- */
-export function registerIncompleteResponseGuard(pi, failureLoop) {
-  if (typeof pi?.on !== "function") {
-    return false;
-  }
-  const incompleteMessages = new WeakSet();
-  function failTurn(message, errorMessage) {
-    incompleteMessages.add(message);
-    return { message: { ...message, stopReason: "error", errorMessage } };
-  }
-
-  let lastRequestMeta = {};
-  let assistantStreaming = false;
+function createCharacterScanTracker() {
   let pendingRead;
   let lastRead;
-  function resetReads() {
+  function reset() {
     pendingRead = undefined;
     lastRead = undefined;
   }
 
-  pi.on("tool_result", (event) => {
+  function onToolResult(event) {
     const read = pendingRead;
     pendingRead = undefined;
     if (
       !read ||
       event.toolCallId !== read.id ||
       event.isError ||
-      event.toolName !== "bash" ||
+      event.toolName !== read.toolName ||
       !repeatLoopWatches(event)
     )
       return;
@@ -3282,17 +3298,55 @@ export function registerIncompleteResponseGuard(pi, failureLoop) {
           : {}),
       };
     }
-  });
+  }
+  function shouldStop(message) {
+    pendingRead = nextCharacterRead(message, lastRead);
+    lastRead = undefined;
+    if (pendingRead?.count > REPEAT_LOOP_BLOCK_THRESHOLD) {
+      pendingRead = undefined;
+      return true;
+    }
+    return false;
+  }
+  return { reset, onToolResult, shouldStop };
+}
+
+/**
+ * Matches Codex's ResponseIncomplete handling for output-limit truncation (and
+ * any truncated tool call): turns stopReason="length" into a terminal
+ * non-retryable error before Pi's tool-call loop executes or fakes tool errors,
+ * preserves the raw entry in the session transcript as trace evidence and for
+ * usage accounting, and omits it from future model context and compaction via
+ * context_edit. Persistent blocked tool loops take the same error path.
+ * Non-tool-call context overflows stay untouched so Pi's overflow
+ * compaction recovery continues to own them.
+ */
+export function registerIncompleteResponseGuard(pi, failureLoop) {
+  if (typeof pi?.on !== "function") {
+    return false;
+  }
+  const incompleteMessages = new WeakSet();
+  if (activeUiFeatures.pi_recovery)
+    registerLoopRecovery(pi, REPEAT_LOOP_STOP_TURNS - 1);
+  function failTurn(message, errorMessage) {
+    incompleteMessages.add(message);
+    return { message: { ...message, stopReason: "error", errorMessage } };
+  }
+
+  let lastRequestMeta = {};
+  let assistantStreaming = false;
+  const reads = createCharacterScanTracker();
+  pi.on("tool_result", reads.onToolResult);
 
   pi.on("agent_start", () => {
-    resetReads();
+    reads.reset();
     lastRequestMeta = {};
     assistantStreaming = false;
     return undefined;
   });
 
   pi.on("agent_end", () => {
-    resetReads();
+    reads.reset();
     lastRequestMeta = {};
     assistantStreaming = false;
     return undefined;
@@ -3321,7 +3375,7 @@ export function registerIncompleteResponseGuard(pi, failureLoop) {
 
   pi.on("message_end", (event, ctx) => {
     const message = event?.message;
-    if (message?.role === "user") resetReads();
+    if (message?.role === "user") reads.reset();
     if (message?.role !== "assistant") {
       return undefined;
     }
@@ -3329,24 +3383,12 @@ export function registerIncompleteResponseGuard(pi, failureLoop) {
     const requestMeta = lastRequestMeta;
     lastRequestMeta = {};
     if (failureLoop?.shouldStopRepeatedTurn(message)) {
-      return failTurn(
-        message,
-        "[Linger loop guard] Stopped because the model kept requesting the same blocked tool calls without making progress.",
-      );
+      return failTurn(message, REPEAT_LOOP_STOP_ERROR);
     }
-    if (message.stopReason !== "length") {
-      pendingRead = nextCharacterRead(message, lastRead);
-      lastRead = undefined;
-      if (pendingRead?.count > REPEAT_LOOP_BLOCK_THRESHOLD) {
-        pendingRead = undefined;
-        return failTurn(
-          message,
-          "[Linger loop guard] Stopped a scan that kept reading one character per call. Read a range in one call.",
-        );
-      }
-      return undefined;
+    if (reads.shouldStop(message)) {
+      return failTurn(message, CHARACTER_SCAN_STOP_ERROR);
     }
-    resetReads();
+    if (message.stopReason !== "length") return undefined;
     const lengthContext = {
       requestMaxTokens: requestMeta.requestMaxTokens,
       modelMaxTokens:
@@ -3428,9 +3470,12 @@ export function registerThinkingBudgetGears(pi, opts = {}) {
 // because a resident Pi process may serve a reviewed Run after an unreviewed
 // one. A call a shell guard refuses never reaches review, and a refused call is
 // neither run nor rewritten.
-export default async function managedExtension(pi) {
-  registerWindowsPowerShellTool(pi);
-  registerWindowsBashTool(pi);
+export default async function managedExtension(
+  pi,
+  { platform = process.platform } = {},
+) {
+  registerWindowsPowerShellTool(pi, { platform });
+  registerWindowsBashTool(pi, { platform });
   const strataPinConfig = parseStrataPinConfig(strataPinEnvRaw);
   registerProviderRequestTelemetry(pi);
   registerKvCacheTelemetry(pi, { strataPinActive: Boolean(strataPinConfig) });
@@ -3446,7 +3491,7 @@ export default async function managedExtension(pi) {
   let cachedPowerShell51;
   const isPowerShell51 = () => {
     if (cachedPowerShell51 === undefined) {
-      cachedPowerShell51 = isWindowsPowerShell51();
+      cachedPowerShell51 = isWindowsPowerShell51({ platform });
     }
     return cachedPowerShell51;
   };
@@ -3457,6 +3502,7 @@ export default async function managedExtension(pi) {
     const blocked =
       (await refuseRewrittenShellText(event, shellTextHook, {
         isPowerShell51,
+        platform,
       })) ??
       failureLoop.beforeToolCall(event) ??
       (await reviewToolCall(event, ctx.ui, ctx.signal));

@@ -513,7 +513,13 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   reports a downloaded TTS model (the selected one, when a model is selected),
   enabling Cascaded Live (`cascaded_live_supported`) only for ready local TTS
   while keeping sessions without an eligible online target free of reply tracks
-  or model warmups. Archive transcript
+  or model warmups. After creating a Web Meeting session, TeamHub sends a
+  best-effort local speech `load` to the resolved Computer in parallel with
+  the publisher's LiveKit connection. A loading model or a recent loaded
+  snapshot suppresses the hint. This short-lived voice action must start
+  immediately and expires in five seconds, so it runs outside the job queue
+  and is never retried. Recording never waits for it. The normal track ASR
+  warm-up remains authoritative. Archive transcript
   recovery routes `provider: "local"` sessions back to local ASR (via Node
   Services `/internal/v1/voice/local-asr/transcribe` or `VOICE_LOCAL_ASR_URL`,
   serially on 25 s non-overlapping quiet-cut blocks without requiring a Soniox
@@ -639,6 +645,10 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `Gateway.SetRelays`; unchanged links stay up. `TEAMHUB_MOBILE_RELAY_URL` set
   empty keeps no Relay link. docs/mobile.md and docs/adr/0005 describe the
   protocol.
+- Session retention detaches expired or revoked device Sessions before deleting
+  unreferenced Sessions. It skips locked phones until a later sweep. Approval and
+  removal belong to the phone key. Only approved, non-removed phones can obtain
+  a replacement Session on resume.
 - Permission cards store the owner selected from the Computer's status before
   creation. Embedded Computer Use cards target Linger. Cards settle on grants
   for their stored subject. The request response returns the permission groups

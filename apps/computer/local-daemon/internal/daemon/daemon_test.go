@@ -403,6 +403,58 @@ func TestDaemonDoesNotReportCancelledWhenProviderCleanupIsUnconfirmed(t *testing
 	testDaemonDrainCleanup(t, true)
 }
 
+func TestPiOperationCancelCause(t *testing.T) {
+	for _, reason := range []string{"user_stop", schedulerYield, "cancelled"} {
+		t.Run(reason, func(t *testing.T) {
+			start := daemonOperationStart("stop-pi", "agent-1")
+			start.RuntimeType = "pi"
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			d := &Daemon{activeOperations: map[string]*activeOperation{
+				start.OperationID: {identity: operationIdentity(start), ctx: ctx, cancel: cancel},
+			}}
+			stop := operationCancelCommand(start)
+			stop.Payload = mustJSON(map[string]string{"reason": reason})
+			backend := callbackBackend{execute: func(runCtx context.Context, _ string, _ native.RunSpec) (*native.Run, error) {
+				if err := d.handleOperationCancel(stop); err != nil {
+					return nil, err
+				}
+				cause := context.Cause(runCtx)
+				if !errors.Is(cause, context.Canceled) {
+					t.Errorf("native cancellation cause %v must match context.Canceled", cause)
+				}
+				parked := errors.Is(cause, native.ErrUserStop)
+				if parked != (reason == "user_stop") {
+					t.Errorf("cause %v matched ErrUserStop = %t for %q", cause, parked, reason)
+				}
+				events := make(chan native.Event)
+				close(events)
+				outcomes := make(chan native.Outcome, 1)
+				outcomes <- native.Outcome{Status: "cancelled", Parked: parked, ExitConfirmed: !parked}
+				close(outcomes)
+				return &native.Run{Events: events, Outcome: outcomes}, nil
+			}}
+			executor := provider.Executor{
+				RuntimeHomeRoot: t.TempDir(),
+				NewBackend:      func(string, native.Profile) (native.Runtime, error) { return backend, nil },
+			}
+			execution, err := executor.Start(ctx, provider.OperationSpec{
+				OperationKind: "run.start", Provider: "pi", ExecutablePath: "/bin/pi",
+				WorkingDirectory: t.TempDir(), TaskID: start.OperationID,
+				TenantID: start.TenantID, OwnerActorID: "owner-1", AgentID: start.AgentID, ScopeID: start.ExecutionContextKey,
+				Environment: map[string]string{"PI_CODING_AGENT_DIR": t.TempDir()},
+			}, func(context.Context, protocol.Event) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := <-execution.Result
+			if result.Status != "cancelled" || !result.CleanupConfirmed || result.CleanupUnconfirmed || result.PreparedParked {
+				t.Fatalf("unexpected cancellation result: %+v", result)
+			}
+		})
+	}
+}
+
 func TestSchedulerYieldRequiresConfirmedCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		name, runtime, requestReason string
@@ -436,8 +488,8 @@ func TestSchedulerYieldRequiresConfirmedCleanup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			_, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
 			d.activeOperations[start.OperationID] = &activeOperation{identity: operationIdentity(start), cancel: cancel}
 			if tc.requestReason != "" {
 				stop := operationCancelCommand(start)
