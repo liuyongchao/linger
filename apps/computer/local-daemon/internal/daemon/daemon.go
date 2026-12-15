@@ -293,6 +293,7 @@ type Daemon struct {
 	modelInvokeMu      sync.Mutex
 	modelInvokes       map[string]*modelInvoke
 	localModels        LocalModelLibrary
+	piSessionCache     piSessionCache
 	localModelsKit     LocalModelsKitUpdater
 	localSpeech        LocalSpeechLibrary
 	localTts           LocalTtsLibrary
@@ -379,7 +380,7 @@ type Daemon struct {
 type activeOperation struct {
 	identity          OperationIdentity
 	ctx               context.Context
-	cancel            context.CancelFunc
+	cancel            context.CancelCauseFunc
 	execution         *provider.Execution
 	reason            string
 	mcpProxies        *mcpproxy.Set
@@ -713,7 +714,7 @@ func (d *Daemon) Drain() {
 		if active.reason == "" {
 			active.reason = "Local Computer Daemon is shutting down"
 		}
-		active.cancel()
+		active.cancel(nil)
 	}
 	d.activeMu.Unlock()
 	d.admissionMu.Unlock()

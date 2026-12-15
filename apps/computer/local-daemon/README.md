@@ -197,7 +197,10 @@ the active Codex custom provider's `base_url`, else Codex's `chatgpt.com` and
 them; Claude's `ANTHROPIC_BASE_URL`, else `api.anthropic.com`; for Pi, the base
 URL of the custom provider in `models.json` that its default model is on. The
 call is unavailable only when none of them, nor the proxy `HTTPS_PROXY`,
-`HTTP_PROXY` and `NO_PROXY` choose for each, accepts a TCP connection. For Pi,
+`HTTP_PROXY` and `NO_PROXY` choose for each, accepts a TCP connection.
+Desktop's authenticated loopback proxy requires a successful CONNECT to
+the model host. The check sends no model request and runs only after a
+failed or timed-out call. For Pi,
 `modelNetworkUnavailable` branches on the requested model prefix first: a local
 library model (`localmodels-lib-*`, or legacy `localmodels/` /
 `localmodels-library/`) needs nothing, while a BYOK model (`localmodels-byok/*`)
@@ -326,6 +329,28 @@ before a Run, the downloaded model that Run's Agent names.
   that Run the same error, but a Run whose own budget ran out does not. A
   model that is not in the library, or a status read that fails, lets the
   Run start as before.
+- Cold Pi resumes. The Daemon tracks sessions from their first successful
+  turn start or completion on a loaded local library model. Restarting
+  the Daemon or reloading the model clears that knowledge. A Task resuming
+  after a yield skips rotation because the Agent Service cannot retry it in
+  a fresh session. For other unknown sessions the Daemon checks for saved
+  PolyStrata, llama.cpp, or Splash conversations for that model, including
+  `caches/<id>-<quant>` when the plan specifies quantization. Any saved
+  conversation skips rotation. Configured roots can live under symlinked
+  directories. Symlinks and static prompt pins below those roots do not count.
+  With no cache, the Daemon counts Pi's effective system prompt once, including
+  the assembled instructions and, when applicable, the compact skill index
+  read from `.agents/skills`. Transcript system messages count only when that
+  prompt is empty. The estimate also includes the incoming message and Pi's
+  active context after edits, with the latest compaction summary, any turns
+  it kept, and 1,200 tokens per image. These local reads happen outside the
+  admission lock and add no network requests. Unverifiable sessions follow
+  normal Pi resume handling. If a validated prompt exceeds 6,144 tokens, the
+  Daemon returns `context_too_long` before Pi starts and the Agent Service
+  retries with recent messages in a fresh session. For ten minutes the
+  Daemon can match that previous session once and instruct
+  Pi to check recent history and only the relevant tail of any exported
+  transcript before acting. Other recovery hints stay unchanged.
 - Installer lock. A quit starts the installer's stop after the app is gone;
   it cancels and unloads the library's models while holding the installer's
   local-models lock, `operation.sqlite` beside the tool's state directory
@@ -382,6 +407,11 @@ before a Run, the downloaded model that Run's Agent names.
   nor undoes the `ready`; its retain rules treat a Pi published `ready` this way like a natively ready one, so a probe that times out during a load does not report it failed. A remembered entry the catalog schema would refuse is dropped, never sent. A status read whose set of such models differs
   from the last one, including the first read that finds any and the first
   after a failed read, asks for discovery again.
+- Desktop routing. The daemon applies `LINGER_RUNTIME_HTTPS_PROXY` and
+  `LINGER_RUNTIME_HTTP_PROXY` only to Runtime environments and their
+  reachability checks. Its own HTTP clients keep their destination checks
+  on direct connections. Detached jobs and managed services keep the host
+  proxy settings, so they can continue after the daemon's relay closes.
 - Jobs. A download or load runs in its own process group and writes its event
   lines to a file under `state/local-models/jobs`, which the Daemon tails, so
   a Daemon restart neither signals the job nor breaks its output. `cancel` is
@@ -465,17 +495,25 @@ before a Run, the downloaded model that Run's Agent names.
   configured concurrency skip generation probing.
   After a PolyStrata model (`engine` `"polystrata"` or `"strata"`) reaches
   `loaded` and any concurrency probe completes, the Daemon runs an asynchronous
-  prefix warm-up: it fetches `GET <contentURL>/static-prefixes/v1`, opens a
-  temporary schema-only `computer` MCP server when computer UI tools are
-  enabled, and runs one-shot `--no-session` Pi turns with `LINGER_PI_STRATA_PIN`
-  to prefill and pin RAM-resident KV prefixes (`linger-meta` and
-  `linger-alter-ego`, selecting minimal, compact, or full instructions from the
-  model's effective `effective_posture.context_tokens` when loaded; roughly 0.5 GiB of host RAM per pinned prefix on typical
-  4B-9B models). Warm-up leaves the model's snapshot `state` as `loaded`, skips
-  non-PolyStrata engines, defers cleanly when runtime prerequisites
-  (`contentURL` or Pi installation) are not ready yet, and marks completed, HTTP
-  404 (unsupported), or failed warm-ups as settled so a failed attempt does not
-  retry until the model unloads and reloads.
+  prefix warm-up: it fetches `GET <contentURL>/static-prefixes/v1`, queries
+  loopback `GET /v1/status` (with `GET /props` fallback) for PolyStrata's
+  `reasoning_effort.effort_position`, opens a temporary schema-only `computer`
+  MCP server when computer UI tools are enabled, and runs one-shot
+  `--no-session` Pi turns with `LINGER_PI_STRATA_PIN` to prefill and pin
+  RAM-resident (`resident: "ram"`) KV prefixes for the default effort
+  (`linger-meta` and `linger-alter-ego`, selecting minimal, compact, or full
+  instructions from the model's effective `effective_posture.context_tokens`).
+  When PolyStrata reports `effort_position == "start"`, the Daemon then warms
+  each remaining supported non-default effort at low priority (yielding whenever
+  active user leases hold the model) as SSD-only lazy pins (`resident: "disk"`,
+  named `linger-meta-<effort>` and `linger-alter-ego-<effort>`) so non-default
+  effort sessions hit SSD cache on demand without growing resident RAM. When
+  `effort_position != "start"` or an older server omits the field, only the
+  single default RAM pair is warmed. Warm-up leaves the model's snapshot
+  `state` as `loaded`, skips non-PolyStrata engines, defers cleanly when runtime
+  prerequisites (`contentURL` or Pi installation) are not ready yet, and marks
+  completed, HTTP 404 (unsupported), or failed warm-ups as settled so a failed
+  attempt does not retry until the model unloads and reloads.
   Elastic admission metadata (`minimum_memory_bytes`, `degraded`,
   `requested_posture`, `effective_posture`, `degradation_reason`,
   `memory_pressure_warning`, `oom_retries`, `forced` on `LocalModel`, plus
@@ -664,7 +702,15 @@ records cleanly identify loaded models (or prove none are loaded).
   enable it for both `supported_streaming` and `supported_buffered`; streaming
   `stream_deltas: true` calls requesting `reasoning_effort: "none"` on probed
   `reasoning_effort_none` BYOK endpoints promote to `"low"` so compact reasoning
-  stays in `reasoning_content` instead of leaking into spoken content), lists
+  stays in `reasoning_content`. For this promotion the daemon also sends
+  `reasoning_budget_tokens: 16` when a private endpoint accepted that budget
+  with a streaming native schema. If the budget probe times out or the endpoint
+  rejects it, the daemon retries with `reasoning_effort: "none"` and no budget.
+  Each probe has up to six seconds within the caller's deadline. After a timeout,
+  a successful streaming fallback enables native schemas while the daemon retries
+  the budget check in the background with exponential backoff. An explicit rejection
+  ends the budget check. The probe verifies acceptance and streaming.
+  The endpoint controls enforcement), lists
   `<baseUrl><path>/models` (`models`), and persists
   `<state>/byok.json` via `privatefs`. Standard OpenAI Chat Completions,
   OpenAI Responses, and Anthropic Messages (`/v1/messages`) endpoints wire
@@ -680,7 +726,8 @@ records cleanly identify loaded models (or prove none are loaded).
   migrates Pi to `<state>/pi-home/.pi/agent`, performs one-time `/props`
   thinking-control and `response_format: json_schema` backfills for legacy
   private `openai-chat` `byok.json` files missing `thinking_control` or
-  `native_json_schema`, and starts the custom-path proxy
+  `native_json_schema`, checks older streaming schema results for budget
+  support on eligible private endpoints, and starts the custom-path proxy
   if the saved BYOK endpoint requires path rewriting.
 - **Local mode**: unified on bundled Pi (`runtime: "pi"`), sharing
   `<state>/pi-home/.pi/agent` synchronized directly from `localmodels
@@ -794,7 +841,10 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
 `$(...)`, and the positional parameters of a shell function pass.
 
 - Claude checks it in its tool policy, on both the PreToolUse hook and
-  `can_use_tool`.
+  `can_use_tool`. On Windows, Claude's tool policy also refuses Git Bash `find`
+  invocations targeting `/` or `/proc` (`permission.WindowsGitBashRootFind`)
+  before execution or permission review so they cannot hang in MSYS2's
+  `/proc/registry`.
 - Codex runs `linger-computer-daemon shell-text-hook` as a
   PreToolUse hook for every shell command. Codex on Windows runs PowerShell,
   so it gets no hook.
@@ -811,13 +861,18 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   is available and the connected Agent Service advertises `windows_git_bash` in
   `runner.welcome.service_features`, Pi exposes both `bash` (with `pipefail`,
   explicit `shellPath` via `LINGER_PI_GIT_BASH_PATH`, `MSYS_NO_PATHCONV=1`,
-  `MSYS2_ARG_CONV_EXCL=*`, UTF-8 locale defaults, and `teamhub` → `teamhub.exe`
-  dispatch) and `powershell` (overridden to set UTF-8 `$OutputEncoding` and
-  console encodings); on bash-less hosts or older Agent Services, Windows Pi
-  falls back to `powershell` only (skipping `pipefail`). Windows Pi also passes
-  `LINGER_PI_SHELL_TEXT_HOOK` so the extension invokes
-  `linger-computer-daemon shell-text-hook` for both `bash` and `powershell`
-  calls (`powershell` passes `tool_name: "powershell"` and `powershell_51` for
+  `MSYS2_ARG_CONV_EXCL=*`, UTF-8 locale defaults, a 120-second default timeout,
+  and `teamhub` → `teamhub.exe` dispatch) and `powershell` (overridden to set
+  UTF-8 `$OutputEncoding` and console encodings); on bash-less hosts or older
+  Agent Services, Windows Pi falls back to `powershell` only (skipping
+  `pipefail`). Windows Pi also passes `LINGER_PI_SHELL_TEXT_HOOK` so the
+  extension invokes `linger-computer-daemon shell-text-hook` in
+  `pi.on("tool_call")` before permission review and `pipefail` for both `bash`
+  (fast-pathed on `teamhub` with `$`/backticks or `find`/`find.exe` with `/` or
+  `\`, refusing root/`/proc` `find` searches via
+  `permission.WindowsGitBashRootFind` so they never traverse MSYS2's
+  `/proc/registry`) and `powershell` calls (`powershell` passes
+  `tool_name: "powershell"` and `powershell_51` for
   `teamhub` commands containing `"`, `<<`, or `$`), refusing
   POSIX heredocs (`<<'EOF'`), unescaped numeric dollar amounts (`$6` in
   `"$6.4M"`), and bash-escaped `\$` in double quotes, double-quoted
@@ -1010,19 +1065,50 @@ sign-in is absent and `GEMINI_API_KEY` or `GOOGLE_API_KEY` is present).
   turns never park and confirm process-tree exit.
 - Idle session compaction (`session_compact`, Computer 0.66.0 or later) takes a
   parked Antigravity process (never an unadopted pre-start), rejects every
-  `session/request_permission` (and denies `run_command` via `PreToolUse` on
-  POSIX) during the compaction turn, submits `/compact <instructions>` over ACP
+  `session/request_permission` and every matched `PreToolUse` call during
+  compaction (file changes on all platforms and `run_command` on POSIX),
+  submits `/compact <instructions>` over ACP
   while its `mcpFront` stays unbound, and verifies compaction deterministically
   from `CHECKPOINT` entries appended to the session's JSONL transcript via
   symlink-safe `runtimehistory` openers (never from model prose). It records the
   first positive `usage_update` `used` value as `pre_tokens`, parks the process
   back only when the turn ends cleanly with no open tool calls and a valid
   release fence, and otherwise retires the process before returning.
+- With managed hooks, Antigravity is instructed to prefer workspace-relative
+  paths for native writes and edits. The `PreToolUse` hook resolves local
+  relative paths against the Run's working directory and overwrites only
+  the path arguments. The native tool performs
+  permission checks and writes the file. Without managed hooks, agy requires
+  an absolute path.
+- Writes and native edits reject blank paths, relative parent escapes and
+  targets under `context-views` outside the current `workspace`. Both the
+  original and cleaned paths are checked before creation, including links
+  after parent components, Windows junctions and dangling file links.
+  External paths and shared Task links retain their usual permission checks.
+  ACP permission requests repeat the check for edits, deletes and moves,
+  including move destinations and `locations`, even without a tool name.
+  An ACP file change without an identifiable path is denied. The log records
+  the input key count and whether locations were supplied. ACP cannot rewrite
+  arguments.
+- The hook subprocess accepts a tool request up to the 32 MiB protocol frame
+  limit. For file changes it forwards only path arguments and hook metadata
+  within the 1 MiB loopback limit. File matchers deny malformed, oversized,
+  unmatched or undeliverable requests. Shell hooks retain their explicit
+  allow fallback on forwarding errors.
+- Native subagents have separate conversation IDs. Only their file checks
+  may fall back to the active turn of the same ACP process, identified by
+  a per-process value inherited by the hook command. A supplied
+  `rootConversationId` must match the active session. Relative child paths
+  use the child's existing `cwd` after resolving directory aliases and links
+  in both `cwd` and the primary `workspacePaths` entry. If the resolved
+  directory is missing or outside that workspace, the child must use an
+  absolute path.
+  Unregistering the turn removes this route. Steering and Stop require the
+  original session ID.
 - Managed Antigravity hooks (`--add-dir`) canonicalize their temp directory path
-  via symlink resolution and keep the loopback callback URL unquoted on Windows
-  (wrapping the full command in outer quotes only when the Daemon executable
-  path contains `cmd /c` special characters `&<>()@^|`) so `cmd /c` preserves
-  quotes around the executable path.
+  via symlink resolution. File and shell callbacks use a single `?tool=`
+  parameter to avoid shell separators on Windows. Older `?event=PreToolUse`
+  URLs remain supported. A file matcher rejects conflicting event names.
 - Legacy `agy` installations that lack `session/list` or `session/resume`
   report `not_eligible` on `provider.prepare` and fall back to a one-shot
   process per Operation using `session/load` (dropping replayed history). An id
@@ -1070,10 +1156,10 @@ sign-in is absent and `GEMINI_API_KEY` or `GOOGLE_API_KEY` is present).
   `failure.detail` when the Agent Service announces `runtime_failure_detail`.
 - Managed Antigravity hooks (`PreInvocation`, `PreToolUse`, and `Stop`) bridge
   back to the Daemon over a loopback endpoint (`AntigravityHookTimeout` = 15s).
-  Resident `hooks.json` scopes `PreToolUse` to `"matcher": "run_command"` on
-  POSIX (enforcing `ShellTextHook` during normal turns and denying `run_command`
-  during compaction) and omits resident `PreToolUse` on Windows where
-  `ShellTextHook` is inactive. On an idle `Stop` (`fullyIdle` true/omitted, no
+  Resident `hooks.json` matches `write_file`, `write_to_file`, `edit_file`,
+  `replace_file_content` and `multi_replace_file_content` on all platforms.
+  POSIX also matches `run_command` for `ShellTextHook`. On an idle `Stop`
+  (`fullyIdle` true/omitted, no
   error, and normal `NO_TOOL_CALL` termination), the turn invokes `StopHook`
   and answers `{"decision":"continue","reason":...}` on block, guarding against
   repeat blocking via `continuationActive || executionNum > 0 || stopHookBlocked`.
@@ -1328,9 +1414,13 @@ no verified overlay/floating panel sits above the target window. `observe({scree
 both the accessibility tree and screenshot; once a complete unfiltered window
 tree has been delivered to the model, subsequent unfiltered `observe()` calls
 automatically pass `since: "latest"` across turns (pass `{full: true}` to force
-a full tree). Returning an
-observation object (`return v;`) emits `v.text` verbatim ahead of the summary
-JSON and strips duplicate text copies from `value.content`. Call
+a full tree read, or `{full: true, compact: false}` / `v.full()` for an
+uncompacted full tree). Under the default `mask`
+feature, returning an observation object (`return v;`) or single-action result
+emits a slimmed keyframe or incremental wire delta ahead of the summary JSON
+(refreshing a full keyframe on the 8th consecutive delta/no-change — after 7
+delivered deltas — or after baseline masking) while keeping the full merged tree in guest `v.text` and
+stripping duplicate text copies from `value.content`. Call
 `view.click(role, name)` on that observation and use its returned view for
 the next step. A newer driver call in the same namespace expires the previous
 observation. In a browser, `view.fill(fields)` resolves

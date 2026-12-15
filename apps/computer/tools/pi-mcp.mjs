@@ -7,6 +7,7 @@ import {
   extractUiExecObservationMeta,
   isPlainRecord,
   positiveInt,
+  stripLeadingUiInvalidateBaselinesDirectives,
 } from "./pi-ui-obs-meta.mjs";
 import { buildZeroLlmUiCompaction as buildZeroLlmUiCompactionImpl } from "./pi-ui-compaction.mjs";
 import { registerUiObservationMasking as registerUiObservationMaskingImpl } from "./pi-ui-masking.mjs";
@@ -186,10 +187,12 @@ export function applyWindowsBashEnv(env) {
 export const WINDOWS_BASH_PREFIX =
   'if command -v teamhub.exe >/dev/null 2>&1; then teamhub() { command teamhub.exe "$@"; }; export -f teamhub; fi';
 
+const DEFAULT_WINDOWS_BASH_TIMEOUT_SEC = 120;
+
 // Overrides Pi's built-in bash tool on Windows so Git Bash runs with MSYS2
 // path conversion disabled, UTF-8 locale defaults, explicit shellPath (preventing
-// WSL System32\bash.exe hijacking), and direct teamhub.exe dispatch. Pi activates
-// the tool only when --tools allows "bash".
+// WSL System32\bash.exe hijacking), direct teamhub.exe dispatch, and a default
+// 120-second timeout. Pi activates the tool only when --tools allows "bash".
 export function registerWindowsBashTool(
   pi,
   {
@@ -211,17 +214,24 @@ export function registerWindowsBashTool(
     typeof shellPath === "string" && shellPath.trim()
       ? shellPath.trim()
       : undefined;
-  pi.registerTool(
-    createToolDefinition(cwd, {
-      commandPrefix: WINDOWS_BASH_PREFIX,
-      ...(resolvedShellPath ? { shellPath: resolvedShellPath } : {}),
-      ...(operations ? { operations } : {}),
-      spawnHook: (context) => ({
-        ...context,
-        env: applyWindowsBashEnv(context.env),
-      }),
+  const tool = createToolDefinition(cwd, {
+    commandPrefix: WINDOWS_BASH_PREFIX,
+    ...(resolvedShellPath ? { shellPath: resolvedShellPath } : {}),
+    ...(operations ? { operations } : {}),
+    spawnHook: (context) => ({
+      ...context,
+      env: applyWindowsBashEnv(context.env),
     }),
-  );
+  });
+  pi.registerTool({
+    ...tool,
+    async execute(toolCallId, params, ...rest) {
+      if (params?.timeout == null) {
+        params = { ...params, timeout: DEFAULT_WINDOWS_BASH_TIMEOUT_SEC };
+      }
+      return tool.execute(toolCallId, params, ...rest);
+    },
+  });
   return true;
 }
 
@@ -333,6 +343,7 @@ export function applyOrderedActiveTools(pi, next) {
 
 const TEAMHUB_PROGRAM_PATTERN = /\bteamhub(?:\.(?:exe|cmd))?\b/iu;
 const TEAMHUB_SUBCOMMAND_PATTERN = /^[a-z][a-z0-9-]*$/u;
+const WINDOWS_FIND_PROGRAM_PATTERN = /\bfind(?:\.exe)?\b/iu;
 
 /**
  * Reports whether Pi's Windows powershell tool resolves to Windows PowerShell
@@ -358,16 +369,15 @@ export function isWindowsPowerShell51({
 }
 
 /**
- * Refuses a bash or powershell call whose TeamHub text the shell would corrupt,
- * by invoking the Daemon's shell-text-hook. Fast-paths skip the hook (and
- * PowerShell 5.1 detection) unless the command names teamhub and contains
- * characters that the target shell can corrupt. A hook that cannot run lets
- * the call proceed.
+ * Refuses a bash or powershell call that the Daemon's shell-text-hook rejects
+ * (corrupted TeamHub text, or on Windows a Git Bash root/proc find search).
+ * Fast-paths skip the hook (and PowerShell 5.1 detection) unless the command
+ * matches a guarded pattern. A hook that cannot run lets the call proceed.
  */
 export async function refuseRewrittenShellText(
   event,
   hook = shellTextHook,
-  { isPowerShell51 } = {},
+  { isPowerShell51, platform = process.platform } = {},
 ) {
   const command = event?.input?.command;
   if (!hook || typeof command !== "string") {
@@ -375,7 +385,13 @@ export async function refuseRewrittenShellText(
   }
   let payload;
   if (event.toolName === "bash") {
-    if (!TEAMHUB_PROGRAM_PATTERN.test(command) || !/[$`]/u.test(command)) {
+    const checkTeamHub =
+      TEAMHUB_PROGRAM_PATTERN.test(command) && /[$`]/u.test(command);
+    const checkWindowsRootFind =
+      platform === "win32" &&
+      WINDOWS_FIND_PROGRAM_PATTERN.test(command) &&
+      /[\\/]/u.test(command);
+    if (!checkTeamHub && !checkWindowsRootFind) {
       return undefined;
     }
     payload = { tool_name: "bash", tool_input: { command } };
@@ -591,7 +607,10 @@ function isPureUiHelpCall(input) {
 }
 
 function uiExecCodeSignature(input) {
-  const code = typeof input?.code === "string" ? input.code.trim() : "";
+  const code =
+    typeof input?.code === "string"
+      ? stripLeadingUiInvalidateBaselinesDirectives(input.code).trim()
+      : "";
   return `mcp__computer__ui_exec:code:${code}`;
 }
 
@@ -1287,7 +1306,7 @@ export function parseStrataPinConfig(raw) {
     throw new Error("Invalid strata_pin.prefill_only");
   }
   const resident = parsed.resident ?? "ram";
-  if (resident !== "ram" && resident !== "spill") {
+  if (resident !== "ram" && resident !== "disk") {
     throw new Error("Invalid strata_pin.resident");
   }
   if (
@@ -3347,25 +3366,29 @@ export function registerThinkingBudgetGears(pi, opts = {}) {
 // because a resident Pi process may serve a reviewed Run after an unreviewed
 // one. A call a shell guard refuses never reaches review, and a refused call is
 // neither run nor rewritten.
-export default async function managedExtension(pi) {
-  registerWindowsPowerShellTool(pi);
-  registerWindowsBashTool(pi);
+export default async function managedExtension(
+  pi,
+  { platform = process.platform } = {},
+) {
+  registerWindowsPowerShellTool(pi, { platform });
+  registerWindowsBashTool(pi, { platform });
   const strataPinConfig = parseStrataPinConfig(strataPinEnvRaw);
   registerProviderRequestTelemetry(pi);
   registerKvCacheTelemetry(pi, { strataPinActive: Boolean(strataPinConfig) });
   registerCompactionGuard(pi);
   const failureLoop = createFailureLoopTracker();
+  const uiMaskHooks = {};
   if (strataPinConfig) {
     registerStrataPinHooks(pi, strataPinConfig);
   } else {
     registerIncompleteResponseGuard(pi, failureLoop);
-    registerUiObservationMasking(pi);
+    registerUiObservationMasking(pi, { hookOut: uiMaskHooks });
     registerThinkingBudgetGears(pi);
   }
   let cachedPowerShell51;
   const isPowerShell51 = () => {
     if (cachedPowerShell51 === undefined) {
-      cachedPowerShell51 = isWindowsPowerShell51();
+      cachedPowerShell51 = isWindowsPowerShell51({ platform });
     }
     return cachedPowerShell51;
   };
@@ -3376,11 +3399,13 @@ export default async function managedExtension(pi) {
     const blocked =
       (await refuseRewrittenShellText(event, shellTextHook, {
         isPowerShell51,
+        platform,
       })) ??
       failureLoop.beforeToolCall(event) ??
       (await reviewToolCall(event, ctx.ui, ctx.signal));
     if (blocked) return blocked;
     enablePipefail(event);
+    uiMaskHooks.onToolCall?.(event);
     return undefined;
   });
   pi.on("tool_result", (event) => failureLoop.onToolResult(event));

@@ -36,6 +36,10 @@ const UI_OBS_ESCALATIONS = new Set([
   "use_different_tool",
 ]);
 const UI_OBS_MAX_RECEIPTS = 6;
+const UI_OBS_WINDOW_KEY_PATTERN = /^\d+:\d+$/u;
+const UI_OBS_SNAPSHOT_ID_PATTERN = /^s[0-9a-f]{1,32}$/u;
+const UI_OBS_WINDOW_KINDS = new Set(["full", "delta", "partial"]);
+const UI_OBS_MAX_WINDOWS = 8;
 
 export function isPlainRecord(value) {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
@@ -57,6 +61,49 @@ export function finiteNonNegative(value) {
 
 export function isUiExecToolName(toolName) {
   return toolName === "mcp__computer__ui_exec" || toolName === "ui_exec";
+}
+
+const UI_INVALIDATE_BASELINES_LEADING_DIRECTIVES_RE =
+  /^(?:[ \t]*\/\*\s*__linger_invalidate_baselines__:[\s\S]*?\*\/[ \t]*(?:\r?\n)?)+/u;
+
+export function stripLeadingUiInvalidateBaselinesDirectives(code) {
+  if (typeof code !== "string" || code.length === 0) {
+    return "";
+  }
+  return code.replace(UI_INVALIDATE_BASELINES_LEADING_DIRECTIVES_RE, "");
+}
+
+export function isLocalManagedModel(model) {
+  const provider =
+    typeof model?.provider === "string"
+      ? model.provider.trim().toLowerCase()
+      : "";
+  const id = typeof model?.id === "string" ? model.id.trim().toLowerCase() : "";
+  // Cloud BYOK providers (OpenAI, Anthropic, etc.) are registered under
+  // "localmodels-byok" (or legacy "localmodels/localmodels-byok") and neither
+  // share the bounded local KV cache pool nor accept local reasoning budgets.
+  if (
+    provider === "localmodels-byok" ||
+    provider.startsWith("localmodels-byok-") ||
+    id === "localmodels-byok" ||
+    id.startsWith("localmodels-byok/") ||
+    id.endsWith("/localmodels-byok")
+  ) {
+    return false;
+  }
+  return (
+    provider === "localmodels" ||
+    provider.startsWith("localmodels-") ||
+    provider === "polystrata" ||
+    provider.startsWith("polystrata-") ||
+    provider === "strata" ||
+    provider.startsWith("strata-") ||
+    provider === "mlx" ||
+    provider.startsWith("mlx-") ||
+    provider === "llama.cpp" ||
+    provider === "llamacpp" ||
+    provider === "llama-cpp"
+  );
 }
 
 export function estimateContentCharsAndImages(content) {
@@ -153,7 +200,52 @@ function emptyUiSummaryFields() {
     hasUnknownActions: false,
     stateLedger: null,
     appHint: null,
+    windowObs: null,
   };
+}
+
+function normalizeWindowObsList(rawList, { fromPersisted = false } = {}) {
+  if (!Array.isArray(rawList)) {
+    return null;
+  }
+  const byKey = new Map();
+  const orderedKeys = [];
+  for (const item of rawList) {
+    if (!isPlainRecord(item)) {
+      continue;
+    }
+    const rawWindowKey = fromPersisted ? item.windowKey : item.window_key;
+    const rawSnap = fromPersisted ? item.snapshotId : item.snapshot_id;
+    const rawBase = fromPersisted ? item.baselineId : item.baseline_id;
+    const rawKind = item.kind;
+    if (
+      typeof rawWindowKey !== "string" ||
+      !UI_OBS_WINDOW_KEY_PATTERN.test(rawWindowKey) ||
+      typeof rawSnap !== "string" ||
+      !UI_OBS_SNAPSHOT_ID_PATTERN.test(rawSnap) ||
+      typeof rawKind !== "string" ||
+      !UI_OBS_WINDOW_KINDS.has(rawKind)
+    ) {
+      continue;
+    }
+    const baselineId =
+      typeof rawBase === "string" && UI_OBS_SNAPSHOT_ID_PATTERN.test(rawBase)
+        ? rawBase
+        : null;
+    if (!byKey.has(rawWindowKey)) {
+      if (orderedKeys.length >= UI_OBS_MAX_WINDOWS) {
+        continue;
+      }
+      orderedKeys.push(rawWindowKey);
+    }
+    byKey.set(rawWindowKey, {
+      windowKey: rawWindowKey,
+      snapshotId: rawSnap,
+      baselineId,
+      kind: rawKind,
+    });
+  }
+  return orderedKeys.map((k) => byKey.get(k));
 }
 
 function normalizeReceiptList(rawReceipts) {
@@ -282,6 +374,10 @@ export function normalizeAllowlistedUiSummary(
       : Array.isArray(raw.unknown_actions) && raw.unknown_actions.length > 0) ||
     errorCode === "COMPUTER_ACTION_UNKNOWN" ||
     sawUnknown;
+  const windowObs = normalizeWindowObsList(
+    fromPersisted ? raw.windowObs : raw.window_obs,
+    { fromPersisted },
+  );
 
   return {
     summaryParsed: true,
@@ -295,7 +391,87 @@ export function normalizeAllowlistedUiSummary(
     hasUnknownActions,
     stateLedger,
     appHint,
+    windowObs,
   };
+}
+
+const UI_OBS_WINDOW_HEADER_RE =
+  /^window_id=(\d+)\s+pid=(\d+)\b[^\n]*\bsnapshot_id=(s[0-9a-f]{1,32})\b/;
+const UI_OBS_FIRST_ROW_RE = /^\s*(?:(?:[-+~]\s+)?\[\d+\]\*?\s+|-\s+[A-Za-z])/m;
+const UI_OBS_TREE_ROW_RE = /^\s*(?:-\s+)?\[\d+\]\*?\s+\S/m;
+const UI_OBS_REINDEXED_LINE0_RE = /\bsince_status=reindexed\b/;
+const UI_OBS_REINDEXED_FOOTER_RE = /^reindexed:/m;
+const UI_OBS_DELTA_RE =
+  /(?:\bsince_status=(?:diff|no_change)\b|\bno change since\s+(s[0-9a-f]{1,32})\b|^since\s+(s[0-9a-f]{1,32}):)/m;
+const UI_OBS_BASELINE_RE =
+  /(?:^since\s+(s[0-9a-f]{1,32}):|\bno change since\s+(s[0-9a-f]{1,32})\b|\bsince=(s[0-9a-f]{1,32})\b)/m;
+const UI_OBS_OMITTED_RE =
+  /(?:^-\s+Compact view:|\.\.\.\s+\(\d+\s+middle\s+\S+\s+omitted\)\s+\.\.\.|\b\d+\s+(?:more\s+)?(?:elements|controls)\s+omitted\b|\bmore controls than one read covers\b|\[truncated\b|\.\.\.\(truncated\b|\bwindow_tree_empty\b)/im;
+
+function extractWindowObsFromTextBlocks(textBlocks) {
+  if (!Array.isArray(textBlocks) || textBlocks.length === 0) {
+    return [];
+  }
+  const byKey = new Map();
+  const orderedKeys = [];
+  for (let i = 0; i < textBlocks.length; i += 1) {
+    const block = textBlocks[i];
+    if (typeof block !== "string") {
+      continue;
+    }
+    const trimmed = block.trimStart();
+    if (!trimmed.startsWith("window_id=")) {
+      continue;
+    }
+    const hdrMatch = UI_OBS_WINDOW_HEADER_RE.exec(trimmed);
+    if (!hdrMatch) {
+      continue;
+    }
+    const windowKey = `${hdrMatch[2]}:${hdrMatch[1]}`;
+    const snapshotId = hdrMatch[3];
+    const firstRowIdx = trimmed.search(UI_OBS_FIRST_ROW_RE);
+    const headerEnd = Math.min(
+      firstRowIdx >= 0 ? firstRowIdx : trimmed.length,
+      2048,
+    );
+    const firstNlIdx = trimmed.indexOf("\n");
+    const firstLine = firstNlIdx >= 0 ? trimmed.slice(0, firstNlIdx) : trimmed;
+    const headerPrefix = trimmed.slice(0, headerEnd);
+    let kind;
+    let baselineId = null;
+    if (
+      UI_OBS_REINDEXED_LINE0_RE.test(firstLine) ||
+      UI_OBS_REINDEXED_FOOTER_RE.test(trimmed)
+    ) {
+      kind = "partial";
+    } else if (UI_OBS_DELTA_RE.test(headerPrefix)) {
+      kind = "delta";
+      const bm = UI_OBS_BASELINE_RE.exec(headerPrefix);
+      if (bm) {
+        baselineId = bm[1] || bm[2] || bm[3] || null;
+      }
+    } else if (
+      UI_OBS_TREE_ROW_RE.test(trimmed) &&
+      !UI_OBS_OMITTED_RE.test(trimmed)
+    ) {
+      kind = "full";
+    } else {
+      kind = "partial";
+    }
+    if (!byKey.has(windowKey)) {
+      if (orderedKeys.length >= UI_OBS_MAX_WINDOWS) {
+        continue;
+      }
+      orderedKeys.push(windowKey);
+    }
+    byKey.set(windowKey, {
+      windowKey,
+      snapshotId,
+      baselineId,
+      kind,
+    });
+  }
+  return orderedKeys.map((k) => byKey.get(k));
 }
 
 export function extractUiExecObservationMeta(result) {
@@ -317,12 +493,18 @@ export function extractUiExecObservationMeta(result) {
         ? result.details.structuredContent
         : parseLastTextBlockSummary(textBlocks),
     );
+  const windowObs =
+    summaryFields.windowObs ?? extractWindowObsFromTextBlocks(textBlocks);
+  const lastWin = windowObs.length > 0 ? windowObs[windowObs.length - 1] : null;
   return {
     charLen,
     imageCount,
     approxTokens,
     isError,
     ...summaryFields,
+    windowObs,
+    isDelta: Boolean(lastWin && lastWin.kind === "delta"),
+    windowKey: lastWin ? lastWin.windowKey : null,
   };
 }
 

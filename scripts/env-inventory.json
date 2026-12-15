@@ -77,6 +77,7 @@
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
         "PI_CODING_AGENT_DIR",
+        "LINGER_ANTIGRAVITY_HOOK_PROCESS",
         "LINGER_ANTIGRAVITY_PATH",
         "LINGER_CLI_NODE_PATH",
         "LINGER_CLI_RELEASE_ID",
@@ -175,6 +176,8 @@
         "LINGER_LOCALMODELS_TOOL_JSON",
         "LINGER_NATIVE_DEPENDENCIES_JSON",
         "LINGER_NATIVE_VOICE_TOOLS_JSON",
+        "LINGER_RUNTIME_HTTP_PROXY",
+        "LINGER_RUNTIME_HTTPS_PROXY",
         "LINGER_SYSTEM_HTTPS_PROXY",
         "LINGER_SYSTEM_NO_PROXY",
         "LINGER_VOICE_RUNTIME_DIR",
@@ -185,12 +188,13 @@
     },
     "voice-workers": {
       "owner": "runtime",
-      "description": "Private port, internal local-ASR relay URL/token, NODE_PATH and the random per-process Bridge socket token assigned by the node-services voice supervisor to its ASR, recorder, Live and Bridge child processes; never user configuration settings.",
+      "description": "The local launcher selects idle-only job prewarming. The voice supervisor assigns the private port, local ASR relay URL and token, NODE_PATH and random per-process Bridge token. These are internal settings.",
       "names": [
         "NODE_PATH",
         "NODE_SERVICES_INTERNAL_TOKEN",
         "NODE_SERVICES_INTERNAL_URL",
         "VOICE_BRIDGE_TOKEN",
+        "VOICE_WARM_ONLY_WHEN_IDLE",
         "VOICE_WORKER_PORT"
       ]
     },

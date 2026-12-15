@@ -97,7 +97,13 @@ tool completions and the next call, until a narrative beat or Run stop.
   Structured tool input hides protocol metadata from display and copy.
   Failed, canceled, and declined steps
   show one muted outcome chip beside the step title and render card errors in
-  muted monospace. Native reads of `.md`, `.mdx`, and `.markdown` files
+  muted monospace. TeamHub CLI failures fold inside clusters that make forward
+  progress (showing `Retried`, `Skipped`, or `Waiting` where applicable), do not
+  pin past the recent history limit, and simplify CLI error envelopes to one
+  localized line; settled steps omit ephemeral fixed progress labels such as
+  `Receiving output`, and `teamhub web open` presents as `fetch_web` with the
+  site hostname and browse icon (including for legacy `teamhub_open_web`
+  records) using non-completed phrasing when failed. Native reads of `.md`, `.mdx`, and `.markdown` files
   preserve the source and highlight headings, list markers, and bold spans.
 - `src/features/settings` & `src/features/local-computer/desktop-imessage*`: Settings › Channels (`settings/channels`) presents every external messaging channel as a `<ChannelCard>` row inside one `SettingsCard` (errors and unavailable notices above it), each a collapsible shell (`collapsible` decoupled from `enabled` so paused server bindings remain expandable for Account ID, Reconnect, and Disconnect), pairing QR graphics (`QrCodeGraphic`), WeChat server pairing/verification, and macOS Desktop iMessage permission steps, QR pairing, and allowed sender management.
 - `src/features/local-computer/computers-page.tsx`: Settings › Computers
@@ -319,13 +325,15 @@ computer` group. An absent model is downloadable unless the Computer refuses
      Both local lists are radio groups of `ModelChoiceRow`s
      (`voice-model-choice.tsx`); the row itself is the radio that picks the
      model. Rows carry no brand icon or model name: the title is a capability
-     label from structured fields only (`quality_rating`, `language_count`,
-     `disk_size_bytes`: Accurate, Multilingual, Tiny, Standard, Legacy;
-     `visibleLocalSpeechModels` soft-retires absent `fast-cjk` rows once a
-     compact multilingual `< 550 MiB` replacement takes the `Tiny` slot, while
-     keeping already-downloaded `fast-cjk` rows usable and deletable as `Legacy`;
-     remaining same-tier collisions read Higher or Best quality by size) and the
-     one line under it names
+     label from structured fields (`quality_rating`, `language_count`,
+     `disk_size_bytes`). The `fast-cjk` model (SenseVoice Small) is `Tiny`.
+     When it is offered, `visibleLocalSpeechModels` hides absent
+     `cohere-transcribe-2.0-nano` rows and keeps existing downloads usable
+     and deletable as `Legacy`. Without `fast-cjk`, a compact multilingual
+     model under 550 MiB can be `Tiny` alongside a full-size `Accurate` model.
+     Other labels include Multilingual and Standard. Any
+     remaining same-tier collisions read Higher or Best quality by size.
+     The line under the label names
      up to two known languages (e.g. `English and Chinese · {size}`) or falls
      back to `{count} languages · {size}`, replaced by download, loading or
      failure status while one applies. Download, Cancel, Retry, and (once
@@ -480,7 +488,11 @@ computer` group. An absent model is downloadable unless the Computer refuses
   20 s), never re-prompts the microphone on non-microphone readiness or
   connection timeouts, and fails fast when the LiveKit agent participant or
   TeamHub's `GET /v0/voice-sessions/{id}` (`runtime_failure_code` /
-  `runtime_failure_terminal`) reports a terminal ASR failure. During an active
+  `runtime_failure_terminal`) reports a terminal ASR failure. On join or
+  reconnect, the first LiveKit agent join or attribute update reporting the
+  current publisher generation and microphone track as ready prompts an
+  immediate TeamHub recheck. The 200 ms poll remains the fallback. A local
+  speech model can still be loading when input is ready. During an active
   Meeting capture, `observeVoiceRoom` tracks `linger.voice_asr_failure_*` and
   `linger.voice_asr_loading` as structured `asrFailure` / `asrLoading` state and
   `VoiceFocusNotices` surfaces live ASR failures while keeping the microphone

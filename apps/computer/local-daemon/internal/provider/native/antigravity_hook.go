@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,11 @@ import (
 // AntigravityHookTimeout bounds one managed Antigravity hook invocation in
 // hooks.json and in the forwarding subcommand.
 const AntigravityHookTimeout = 15 * time.Second
+
+// antigravityHookProcessEnv identifies the ACP process to its hook subprocesses.
+const antigravityHookProcessEnv = "LINGER_ANTIGRAVITY_HOOK_PROCESS"
+
+const hookProcessHeader = "X-Linger-Antigravity-Process"
 
 const (
 	maxAntigravityHookBytes                = 1 << 20
@@ -47,6 +53,9 @@ type AntigravityHookToolCall struct {
 type AntigravityHookRequest struct {
 	HookEventName      string                   `json:"hookEventName"`
 	ConversationID     string                   `json:"conversationId"`
+	RootConversationID string                   `json:"rootConversationId,omitempty"`
+	CWD                string                   `json:"cwd,omitempty"`
+	WorkspacePaths     []string                 `json:"workspacePaths,omitempty"`
 	InvocationNum      int                      `json:"invocationNum"`
 	ExecutionNum       int                      `json:"executionNum"`
 	FullyIdle          *bool                    `json:"fullyIdle,omitempty"`
@@ -68,6 +77,7 @@ type AntigravityInjectStep struct {
 type AntigravityHookResponse struct {
 	Decision    string                  `json:"decision,omitempty"`
 	Reason      string                  `json:"reason,omitempty"`
+	Overwrite   map[string]string       `json:"overwrite,omitempty"`
 	InjectSteps []AntigravityInjectStep `json:"injectSteps,omitempty"`
 }
 
@@ -87,7 +97,9 @@ type AntigravityHookEndpoint struct {
 }
 
 type antigravityHookRegistration struct {
-	handler AntigravityHookHandler
+	sessionID string
+	processID string
+	handler   AntigravityHookHandler
 }
 
 var (
@@ -253,13 +265,13 @@ func (e *AntigravityHookEndpoint) Close() error {
 	return err
 }
 
-// Register routes hooks carrying sessionID to handler until the returned
-// unregister function runs.
-func (e *AntigravityHookEndpoint) Register(sessionID string, handler AntigravityHookHandler) func() {
+// Register routes session hooks and, when processID is set, that process's
+// child file checks to handler until the returned unregister function runs.
+func (e *AntigravityHookEndpoint) Register(sessionID, processID string, handler AntigravityHookHandler) func() {
 	if e == nil || sessionID == "" || handler == nil {
 		return func() {}
 	}
-	entry := &antigravityHookRegistration{handler: handler}
+	entry := &antigravityHookRegistration{sessionID: sessionID, handler: handler, processID: processID}
 	e.mu.Lock()
 	e.handlers[sessionID] = entry
 	e.mu.Unlock()
@@ -272,14 +284,60 @@ func (e *AntigravityHookEndpoint) Register(sessionID string, handler Antigravity
 	}
 }
 
-func writeAntigravityHookFailOpen(w io.Writer, hookEventName string) {
-	// PreToolUse treats an empty `{}` object as a denial in agy, so failing
-	// open requires an explicit allow decision.
-	if hookEventName == "PreToolUse" {
-		_, _ = io.WriteString(w, `{"decision":"allow"}`)
+func (req AntigravityHookRequest) fileChange() bool {
+	return req.HookEventName == "PreToolUse" && req.ToolCall != nil &&
+		slices.Contains(antigravityFileTools, strings.ToLower(strings.TrimSpace(req.ToolCall.Name)))
+}
+
+// Older endpoints without a matcher retain the event-only fallback. A file
+// matcher from hooks.json must still deny malformed or unrecognized payloads.
+func (req AntigravityHookRequest) invalidFileHook(matcher string, err error) bool {
+	return slices.Contains(antigravityFileTools, matcher) &&
+		(err != nil || req.HookEventName != "PreToolUse" || req.ToolCall == nil || !strings.EqualFold(strings.TrimSpace(req.ToolCall.Name), matcher))
+}
+
+func denyUnverifiedWrite(w io.Writer) {
+	_, _ = io.WriteString(w, `{"decision":"deny","reason":"Linger could not verify the file path. Retry the file operation."}`+"\n")
+}
+
+func writeAntigravityHookFallback(w io.Writer, req AntigravityHookRequest) {
+	if req.fileChange() {
+		denyUnverifiedWrite(w)
 		return
 	}
-	_, _ = io.WriteString(w, "{}")
+	// PreToolUse treats an empty `{}` object as a denial in agy, so failing
+	// open requires an explicit allow decision.
+	if req.HookEventName == "PreToolUse" {
+		_, _ = io.WriteString(w, `{"decision":"allow"}`+"\n")
+		return
+	}
+	_, _ = io.WriteString(w, "{}\n")
+}
+
+func (e *AntigravityHookEndpoint) registration(req AntigravityHookRequest, processID string) *antigravityHookRegistration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	entry := e.handlers[req.ConversationID]
+	// Child invocations and stops must never steer or settle a parent turn.
+	if processID == "" || !req.fileChange() {
+		return entry
+	}
+	if entry != nil {
+		if entry.processID != "" && entry.processID != processID {
+			return nil
+		}
+		return entry
+	}
+	// An ACP process owns at most one running turn. Never guess if ambiguous.
+	for _, active := range e.handlers {
+		if active.processID == processID {
+			if entry != nil {
+				return nil
+			}
+			entry = active
+		}
+	}
+	return entry
 }
 
 func (e *AntigravityHookEndpoint) serve(w http.ResponseWriter, r *http.Request) {
@@ -299,21 +357,36 @@ func (e *AntigravityHookEndpoint) serve(w http.ResponseWriter, r *http.Request) 
 			req.HookEventName = meta.HookEventName
 		}
 	}
+	query := r.URL.Query()
+	matcher := query.Get("tool")
 	if req.HookEventName == "" {
-		req.HookEventName = r.URL.Query().Get("event")
+		req.HookEventName = query.Get("event")
+		if matcher != "" {
+			req.HookEventName = "PreToolUse"
+		}
+	}
+	if req.invalidFileHook(matcher, decodeErr) {
+		denyUnverifiedWrite(w)
+		return
 	}
 	if decodeErr != nil || req.ConversationID == "" {
 		slog.Warn("antigravity.hook.invalid", "error", decodeErr, "has_conversation_id", req.ConversationID != "")
-		writeAntigravityHookFailOpen(w, req.HookEventName)
+		writeAntigravityHookFallback(w, req)
 		return
 	}
-	e.mu.Lock()
-	entry := e.handlers[req.ConversationID]
-	e.mu.Unlock()
+	entry := e.registration(req, r.Header.Get(hookProcessHeader))
 	if entry == nil {
 		slog.Warn("antigravity.hook.unmatched", "hook_event_name", req.HookEventName, "conversation_id", req.ConversationID)
-		writeAntigravityHookFailOpen(w, req.HookEventName)
+		writeAntigravityHookFallback(w, req)
 		return
+	}
+	if req.fileChange() {
+		// A process may be reused. Newer CLIs also identify the root turn.
+		if req.RootConversationID != "" && req.RootConversationID != entry.sessionID {
+			denyUnverifiedWrite(w)
+			return
+		}
+		req.RootConversationID = entry.sessionID
 	}
 	resp := entry.handler(r.Context(), req)
 	if req.HookEventName == "PreToolUse" && resp.Decision == "" {
@@ -321,7 +394,7 @@ func (e *AntigravityHookEndpoint) serve(w http.ResponseWriter, r *http.Request) 
 	}
 	encoded, err := json.Marshal(resp)
 	if err != nil || len(encoded) == 0 {
-		writeAntigravityHookFailOpen(w, req.HookEventName)
+		writeAntigravityHookFallback(w, req)
 		return
 	}
 	_, _ = w.Write(encoded)
@@ -348,30 +421,27 @@ func antigravityHooksDocument(goos, daemonExecutable, endpointURL string) map[st
 		"PreInvocation": handler,
 		"Stop":          handler,
 	}
-	// Windows runs PowerShell where ShellTextHook is inactive; omitting
-	// resident PreToolUse avoids spawning a hook subprocess on every command,
-	// while compaction still denies tools via ACP session/request_permission.
+	tools := slices.Clone(antigravityFileTools)
+	// Windows uses PowerShell, where the shell text check is inactive.
 	if goos != "windows" {
-		preToolUseCmd := antigravityHookCommandForOS(goos, daemonExecutable, endpointURL+"?event=PreToolUse")
-		group["PreToolUse"] = []any{
-			map[string]any{
-				"matcher": "run_command",
-				"hooks": []any{map[string]any{
-					"type":    "command",
-					"command": preToolUseCmd,
-					"timeout": timeoutSeconds,
-				}},
-			},
-		}
+		tools = append(tools, "run_command")
 	}
+	var hooks []any
+	for _, tool := range tools {
+		preToolUseCmd := antigravityHookCommandForOS(goos, daemonExecutable, endpointURL+"?tool="+tool)
+		hooks = append(hooks, map[string]any{
+			"matcher": tool,
+			"hooks": []any{map[string]any{
+				"type":    "command",
+				"command": preToolUseCmd,
+				"timeout": timeoutSeconds,
+			}},
+		})
+	}
+	group["PreToolUse"] = hooks
 	return map[string]any{
 		"linger-steer": group,
 	}
-}
-
-func antigravityHookURLIsPreToolUse(rawURL string) bool {
-	parsed, err := url.Parse(rawURL)
-	return err == nil && parsed.Query().Get("event") == "PreToolUse"
 }
 
 func antigravityHookCommand(daemonExecutable, endpointURL string) string {
@@ -381,7 +451,7 @@ func antigravityHookCommand(daemonExecutable, endpointURL string) string {
 func antigravityHookCommandForOS(goos, daemonExecutable, endpointURL string) string {
 	if goos == "windows" {
 		quotedExe := quoteAntigravityHookArgForOS(goos, daemonExecutable)
-		if !strings.ContainsAny(daemonExecutable, "&<>()@^|") {
+		if !strings.ContainsAny(daemonExecutable+endpointURL, "&<>()@^|") {
 			// The loopback endpoint URL contains only safe characters, so leaving it
 			// unquoted keeps a 2-quote command that both `cmd /c` and `cmd /d /s /c`
 			// execute without stripping quotes around spaces in daemonExecutable.
@@ -405,10 +475,9 @@ func quoteAntigravityHookArgForOS(goos, value string) string {
 // forwards hook stdin to endpointURL and writes the JSON response to stdout,
 // denies every tool call when invoked with `--deny-tools`, or allows only the
 // structured-output `finish` tool while denying all others when invoked with
-// `--deny-tools-allow-finish`. Any forwarding failure fails open with
-// `{"decision":"allow"}\n` for PreToolUse and `{}\n` otherwise, with exit
-// status 0 so Antigravity turns are never wedged.
-func AntigravityRunHook(stdin io.Reader, stdout, _ io.Writer, endpointURL string) int {
+// `--deny-tools-allow-finish`. File changes require a successful path check.
+// Other hooks fail open so a forwarding failure cannot wedge the turn.
+func AntigravityRunHook(stdin io.Reader, stdout io.Writer, endpointURL string, environment map[string]string) int {
 	if endpointURL == antigravityHookDenyToolsArg {
 		_, _ = io.Copy(io.Discard, io.LimitReader(stdin, maxAntigravityHookBytes))
 		_, _ = io.WriteString(stdout, `{"decision":"deny","reason":"Tools are disabled for this model invocation."}`+"\n")
@@ -426,49 +495,83 @@ func AntigravityRunHook(stdin io.Reader, stdout, _ io.Writer, endpointURL string
 		_, _ = io.WriteString(stdout, `{"decision":"deny","reason":"Tools are disabled for this model invocation."}`+"\n")
 		return 0
 	}
-	input, readErr := io.ReadAll(io.LimitReader(stdin, maxAntigravityHookBytes+1))
-	failOpen := func() int {
-		if antigravityHookURLIsPreToolUse(endpointURL) {
-			_, _ = io.WriteString(stdout, `{"decision":"allow"}`+"\n")
+	var query url.Values
+	if parsed, err := url.Parse(endpointURL); err == nil {
+		query = parsed.Query()
+	}
+	matcher := query.Get("tool")
+	preTool := matcher != "" || query.Get("event") == "PreToolUse"
+	limit := maxAntigravityHookBytes
+	if preTool {
+		// The provider sends the entire file on stdin. Bound local decoding
+		// like an ACP frame, independently of the loopback metadata limit.
+		limit = frameLimit
+	}
+	input, readErr := io.ReadAll(io.LimitReader(stdin, int64(limit)+1))
+	if preTool && (readErr != nil || len(input) > limit) {
+		if slices.Contains(antigravityFileTools, matcher) {
+			denyUnverifiedWrite(stdout)
+		} else {
+			writeAntigravityHookFallback(stdout, AntigravityHookRequest{HookEventName: "PreToolUse"})
+		}
+		return 0
+	}
+	var hook AntigravityHookRequest
+	if preTool {
+		readErr = json.Unmarshal(input, &hook)
+		if hook.HookEventName == "" {
+			hook.HookEventName = "PreToolUse"
+		}
+		if hook.invalidFileHook(matcher, readErr) {
+			denyUnverifiedWrite(stdout)
 			return 0
 		}
-		if readErr == nil && len(input) <= maxAntigravityHookBytes {
-			var meta struct {
-				HookEventName string `json:"hookEventName"`
+		if readErr == nil && hook.fileChange() {
+			paths := make(map[string]any)
+			for _, key := range antigravityPathKeys {
+				if value, ok := hook.ToolCall.Args[key]; ok {
+					paths[key] = value
+				}
 			}
-			if json.Unmarshal(input, &meta) == nil && meta.HookEventName == "PreToolUse" {
-				_, _ = io.WriteString(stdout, `{"decision":"allow"}`+"\n")
-				return 0
-			}
+			hook.ToolCall.Args = paths
+			input, readErr = json.Marshal(hook)
 		}
-		_, _ = io.WriteString(stdout, "{}\n")
+	}
+	fallback := func() int {
+		if !preTool && readErr == nil && len(input) <= maxAntigravityHookBytes {
+			_ = json.Unmarshal(input, &hook)
+		}
+		writeAntigravityHookFallback(stdout, hook)
 		return 0
 	}
 	if readErr != nil || len(input) > maxAntigravityHookBytes {
-		return failOpen()
+		return fallback()
 	}
 	if !strings.HasPrefix(endpointURL, "http://127.0.0.1:") {
-		return failOpen()
+		return fallback()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), AntigravityHookTimeout-2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(input))
 	if err != nil {
-		return failOpen()
+		return fallback()
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if processID := localworkspace.EnvLookup(environment, antigravityHookProcessEnv); processID != "" && hook.fileChange() {
+		req.Header.Set(hookProcessHeader, processID)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return failOpen()
+		return fallback()
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAntigravityHookBytes))
 	if err != nil || resp.StatusCode != http.StatusOK || !json.Valid(bytes.TrimSpace(body)) {
-		return failOpen()
+		return fallback()
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
-		return failOpen()
+		return fallback()
 	}
 	_, _ = stdout.Write(append(trimmed, '\n'))
 	return 0

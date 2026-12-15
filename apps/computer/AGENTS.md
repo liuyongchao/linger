@@ -384,6 +384,8 @@
   promoting `reasoning_effort: "none"` to `"low"` on streaming `stream_deltas: true`
   `openai-chat` BYOK endpoints verified as `reasoning_effort_none` so compact
   reasoning stays out of visible content and preserves silent tool-chaining rules,
+  adding `reasoning_budget_tokens: 16` only for this promotion when a private
+  endpoint accepted that combination with a streaming native schema,
   and disabling thinking (`"none"`) on non-streaming `structured` calls where
   native `json_schema` is active against probed llama.cpp thinking endpoints
   (`reasoning_effort_none` or `qwen_chat_template`, gated on `"off"` being
@@ -430,6 +432,13 @@
   only structured allowlisted metadata (never raw upstream error details) after
   `run.started` until real progress resumes or the Run ends.
 
+- An explicit `user_stop` during a Pi model request may leave a resident for
+  the same session. Require an empty confirmed queue, the matching abort and
+  aborted settle, no pending steer, and the usual idle, transcript and release
+  checks. A stopped first turn can reuse the same reserved ID until its first
+  successful Run. Report cancellation with confirmed turn cleanup, without
+  claiming process exit. Tool execution, uncertain cleanup, legacy cancellation,
+  scheduler yield and shutdown keep the process retirement path.
 - A Pi assistant message with `stopReason: "aborted"` interrupts the turn.
   A scheduler cancellation resumes the same Run only after the native turn
   stops for that cancellation and cleanup is confirmed. If Pi reports an abort

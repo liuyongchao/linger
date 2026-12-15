@@ -53,14 +53,23 @@ func finalPathByHandle(path string) (string, error) {
 	if n >= uint32(len(buffer)) {
 		return "", errors.New("resolved path is too long")
 	}
-	return trimExtendedPrefix(windows.UTF16ToString(buffer[:n])), nil
+	return TrimExtendedPrefix(windows.UTF16ToString(buffer[:n])), nil
 }
 
-func trimExtendedPrefix(value string) string {
-	if share, ok := strings.CutPrefix(value, `\\?\UNC\`); ok {
-		return `\\` + share
+// TrimExtendedPrefix converts Windows extended drive and UNC paths to ordinary paths.
+func TrimExtendedPrefix(value string) string {
+	if !strings.HasPrefix(value, `\\?\`) && !strings.HasPrefix(value, `\\.\`) {
+		return value
 	}
-	return strings.TrimPrefix(value, `\\?\`)
+	rest := value[4:]
+	if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+		return `\\` + rest[4:]
+	}
+	if len(rest) >= 3 && rest[1] == ':' && rest[2] == '\\' {
+		return rest
+	}
+	// Other device and volume namespaces have no ordinary DOS spelling.
+	return value
 }
 
 // resolveReparsePath walks path components with os.Lstat and os.Readlink when
@@ -104,7 +113,7 @@ func expandFirstReparseComponent(absPath string) (string, bool, error) {
 		if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
 			linkTarget, readErr := os.Readlink(candidate)
 			if readErr == nil {
-				linkTarget = trimExtendedPrefix(linkTarget)
+				linkTarget = TrimExtendedPrefix(linkTarget)
 				if !filepath.IsAbs(linkTarget) {
 					linkTarget = filepath.Join(filepath.Dir(candidate), linkTarget)
 				}
