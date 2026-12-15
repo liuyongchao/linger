@@ -3137,6 +3137,32 @@ export const INCOMPLETE_OVERFLOW_RESPONSE_ERROR = JSON.stringify({
   },
 });
 
+function nextCharacterRead(message, last) {
+  if (message.stopReason !== "toolUse" && message.stopReason !== "stop") return;
+  if (!Array.isArray(message.content)) return;
+  const calls = message.content.filter((block) => block.type === "toolCall");
+  if (calls.length !== 1 || calls[0].name !== "bash") return;
+  const [call] = calls;
+  const command = call.arguments?.command;
+  if (!call.id || typeof command !== "string") return;
+  const match =
+    /^\s*cut\s+-c\s*(\d+)\s+[^;&|<>$\x60\r\n]+\s*$/d.exec(command) ??
+    (command.includes(".read(") &&
+      /\bprint\(\s*(?:\w+|open\([^;\r\n)]*\)\.read\(\))\[\s*(?:\w+\s*\+\s*)?(\d+)\s*\]\s*\)\s*["']?\s*$/d.exec(
+        command,
+      ));
+  if (!match) return;
+  const offset = Number(match[1]);
+  if (!Number.isSafeInteger(offset)) return;
+  const [start, end] = match.indices[1];
+  const key = stableJson({
+    ...call.arguments,
+    command: [command.slice(0, start), command.slice(end)],
+  });
+  const continued = last?.key === key && offset === last.offset + 1;
+  return { id: call.id, offset, key, count: continued ? last.count + 1 : 1 };
+}
+
 /**
  * Matches Codex's ResponseIncomplete handling for output-limit truncation (and
  * any truncated tool call): turns stopReason="length" into a terminal
@@ -3151,16 +3177,65 @@ export function registerIncompleteResponseGuard(pi) {
     return false;
   }
   const incompleteMessages = new WeakSet();
+  function failTurn(message, errorMessage) {
+    incompleteMessages.add(message);
+    return { message: { ...message, stopReason: "error", errorMessage } };
+  }
+
   let lastRequestMeta = {};
   let assistantStreaming = false;
+  let pendingRead;
+  let lastRead;
+  function resetReads() {
+    pendingRead = undefined;
+    lastRead = undefined;
+  }
+
+  pi.on("tool_result", (event) => {
+    const read = pendingRead;
+    pendingRead = undefined;
+    if (
+      !read ||
+      event.toolCallId !== read.id ||
+      event.isError ||
+      event.toolName !== "bash" ||
+      !repeatLoopWatches(event)
+    )
+      return;
+    const block = event.content?.[0];
+    if (
+      event.content?.length !== 1 ||
+      block?.type !== "text" ||
+      typeof block.text !== "string" ||
+      !/^(?:\r?\n|.)(?:\r?\n)?$/su.test(block.text)
+    )
+      return;
+    lastRead = read;
+    if (read.count === REPEAT_LOOP_WARN_THRESHOLD) {
+      return {
+        content: [
+          block,
+          {
+            type: "text",
+            text: "\n\n[Linger loop guard] Reading one character per call. Read a range in one call or finish with what you have.",
+          },
+        ],
+        ...(event.structuredContent !== undefined
+          ? { structuredContent: event.structuredContent }
+          : {}),
+      };
+    }
+  });
 
   pi.on("agent_start", () => {
+    resetReads();
     lastRequestMeta = {};
     assistantStreaming = false;
     return undefined;
   });
 
   pi.on("agent_end", () => {
+    resetReads();
     lastRequestMeta = {};
     assistantStreaming = false;
     return undefined;
@@ -3189,6 +3264,7 @@ export function registerIncompleteResponseGuard(pi) {
 
   pi.on("message_end", (event, ctx) => {
     const message = event?.message;
+    if (message?.role === "user") resetReads();
     if (message?.role !== "assistant") {
       return undefined;
     }
@@ -3196,8 +3272,18 @@ export function registerIncompleteResponseGuard(pi) {
     const requestMeta = lastRequestMeta;
     lastRequestMeta = {};
     if (message.stopReason !== "length") {
+      pendingRead = nextCharacterRead(message, lastRead);
+      lastRead = undefined;
+      if (pendingRead?.count > REPEAT_LOOP_BLOCK_THRESHOLD) {
+        pendingRead = undefined;
+        return failTurn(
+          message,
+          "[Linger loop guard] Stopped a scan that kept reading one character per call. Read a range in one call.",
+        );
+      }
       return undefined;
     }
+    resetReads();
     const lengthContext = {
       requestMaxTokens: requestMeta.requestMaxTokens,
       modelMaxTokens:
@@ -3212,16 +3298,12 @@ export function registerIncompleteResponseGuard(pi) {
     if (isOverflow && !hasToolCalls) {
       return undefined;
     }
-    incompleteMessages.add(message);
-    return {
-      message: {
-        ...message,
-        stopReason: "error",
-        errorMessage: isOverflow
-          ? INCOMPLETE_OVERFLOW_RESPONSE_ERROR
-          : INCOMPLETE_RESPONSE_ERROR,
-      },
-    };
+    return failTurn(
+      message,
+      isOverflow
+        ? INCOMPLETE_OVERFLOW_RESPONSE_ERROR
+        : INCOMPLETE_RESPONSE_ERROR,
+    );
   });
 
   pi.on("turn_end", (event) => {
