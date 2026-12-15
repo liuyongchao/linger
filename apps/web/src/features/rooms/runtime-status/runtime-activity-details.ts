@@ -10,6 +10,23 @@ import type {
 } from "./runtime-presentation-events";
 import { runtimeStatusMessages as m } from "./runtime-status.messages";
 import { toolNameLabel } from "./runtime-tool-presentation";
+import { formatTeamHubActivityError } from "./teamhub-error";
+
+/** Fixed daemon progress labels translated in cards and hidden once settled. */
+export const FIXED_PROGRESS_LABELS: ReadonlyMap<
+  string,
+  Message<string>
+> = new Map<string, Message<string>>([
+  ["Working", m.stateWorking],
+  ["Receiving output", m.progressReceivingOutput],
+  ["Applying patch", m.progressApplyingPatch],
+  ["Running tool", m.progressRunningTool],
+  ["Running delegated task", m.progressRunningDelegatedTask],
+]);
+
+export function isEphemeralProgressLabel(detail: string): boolean {
+  return FIXED_PROGRESS_LABELS.has(detail.trim());
+}
 
 const INTERNAL_INPUT_KEYS = new Set([
   "status_title",
@@ -110,9 +127,16 @@ export function displayActivityPath(rawPath: string): string {
 export function hasActivityDetails(
   entries: readonly RuntimeActivityEntry[],
   kind?: RuntimeActivityPresentation["kind"],
+  outcome?: RuntimeActivityPresentation["outcome"],
 ): boolean {
   return entries.some((entry) => {
-    if (entry.type === "progress") return Boolean(entry.detail.trim());
+    if (entry.type === "progress") {
+      const detail = entry.detail.trim();
+      if (!detail) return false;
+      if (outcome !== undefined && isEphemeralProgressLabel(detail))
+        return false;
+      return true;
+    }
     const { block } = entry;
     if (block.label && INTERNAL_INPUT_KEYS.has(block.label.toLowerCase()))
       return false;
@@ -281,6 +305,7 @@ export function activityBlockDetail(
   t: Translate,
   kind: RuntimeActivityPresentation["kind"],
   block: RuntimeActivityContentBlock,
+  options?: { isTeamHub?: boolean },
 ) {
   const normalized = block.label?.toLowerCase();
   if (normalized && INTERNAL_INPUT_KEYS.has(normalized)) return undefined;
@@ -288,7 +313,15 @@ export function activityBlockDetail(
   const isFile = kind === "read" || kind === "file_change";
   const isSearch = kind === "search" || kind === "browse";
   const isDiff = normalized === "diff" || normalized === "patch";
-  const { input, rawText } = parseActivityBlock(block);
+  const { input, rawText: parsedRawText } = parseActivityBlock(block);
+  const rawText =
+    normalized === "error"
+      ? (formatTeamHubActivityError(
+          t,
+          parsedRawText,
+          Boolean(options?.isTeamHub),
+        ) ?? parsedRawText)
+      : parsedRawText;
   const command = isInput && input ? activityInputCommand(input) : undefined;
   const paths =
     isInput && input && isFile && (!command || kind === "read")
