@@ -12,6 +12,7 @@ import {
   extractUiExecObservationMeta,
   isPlainRecord,
   positiveInt,
+  stripLeadingUiInvalidateBaselinesDirectives,
 } from "./pi-ui-obs-meta.mjs";
 import { buildZeroLlmUiCompaction as buildZeroLlmUiCompactionImpl } from "./pi-ui-compaction.mjs";
 import { registerUiObservationMasking as registerUiObservationMaskingImpl } from "./pi-ui-masking.mjs";
@@ -612,7 +613,10 @@ function isPureUiHelpCall(input) {
 }
 
 function uiExecCodeSignature(input) {
-  const code = typeof input?.code === "string" ? input.code.trim() : "";
+  const code =
+    typeof input?.code === "string"
+      ? stripLeadingUiInvalidateBaselinesDirectives(input.code).trim()
+      : "";
   return `mcp__computer__ui_exec:code:${code}`;
 }
 
@@ -3481,11 +3485,12 @@ export default async function managedExtension(
   registerKvCacheTelemetry(pi, { strataPinActive: Boolean(strataPinConfig) });
   registerCompactionGuard(pi);
   const failureLoop = createFailureLoopTracker();
+  const uiMaskHooks = {};
   if (strataPinConfig) {
     registerStrataPinHooks(pi, strataPinConfig);
   } else {
     registerIncompleteResponseGuard(pi, failureLoop);
-    registerUiObservationMasking(pi);
+    registerUiObservationMasking(pi, { hookOut: uiMaskHooks });
     registerThinkingBudgetGears(pi);
   }
   let cachedPowerShell51;
@@ -3508,6 +3513,7 @@ export default async function managedExtension(
       (await reviewToolCall(event, ctx.ui, ctx.signal));
     if (blocked) return blocked;
     enablePipefail(event);
+    uiMaskHooks.onToolCall?.(event);
     return undefined;
   });
   pi.on("tool_result", (event) => failureLoop.onToolResult(event));
