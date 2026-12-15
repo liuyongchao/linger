@@ -11,20 +11,9 @@ const seed = {
 };
 
 describe("readAgentServiceConfig", () => {
-  it("enables Codex direct work by default and accepts an explicit rollback", () => {
-    expect(readAgentServiceConfig(seed).codexDirect).toBe(true);
-    expect(
-      readAgentServiceConfig({ ...seed, LINGER_CODEX_DIRECT: " off " })
-        .codexDirect,
-    ).toBe(false);
-    expect(() =>
-      readAgentServiceConfig({ ...seed, LINGER_CODEX_DIRECT: "maybe" }),
-    ).toThrow("LINGER_CODEX_DIRECT");
-  });
-
   it("defaults the log directory under the Agent home unless it is set", () => {
     expect(readAgentServiceConfig(seed).logDirectory).toBe(
-      path.resolve(seed.AGENT_HOME, "agent-manager", "logs"),
+      path.resolve("/var/lib/agent-home", "agent-manager", "logs"),
     );
     expect(
       readAgentServiceConfig({ ...seed, AGENT_LOG_DIRECTORY: " /logs " })

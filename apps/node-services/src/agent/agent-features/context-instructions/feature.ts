@@ -30,7 +30,6 @@ export const createContextInstructionsFeature = (): FeatureDeclaration =>
                   ({
                     contextKind: ref.kind,
                     roomId: ref.roomId,
-                    codexDirect: facts.codexDirect,
                     roomKind: view.roomKind as MetaRoomKind,
                     ...(view.roomChannel !== undefined
                       ? { roomChannel: view.roomChannel }

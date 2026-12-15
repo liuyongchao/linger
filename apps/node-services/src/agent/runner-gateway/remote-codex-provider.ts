@@ -6,7 +6,7 @@ import {
   RunnerGatewayError,
   type RunnerCapacityPermit,
 } from "./runner-operation.js";
-import { codexSessionInstructions } from "../codex-agent-instructions.js";
+import { codexAgentInstructions } from "../codex-agent-instructions.js";
 import type { InstructionTier } from "../prompt/instruction-tier.js";
 import { randomUUID } from "node:crypto";
 import { setTimeout as waitForAdmission } from "node:timers/promises";
@@ -378,7 +378,7 @@ export class RemoteRuntimeProvider implements AgentProvider {
       this.#runtime.type === "codex"
         ? {
             ...options,
-            ...codexSessionInstructions({
+            ...codexAgentInstructions({
               ...options,
               ...(this.#instructionTier
                 ? { instructionTier: this.#instructionTier }
@@ -429,7 +429,7 @@ export class RemoteRuntimeProvider implements AgentProvider {
       this.#runtime.type === "codex"
         ? {
             ...options,
-            ...codexSessionInstructions({
+            ...codexAgentInstructions({
               ...options,
               ...(this.#instructionTier
                 ? { instructionTier: this.#instructionTier }
@@ -1341,12 +1341,18 @@ const toRunEvent = (event: WireRunEvent): RunEvent | null => {
         ...(event.content === undefined
           ? {}
           : { content: event.content.map((block) => ({ ...block })) }),
+        ...(event.progress === undefined
+          ? {}
+          : { progress: { ...event.progress } }),
       };
     case "activity.updated":
       return {
         type: event.type,
         activityId: event.activity_id,
         detail: event.detail,
+        ...(event.progress === undefined
+          ? {}
+          : { progress: { ...event.progress } }),
       };
     case "activity.finished":
       return {

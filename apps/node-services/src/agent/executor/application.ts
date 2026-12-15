@@ -262,7 +262,6 @@ export type AgentManagerApplicationStateBackend =
     };
 
 export interface AgentManagerApplicationOptions {
-  readonly codexDirect?: boolean;
   readonly identityResolver: AgentIdentityResolver;
   readonly stateBackend: AgentManagerApplicationStateBackend;
   readonly contextHost: AgentContextHost;
@@ -734,7 +733,6 @@ export const createAgentManagerApplication = (
     parseRuntime: parseRuntimeSettings,
     executorServices: {
       activator: runtimeActivator,
-      codexDirect: options.codexDirect,
       stateFactory: runtimeStateFactory,
       ...(options.runtimeStatusPublisher
         ? { statusPublisher: options.runtimeStatusPublisher }

@@ -52,7 +52,6 @@ export interface SessionSpec {
   /** Exact destinations permitted for commands when general network access is denied. */
   networkAllowedDomains?: readonly string[];
   ephemeral?: boolean;
-  readonly codexDirect?: true;
   baseInstructions?: string;
   developerInstructions?: string;
 }
@@ -249,6 +248,13 @@ export interface RunActivityContentBlock {
   label?: string;
 }
 
+export interface RunActivityProgress {
+  done?: number;
+  total?: number;
+  cached?: number;
+  percent?: number;
+}
+
 export type RunEvent =
   | { type: "run.started" }
   | {
@@ -268,11 +274,13 @@ export type RunEvent =
       kind: RunActivityKind;
       title: string;
       content?: readonly RunActivityContentBlock[];
+      progress?: RunActivityProgress;
     }
   | {
       type: "activity.updated";
       activityId: string;
       detail: string;
+      progress?: RunActivityProgress;
     }
   | {
       type: "activity.finished";

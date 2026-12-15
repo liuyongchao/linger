@@ -8287,6 +8287,15 @@ export interface components {
       label?: string;
       content: string;
     };
+    AgentRuntimeActivityProgress: {
+      /** Format: int64 */
+      done?: number;
+      /** Format: int64 */
+      total?: number;
+      /** Format: int64 */
+      cached?: number;
+      percent?: number;
+    };
     AgentRuntimeActivityStartedEvent: {
       /** @constant */
       type: "activity.started";
@@ -8294,12 +8303,14 @@ export interface components {
       kind: components["schemas"]["AgentRuntimeActivityKind"];
       title: string;
       content?: components["schemas"]["AgentRuntimeActivityContentBlock"][];
+      progress?: components["schemas"]["AgentRuntimeActivityProgress"];
     };
     AgentRuntimeActivityUpdatedEvent: {
       /** @constant */
       type: "activity.updated";
       activity_id: components["schemas"]["AgentRuntimeActivityId"];
       detail: string;
+      progress?: components["schemas"]["AgentRuntimeActivityProgress"];
     };
     /** @enum {string} */
     AgentRuntimeActivityOutcome:

@@ -22,14 +22,17 @@ export function renderConnectedAppContextSources(
 }
 
 const METHOD = `<personal-context-method>
-For questions about the Human's work or life, start with this conversation, memory.md if provided, and the Agent Memory index. Identify missing personal or external facts and which can change.
-Search knowledge first. Check live or outside sources only for missing or changing facts. An independent source known to be necessary can run in parallel.
-Before reporting a changeable fact as current, check its latest authoritative source once. Search by name or subject from the record date through today. Use verified updates and say what changed. Keep the latest record if nothing supersedes it. Flag current status as unconfirmed only when no source establishes it. Weigh both authority and recency when sources disagree.
-Verify each link across sources for the same person and time. Identify any missing link. Claim only checks you made.
-Once verified, lead reports with the answer and note unchecked points. Compare candidates against criteria with evidence. Show constraints and calendar or Tracking Item conflicts in plans. Show the facts behind drafts and actions. Carry constraints through follow-ups and delegated Tasks. Get approval before sending, booking, or buying.`;
+When an answer depends on facts about the Human's own work and life, gather them this way.
+1. Start from what is already here: memory.md when your instructions carry it, this conversation, and the Agent Memory index.
+2. List the facts the answer still needs. Note for each whether it is the Human's own or from outside, and whether it can change after it was recorded: a date or plan, a meeting time, where someone works or lives, contact details, an amount, a deadline, whether something is done.
+3. Search knowledge first, as the personal knowledge policy describes. Then query a live or outside source only for a fact knowledge does not have, or for a changing fact that knowledge gives only as a lead; do not query sources just to be thorough. A source that is plainly needed and independent of knowledge may run alongside the first search.
+4. Before stating a changing fact as current, check it once in the latest source that holds it. Give a live query a window from the date of the record you hold to now, since a change, confirmation or cancellation can only come after it; a specific name or subject narrows a search better than a short window. If a newer record differs, use it and say what changed; if nothing newer turns up, the latest record stands. Only say you checked a source when you queried it.
+5. When the answer chains facts held by different sources (a person found in knowledge, their current role in recent mail, their time in the calendar), check each link in the source that owns it, for the right person and time. Topical overlap does not establish a link; if a link cannot be established, say which.
+6. Answer once every needed fact is established and every changing fact has been checked. Shape it to what you deliver: a report leads with the answer and says what was not checked; a recommendation names the candidates, the criteria and the evidence for each; a plan lists the constraints and any conflict with the calendar or Tracking Items; a draft or action shows the facts it uses, and nothing is sent, booked or bought without approval. Carry the constraints into any later step or handed-off Task.
+A record of a past event does not by itself prove a present status. Where sources disagree, weigh recency and authority; newer is not always correct.`;
 
 const INTRO =
-  "Available sources include the following and any granted apps listed in the dynamic context.";
+  "What each source you can query here can tell you. When none of them holds a changing fact, say it is unconfirmed rather than presenting it as current. Your connected app sources appear in the dynamic context below when granted.";
 
 const CALENDAR_COMMANDS: Record<string, string> = {
   google_calendar: "teamhub gcal",

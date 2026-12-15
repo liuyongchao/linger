@@ -334,7 +334,8 @@
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
-        "freehand_runtime"
+        "freehand_runtime",
+        "activity_progress"
       ]
     },
     "ReasoningEffort": {
@@ -8091,6 +8092,26 @@
         }
       }
     },
+    "RunActivityProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "$ref": "#/$defs/NonNegativeInteger"
+        },
+        "total": {
+          "$ref": "#/$defs/NonNegativeInteger"
+        },
+        "cached": {
+          "$ref": "#/$defs/NonNegativeInteger"
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
     "RunActivityContentBlock": {
       "type": "object",
       "additionalProperties": false,
@@ -8260,6 +8281,9 @@
               "items": {
                 "$ref": "#/$defs/RunActivityContentBlock"
               }
+            },
+            "progress": {
+              "$ref": "#/$defs/RunActivityProgress"
             }
           }
         },
@@ -8278,6 +8302,9 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200
+            },
+            "progress": {
+              "$ref": "#/$defs/RunActivityProgress"
             }
           }
         },

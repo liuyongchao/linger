@@ -247,6 +247,7 @@ describe("Runner Gateway local models", () => {
         "model_invoke_delta",
         "antigravity_model_source",
         "freehand_runtime",
+        "activity_progress",
       ],
     ],
     [
@@ -290,6 +291,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -332,6 +334,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -374,6 +377,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -415,6 +419,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -456,6 +461,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -497,6 +503,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -537,6 +544,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -576,6 +584,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -615,6 +624,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -653,6 +663,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -691,6 +702,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -728,6 +740,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     [
@@ -765,6 +778,7 @@ describe("Runner Gateway local models", () => {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
+        "activity_progress",
       ],
     ],
     ["0.51.0", undefined],

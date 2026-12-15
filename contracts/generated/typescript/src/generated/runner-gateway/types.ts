@@ -81,7 +81,8 @@ export type ServiceFeature =
   | "byok_concurrency"
   | "model_invoke_delta"
   | "antigravity_model_source"
-  | "freehand_runtime";
+  | "freehand_runtime"
+  | "activity_progress";
 export type JsonValue =
   | null
   | boolean
@@ -1266,11 +1267,13 @@ export type RunEvent =
             RunActivityContentBlock,
             RunActivityContentBlock,
           ];
+      progress?: RunActivityProgress;
     }
   | {
       type: "activity.updated";
       activity_id: Id;
       detail: string;
+      progress?: RunActivityProgress;
     }
   | {
       type: "activity.finished";
@@ -3721,6 +3724,12 @@ export interface RunActivityContentBlock {
   format: "text" | "code" | "json";
   label?: string;
   content: string;
+}
+export interface RunActivityProgress {
+  done?: NonNegativeInteger;
+  total?: NonNegativeInteger;
+  cached?: NonNegativeInteger;
+  percent?: number;
 }
 export interface RunTokenCounts1 {
   input: NonNegativeInteger;

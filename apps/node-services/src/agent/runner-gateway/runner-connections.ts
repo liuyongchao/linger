@@ -613,6 +613,7 @@ export class RunnerConnections {
               )
                 ? ["freehand_runtime" as const]
                 : []),
+              "activity_progress",
             ],
           }
         : {}),
