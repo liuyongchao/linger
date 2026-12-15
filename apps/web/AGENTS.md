@@ -457,6 +457,12 @@ computer` group. An absent model is downloadable unless the Computer refuses
   on a different issue or after a confirmed healthy state. A Run with
   `cleanup_unconfirmed` asks the reader to check what it did and restart Linger
   on the Computer where it ran before retrying.
+- In Live, a `user_turn` with `continuation_of` set to a turn ID adds the new
+  words to that turn only while it is waiting to be saved. After its send
+  starts, show and save just the new words. Null marks an independent turn,
+  including deliberate repetition. Older runtimes may omit the field and
+  send cumulative transcripts. Display a localized timeout notice when Live
+  cannot play it, distinguishing an unstarted action from an uncertain result.
 - Switching between Meeting and Voice Mode ends the previous session and
   releases its microphone before the new mode starts. Meeting saving can
   continue in the background. The sidebar Meeting entry spins only while a
@@ -482,6 +488,7 @@ computer` group. An absent model is downloadable unless the Computer refuses
   `local_asr_model_` family, as an offline Computer for
   `local_asr_local_computer_offline`, and otherwise as local speech
   recognition that is not responding.
+  For each Live audio stream Web reads `totalSamplesReceived` with a fallback to `samplesReceived`.
   Meeting startup separates microphone connection (`Connecting the microphone…`)
   from speech recognition readiness (`Starting speech recognition…`), bounds
   retryable Capture start errors (`requestVoiceCaptureStart`, max 4 retries /
