@@ -183,6 +183,29 @@ describe("TeamHub CLI Host workspace files", () => {
     expect(await readdir(f.workspace)).toEqual(["report.md"]);
   });
 
+  it("leaves another writer's file alone if it replaces the temporary path", async () => {
+    const f = await fixture();
+    let replacement = "";
+    await expect(
+      f.files.install(
+        "report.md",
+        {
+          async *chunks() {
+            const [temporary] = await readdir(f.workspace);
+            replacement = path.join(f.workspace, temporary!);
+            await rename(replacement, path.join(f.root, "moved"));
+            await writeFile(replacement, "local work");
+            yield Buffer.from("server");
+          },
+          close() {},
+        },
+        null,
+      ),
+    ).rejects.toMatchObject({ code: "file_changed" });
+    expect(await readFile(replacement, "utf8")).toBe("local work");
+    expect(await f.files.inspect("report.md")).toBeNull();
+  });
+
   it("rejects operations after Runtime cancellation", async () => {
     const f = await fixture();
     const controller = new AbortController();

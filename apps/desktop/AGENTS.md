@@ -1401,7 +1401,10 @@ Gateway and runs Agents. The daemon exits with the app.
   `<userData>/artifact-files/v-<versionId>/`, while mutable unversioned
   documents always re-fetch fresh from `/v0/documents/{documentId}/downloads`.
   User downloads are placed atomically without clobbering in the OS Downloads
-  directory (`placeFileWithoutClobber`). Direct launches via `shell.openPath`
+  directory (`placeFileWithoutClobber`). `supportsLargeDownloads` tells Web that
+  single files stream to disk without a size cap. The two-minute timeout resets
+  on byte progress. Only complete HTTP 200 responses can be saved or opened.
+  Folder ZIP limits still apply. Direct launches via `shell.openPath`
   (or Linux `xdg-open`) enforce the canonical `@linger/service-kit/executable-artifact`
   blocklist against request metadata, server `Content-Type` /
   `Content-Disposition` headers, and final on-disk filenames.

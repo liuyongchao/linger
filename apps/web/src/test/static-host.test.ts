@@ -1,5 +1,10 @@
-import { createServer, type Server } from "node:http";
-import { connect } from "node:net";
+import {
+  createServer,
+  IncomingMessage,
+  type Server,
+  ServerResponse,
+} from "node:http";
+import { connect, Socket } from "node:net";
 import { mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createServiceProxy,
   createStaticHost,
+  createWebServer,
   listenOnHosts,
   serviceProxyRoutes,
 } from "../../static-host.mjs";
@@ -319,6 +325,42 @@ describe("Web static host routing", () => {
     });
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe("Web upload deadlines", () => {
+  it.each([
+    ["/api/agent/v1/messages/commit", true],
+    ["/v0/rooms/one/message-attachment-uploads?retry=1", true],
+    ["/v0/rooms/one/message-attachment-uploads/other", false],
+    ["/v0/documents", false],
+  ] as const)("bounds stalled requests to %s", (url, streams) => {
+    const proxy = { request: () => true, upgrade: () => {} };
+    const host = createWebServer(
+      createStaticHost({ root: fixtureRoot }),
+      proxy,
+      true,
+    );
+    expect(host.headersTimeout).toBe(60_000);
+    expect(host.requestTimeout).toBe(0);
+    const request = new IncomingMessage(new Socket());
+    request.method = "POST";
+    request.url = url;
+    const response = new ServerResponse(request);
+    vi.useFakeTimers();
+    try {
+      host.emit("request", request, response);
+      vi.advanceTimersByTime(240_000);
+      request.emit("data", Buffer.from("progress"));
+      vi.advanceTimersByTime(61_000);
+      expect(response.writableEnded).toBe(!streams);
+      vi.advanceTimersByTime(240_000);
+      expect(response.statusCode).toBe(408);
+      expect(response.writableEnded).toBe(true);
+    } finally {
+      request.destroy();
+      vi.useRealTimers();
+    }
   });
 });
 

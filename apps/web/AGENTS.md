@@ -97,7 +97,13 @@ tool completions and the next call, until a narrative beat or Run stop.
   Structured tool input hides protocol metadata from display and copy.
   Failed, canceled, and declined steps
   show one muted outcome chip beside the step title and render card errors in
-  muted monospace. Native reads of `.md`, `.mdx`, and `.markdown` files
+  muted monospace. TeamHub CLI failures fold inside clusters that make forward
+  progress (showing `Retried`, `Skipped`, or `Waiting` where applicable), do not
+  pin past the recent history limit, and simplify CLI error envelopes to one
+  localized line; settled steps omit ephemeral fixed progress labels such as
+  `Receiving output`, and `teamhub web open` presents as `fetch_web` with the
+  site hostname and browse icon (including for legacy `teamhub_open_web`
+  records) using non-completed phrasing when failed. Native reads of `.md`, `.mdx`, and `.markdown` files
   preserve the source and highlight headings, list markers, and bold spans.
 - `src/features/settings` & `src/features/local-computer/desktop-imessage*`: Settings › Channels (`settings/channels`) presents every external messaging channel as a `<ChannelCard>` row inside one `SettingsCard` (errors and unavailable notices above it), each a collapsible shell (`collapsible` decoupled from `enabled` so paused server bindings remain expandable for Account ID, Reconnect, and Disconnect), pairing QR graphics (`QrCodeGraphic`), WeChat server pairing/verification, and macOS Desktop iMessage permission steps, QR pairing, and allowed sender management.
 - `src/features/local-computer/computers-page.tsx`: Settings › Computers
@@ -629,6 +635,15 @@ computer` group. An absent model is downloadable unless the Computer refuses
   request names a generated contract path through the `openapi-fetch` client in
   `src/features/teamhub/teamhub-api.ts`; SSE, XHR upload, and download URLs use
   its `teamHubUrl`.
+- Chat attachment uploads time out after ten minutes without byte progress.
+  Check the 1 GiB ceiling per original file at selection. TeamHub and the
+  Web host opt in with `TEAMHUB_LARGE_MESSAGE_FILES=true`. Honor lower
+  server limits and keep existing downloads available independently.
+  Keep previews bounded. For ordinary files over 100 MiB or chat cards with no
+  size, Web checks export access and hands the same-origin Version URL to the
+  browser's download manager. Current downloads resolve the latest Version on
+  click. Historical downloads keep the selected Version. Older Desktop shells
+  without `artifactFiles.supportsLargeDownloads` use the same browser path.
 - Web never serves the Local Computer release. The Agent Service owns
   `/install/`: the production static host forwards `/install/`,
   `/v1/runner-gateway`, `/v1/local-mcp-relay/`, and `/v1/context-content/` to

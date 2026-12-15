@@ -15,6 +15,7 @@ export async function uploadTeamHubFile<T>({
   additionalFields,
   file,
   idempotencyKey,
+  idleTimeout,
   onAuthenticationRequired,
   onProgress,
   parentId,
@@ -26,6 +27,7 @@ export async function uploadTeamHubFile<T>({
   additionalFields?: Readonly<Record<string, string | undefined>>;
   file: File;
   idempotencyKey: string;
+  idleTimeout?: boolean;
   onAuthenticationRequired: (reason: TeamHubAuthenticationReason) => void;
   onProgress?: (progress: number) => void;
   parentId?: string;
@@ -54,6 +56,7 @@ export async function uploadTeamHubFile<T>({
   const response = await sendTeamHubMultipartUpload({
     body,
     idempotencyKey,
+    idleTimeout,
     onProgress,
     signal,
     timeoutMs,
@@ -92,6 +95,7 @@ const uploadTimeoutStatuses = new Set([408, 504, 522, 524]);
 function sendTeamHubMultipartUpload({
   body,
   idempotencyKey,
+  idleTimeout,
   onProgress,
   signal,
   timeoutMs = defaultUploadTimeoutMs,
@@ -100,6 +104,7 @@ function sendTeamHubMultipartUpload({
 }: {
   body: FormData;
   idempotencyKey: string;
+  idleTimeout?: boolean;
   onProgress?: (progress: number) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -109,8 +114,12 @@ function sendTeamHubMultipartUpload({
   return new Promise((resolve, reject) => {
     const request = xhrFactory();
     let settled = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const cleanup = () => signal?.removeEventListener("abort", abortRequest);
+    const cleanup = () => {
+      clearTimeout(idleTimer);
+      signal?.removeEventListener("abort", abortRequest);
+    };
     const resolveOnce = (response: TeamHubUploadResponse) => {
       if (!settled) {
         settled = true;
@@ -126,17 +135,29 @@ function sendTeamHubMultipartUpload({
       }
     };
     const abortRequest = () => request.abort();
+    const refreshTimeout = () => {
+      if (!idleTimeout || !timeoutMs) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        rejectOnce(new Error(translate(fileTransferMessages.uploadTimedOut)));
+        request.abort();
+      }, timeoutMs);
+    };
 
     request.open("POST", url);
-    request.timeout = timeoutMs;
+    request.timeout = idleTimeout ? 0 : timeoutMs;
     request.withCredentials = true;
     request.setRequestHeader("Accept", "application/json");
     request.setRequestHeader("Idempotency-Key", idempotencyKey);
+    let sentBytes = 0;
     request.upload.onprogress = (event) => {
+      if (settled) return;
+      if (event.loaded > sentBytes) {
+        sentBytes = event.loaded;
+        refreshTimeout();
+      }
       if (event.lengthComputable && event.total > 0) {
-        if (!settled) {
-          onProgress?.(Math.min(event.loaded / event.total, 1));
-        }
+        onProgress?.(Math.min(event.loaded / event.total, 1));
       }
     };
     request.onload = () => {
@@ -163,6 +184,7 @@ function sendTeamHubMultipartUpload({
     signal?.addEventListener("abort", abortRequest, { once: true });
     try {
       onProgress?.(0);
+      refreshTimeout();
       request.send(body);
     } catch (error) {
       rejectOnce(

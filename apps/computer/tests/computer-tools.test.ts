@@ -2480,6 +2480,122 @@ describe("Pi repeat loop guard", () => {
   });
 });
 
+describe("Pi character scans", () => {
+  async function harness() {
+    type Handler = (event: Record<string, unknown>) => unknown;
+    const hooks = new Map<string, Handler>();
+    const { registerIncompleteResponseGuard } = (await import(
+      new URL("../tools/pi-mcp.mjs", import.meta.url).href
+    )) as {
+      registerIncompleteResponseGuard: (pi: {
+        on: (name: string, handler: Handler) => void;
+      }) => void;
+    };
+    registerIncompleteResponseGuard({
+      on: (name, handler) => hooks.set(name, handler),
+    });
+    const emit = (name: string, event: Record<string, unknown> = {}) =>
+      hooks.get(name)?.(event);
+    const callId = (index: number) => "c" + index;
+    const request = (index: number, command = scan(index)) => ({
+      role: "assistant",
+      stopReason: "toolUse",
+      content: [
+        {
+          type: "toolCall",
+          name: "bash",
+          id: callId(index),
+          arguments: { command },
+        },
+      ],
+    });
+    const read = (index: number, text = "x\n", command = scan(index)) => {
+      const message = request(index, command);
+      expect(emit("message_end", { message })).toBeUndefined();
+      return emit("tool_result", {
+        toolCallId: callId(index),
+        toolName: "bash",
+        content: [{ type: "text", text }],
+        isError: false,
+        structuredContent: { exitCode: 0 },
+      });
+    };
+    return { emit, request, read };
+  }
+
+  const scan = (index: number) =>
+    `python -c "src=open('sample.txt').read(); i=0; print(src[i+${index}])"`;
+
+  it("warns once and stops a continued scan before execution, then omits it from context", async () => {
+    const { emit, request, read } = await harness();
+    for (const [index, char] of ["a", " ", "é", "😀", "b"].entries()) {
+      const result = read(index, char + "\r\n");
+      if (index === 2) {
+        expect(result).toMatchObject({
+          structuredContent: { exitCode: 0 },
+          content: [
+            { text: char + "\r\n" },
+            { text: expect.stringContaining("range") },
+          ],
+        });
+      } else expect(result).toBeUndefined();
+    }
+    const message = request(5);
+    expect(emit("message_end", { message })).toMatchObject({
+      message: {
+        stopReason: "error",
+        errorMessage: expect.stringContaining("one character"),
+      },
+    });
+    expect(emit("turn_end", { message, messageEntryId: "entry" })).toEqual({
+      entries: [{ type: "context_edit", targetId: "entry", replacement: null }],
+    });
+  });
+
+  it("tracks cut positions but allows a range or a new user instruction", async () => {
+    const { emit, read, request } = await harness();
+    const cut = (i: number) => "cut -c " + i + " sample.txt";
+    for (let i = 1; i <= 5; i++) read(i, "x", cut(i));
+    expect(
+      emit("message_end", { message: request(6, "cut -c 6-64 sample.txt") }),
+    ).toBeUndefined();
+    for (let i = 1; i <= 5; i++) read(i, "x", cut(i));
+    emit("message_end", { message: { role: "user" } });
+    expect(read(6, "x", cut(6))).toBeUndefined();
+    for (let i = 7; i <= 10; i++) read(i, "x", cut(i));
+    expect(
+      emit("message_end", { message: request(11, cut(11)) }),
+    ).toMatchObject({ message: { stopReason: "error" } });
+  });
+
+  it("allows larger chunks, different sources, unrelated numbered operations and mixed turns", async () => {
+    const { emit, read, request } = await harness();
+    for (let i = 0; i < 8; i++) expect(read(i, "ab\n")).toBeUndefined();
+    for (let i = 0; i < 8; i++) {
+      expect(read(i, "1", "status " + i)).toBeUndefined();
+    }
+    for (let i = 0; i < 8; i++) {
+      expect(
+        read(i, "1", "python -c 'print([1,2,3,4,5,6,7,8][" + i + "])'"),
+      ).toBeUndefined();
+    }
+    for (let i = 0; i < 8; i++) {
+      expect(
+        read(i, "1", "cut -c " + (i + 1) + " file || echo 1"),
+      ).toBeUndefined();
+    }
+    for (let i = 0; i < 5; i++) read(i);
+    expect(read(5, "x", scan(5).replace("sample", "other"))).toBeUndefined();
+    for (let i = 0; i < 5; i++) read(i);
+    const mixed = request(5);
+    mixed.content.push(...request(6, "cat sample.txt").content);
+    expect(emit("message_end", { message: mixed })).toBeUndefined();
+    for (let i = 0; i < 5; i++) read(i);
+    emit("agent_start");
+    expect(read(5)).toBeUndefined();
+  });
+});
+
 it("wires loop guard reset on before_agent_start and blocks before review in managedExtension", async () => {
   const entry = new URL("../tools/pi-mcp.mjs", import.meta.url).href;
   const mod = (await import(entry)) as {

@@ -28,7 +28,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { writeDocumentLinkClipboard } from "@/features/rooms/files/document-clipboard-link";
 import { revealCurrentTreeNode } from "./my-documents-tree-level";
 import { WorkspaceFileIcon } from "./workspace-file-icon";
-import { triggerArtifactDownload } from "@/features/rooms/files/artifact-preview-loader";
+import {
+  downloadLatestFile,
+  triggerArtifactDownload,
+} from "@/features/rooms/files/artifact-preview-loader";
 import { documentDetailPath } from "@/features/rooms/files/document-detail-routes";
 import { preloadUnifiedDocumentPage } from "@/features/rooms/documents/document-route-preload";
 import { teamHubData, teamHubDone } from "@/features/teamhub/teamhub-api";
@@ -187,8 +190,8 @@ function useSharedDocumentsTreeModel({
         }),
       );
       const filename = documentFileName(document);
-      const content = await client.downloadLatestDocument(document.id);
-      triggerArtifactDownload(content.blob, filename);
+      const source = await downloadLatestFile(client, document.id);
+      triggerArtifactDownload(source, filename);
     } catch (cause) {
       setError(sharedTreeError(cause, t(m.documentNotExported)));
     }

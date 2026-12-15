@@ -384,6 +384,8 @@
   promoting `reasoning_effort: "none"` to `"low"` on streaming `stream_deltas: true`
   `openai-chat` BYOK endpoints verified as `reasoning_effort_none` so compact
   reasoning stays out of visible content and preserves silent tool-chaining rules,
+  adding `reasoning_budget_tokens: 16` only for this promotion when a private
+  endpoint accepted that combination with a streaming native schema,
   and disabling thinking (`"none"`) on non-streaming `structured` calls where
   native `json_schema` is active against probed llama.cpp thinking endpoints
   (`reasoning_effort_none` or `qwen_chat_template`, gated on `"off"` being
@@ -441,6 +443,12 @@
   the Daemon classifies the abort as `failed` with `context_too_long` /
   `contextWindowExceeded`, while caller/scheduler cancellation still takes
   precedence).
+- The managed Pi extension tracks consecutive single-call Bash turns that
+  read one character at a time with Python or `cut -c`. After three successful
+  reads at adjacent offsets it suggests reading a range. After five, another
+  step stops the Run before execution. The rejected call stays in the
+  transcript and is omitted from future model context. A different command,
+  a larger result or a new user message breaks the sequence.
 - For every completed Pi assistant turn with usage data, the managed extension
   (`tools/pi-mcp.mjs`) emits fire-and-forget `linger.kv_cache` status telemetry
   and the Daemon logs `pi.turn.kv_cache` (`operation_id`, 0-based `turn_index`,

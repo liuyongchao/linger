@@ -26,6 +26,7 @@ function stubDesktopArtifactFiles(
   platform: "darwin" | "win32" | "linux" = "darwin",
 ) {
   const api: DesktopArtifactFilesApi = {
+    supportsLargeDownloads: true,
     openWithDefaultApp: vi.fn(async () => ({
       ok: true as const,
       path: "/tmp/cache/report.xlsx",
@@ -90,6 +91,32 @@ describe("desktop output file actions", () => {
     const card = document.querySelector("[data-message-file-item]")!;
     fireEvent.contextMenu(card);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("uses the browser for large files on older desktops", async () => {
+    const api = stubDesktopArtifactFiles({ supportsLargeDownloads: false });
+    const runtime = createDocumentTestRuntime();
+    const doc = await seedRoomUpload(runtime, "large", {
+      file: new File(["zip"], "large.zip"),
+      representationFormat: "zip",
+    });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(
+      <TeamHubRuntimeProvider runtime={runtime}>
+        <MessageFileAttachment
+          documentId={doc.id}
+          filename="large.zip"
+          onOpen={vi.fn()}
+          sizeBytes={834 * 1024 * 1024}
+        />
+      </TeamHubRuntimeProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download large.zip" }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(api.downloadFile).not.toHaveBeenCalled();
+    expect(api.openWithDefaultApp).not.toHaveBeenCalled();
   });
 
   it("replaces Download in-place with Show in Finder on single-file cards and supports right-click copy", async () => {

@@ -549,6 +549,42 @@ export function createServiceProxy(routes) {
   };
 }
 
+// Node's five-minute request deadline includes every byte of an upload.
+// Keep it absolute on other routes. An original file gets the same idle
+// budget again as it makes progress, with a separate header deadline.
+export function createWebServer(staticHost, proxy, largeMessageFiles) {
+  const options = largeMessageFiles
+    ? { requestTimeout: 0, headersTimeout: 60_000 }
+    : {};
+  const server = createServer(options, (request, response) => {
+    if (largeMessageFiles && !request.complete) {
+      const deadline = setTimeout(() => {
+        if (request.complete || response.writableEnded) return;
+        if (response.headersSent) return response.destroy();
+        response.writeHead(408, { Connection: "close" });
+        response.end();
+      }, 300_000);
+      const path = request.url?.split("?", 1)[0] ?? "";
+      const streaming =
+        request.method === "POST" &&
+        (path === "/api/agent/v1/messages/commit" ||
+          /^\/v0\/rooms\/[^/]+\/message-attachment-uploads$/.test(path));
+      const refresh = () => deadline.refresh();
+      if (streaming) request.on("data", refresh);
+      const stop = () => {
+        request.off("data", refresh);
+        clearTimeout(deadline);
+      };
+      request.once("end", stop);
+      request.once("close", stop);
+      response.once("close", stop);
+    }
+    if (!proxy.request(request, response)) void staticHost(request, response);
+  });
+  server.on("upgrade", proxy.upgrade);
+  return server;
+}
+
 if (isMainModule()) {
   const port = Number(process.env.PORT ?? 3000);
   const staticHost = createStaticHost({
@@ -559,14 +595,12 @@ if (isMainModule()) {
   const proxy = createServiceProxy(serviceProxyRoutes(process.env));
   // Native binds loopback only; the container image listens on every address.
   void listenOnHosts(
-    () => {
-      const server = createServer((request, response) => {
-        if (!proxy.request(request, response))
-          void staticHost(request, response);
-      });
-      server.on("upgrade", proxy.upgrade);
-      return server;
-    },
+    () =>
+      createWebServer(
+        staticHost,
+        proxy,
+        process.env.TEAMHUB_LARGE_MESSAGE_FILES === "true",
+      ),
     port,
     process.env.HOST || "0.0.0.0",
   ).then(

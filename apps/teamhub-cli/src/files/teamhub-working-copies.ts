@@ -33,6 +33,13 @@ export interface TeamHubFileBase {
   readonly historyEntryId?: string;
 }
 
+export interface TeamHubFileStream {
+  chunks(signal: AbortSignal): AsyncIterable<Uint8Array>;
+  close(): void;
+}
+
+type FileContent = Uint8Array | TeamHubFileStream;
+
 export interface TeamHubWorkspaceFiles {
   normalize(filePath: string): string;
   inspect(filePath: string): Promise<{ sha256: string } | null>;
@@ -41,7 +48,7 @@ export interface TeamHubWorkspaceFiles {
   ): Promise<Readonly<{ content: Uint8Array; sha256: string }> | null>;
   install(
     filePath: string,
-    content: Uint8Array,
+    content: FileContent,
     expectedSHA256: string | null,
   ): Promise<void>;
 }
@@ -57,7 +64,8 @@ export interface TeamHubFileBackend {
   download(
     name: string,
     format?: "markdown" | "html" | "blocks",
-  ): Promise<TeamHubFileBase & { content: Uint8Array }>;
+    raw?: boolean,
+  ): Promise<TeamHubFileBase & { content: FileContent }>;
   replace(input: {
     operationId: string;
     documentId: string;
@@ -113,57 +121,32 @@ export class TeamHubWorkingCopies {
         "Local file has changes; preserve or move it before retrying",
       );
     }
-    const downloaded = await this.#backend.download(name, format);
-    verifyContent(downloaded.content, downloaded.sha256);
-    if (!isBase(downloaded)) throw stateError();
-    let content = downloaded.content;
-    if (
-      !raw &&
-      (format === undefined || format === "markdown") &&
-      /\.(md|markdown)$/iu.test(downloaded.name)
-    ) {
-      const extracted = imageOperation(() =>
-        extractDocumentImages({
-          filePath,
-          content,
-          sha256: downloaded.sha256,
-          sizeBytes: content.length,
-        }),
-      );
-      await mapConcurrent([...extracted.files], async ([relative, image]) => {
-        const imagePath = path.posix.join(
-          path.posix.dirname(filePath),
-          relative,
-        );
-        const existing = await this.#files.inspect(imagePath);
-        if (existing && existing.sha256 !== sha(image))
-          throw new TeamHubFileError(
-            "file_exists",
-            "Downloaded image path has local changes; preserve or move it before retrying",
-          );
-        if (!existing) {
-          try {
-            await this.#files.install(imagePath, image, null);
-          } catch (error) {
-            // Two files may share an extracted image. Accept only identical
-            // bytes installed by the other operation, never overwrite edits.
-            if (
-              !(error instanceof TeamHubFileError) ||
-              error.code !== "file_changed" ||
-              (await this.#files.inspect(imagePath))?.sha256 !== sha(image)
-            )
-              throw error;
-          }
+    const downloaded = await this.#backend.download(name, format, raw);
+    const { content } = downloaded;
+    let sha256 = downloaded.sha256;
+    try {
+      if (!isBase(downloaded)) throw stateError();
+      let output = content;
+      if (content instanceof Uint8Array) {
+        verifyContent(content, sha256);
+        if (
+          !raw &&
+          (format === undefined || format === "markdown") &&
+          /\.(md|markdown)$/iu.test(downloaded.name)
+        ) {
+          output = await this.#extractImages(filePath, content, sha256);
+          sha256 = sha(output);
         }
-      });
-      content = extracted.content;
+      }
+      await this.#files.install(filePath, output, current?.sha256 ?? null);
+    } finally {
+      if (!(content instanceof Uint8Array)) content.close();
     }
     const base = {
       ...baseOnly(downloaded),
       format: format ?? "markdown",
-      sha256: sha(content),
+      sha256,
     };
-    await this.#files.install(filePath, content, current?.sha256 ?? null);
     const installed = await this.#files.inspect(filePath);
     if (!installed || installed.sha256 !== base.sha256) {
       throw new TeamHubFileError(
@@ -173,6 +156,41 @@ export class TeamHubWorkingCopies {
     }
     await this.#writeBase(filePath, base);
     return base;
+  }
+
+  async #extractImages(filePath: string, content: Uint8Array, sha256: string) {
+    const extracted = imageOperation(() =>
+      extractDocumentImages({
+        filePath,
+        content,
+        sha256,
+        sizeBytes: content.length,
+      }),
+    );
+    await mapConcurrent([...extracted.files], async ([relative, image]) => {
+      const imagePath = path.posix.join(path.posix.dirname(filePath), relative);
+      const existing = await this.#files.inspect(imagePath);
+      if (existing && existing.sha256 !== sha(image))
+        throw new TeamHubFileError(
+          "file_exists",
+          "Downloaded image path has local changes; preserve or move it before retrying",
+        );
+      if (!existing) {
+        try {
+          await this.#files.install(imagePath, image, null);
+        } catch (error) {
+          // Two files may share an extracted image. Accept only identical
+          // bytes installed by the other operation, never overwrite edits.
+          if (
+            !(error instanceof TeamHubFileError) ||
+            error.code !== "file_changed" ||
+            (await this.#files.inspect(imagePath))?.sha256 !== sha(image)
+          )
+            throw error;
+        }
+      }
+    });
+    return extracted.content;
   }
 
   /** Replace the body of a native Document previously downloaded to targetPath. */

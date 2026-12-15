@@ -682,7 +682,7 @@ export const messageCommandDefinitions: readonly CommandDefinition[] = [
       'Complete message: {"segments":[...]}; 1-1000 ordered segments.',
       "text: content. reference: content, target, target_type=user|agent.",
       "document: document_id + content, optional presentation=inline|card|canvas (canvas also opens it in the side panel of people viewing the Room); OR content-path + optional content/mode=document|file|tree.",
-      "Images and videos are files: attach them like any other file (content-path, or --attach).",
+      "Use --attach or content-path to send an original file, including an image or video. With large message files enabled, each file can be up to 1 GiB (1073741824 bytes). Files over 50 MiB default to mode=file, including Markdown.",
       "fragment: a title plus exactly one inline HTML/SVG content or UTF-8 content-path. title is one plain line of at most 120 characters (e.g. Launch tracker) that previews and quotes show; do not repeat it as a heading inside the fragment. Read the chat-card skill for the fragment's shape and theme before writing one.",
       "--content/--file support [@Name](user:actor_id) or [@Name](agent:actor_id); code/escaped mentions stay literal. Complete messages require explicit reference segments.",
       "An Agent receives a Room/Thread handoff notification only when you @ it with an Agent reference; writing its name or plain @Name does not notify it.",

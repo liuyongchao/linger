@@ -5,16 +5,40 @@ import {
   inferFileMetadata,
 } from "@linger/document-files";
 import {
+  CONTEXT_FILE_MAX_BYTES,
+  hashExactHostFile,
   readExactHostFile,
+  type RuntimeFileSnapshot,
   windowsWslPathIsAlias,
 } from "./files/host-file-reader.js";
 import { isExcludedPublicationEntry } from "./files/publication-filter.js";
 import { agentOperationInvocationId } from "./business-routes.js";
 import type { CommandExecutionContext } from "./command-definition.js";
 import { CliError } from "./errors.js";
-import { readJson } from "./http-client.js";
+import { readJson, transferTimeout } from "./http-client.js";
 
 type Json = Record<string, unknown>;
+type FileSource = Awaited<ReturnType<typeof hashExactHostFile>>;
+
+class UploadFile extends File {
+  readonly #source: FileSource;
+  readonly #progress: () => void;
+
+  constructor(name: string, source: FileSource, progress: () => void) {
+    super([], name);
+    this.#source = source;
+    this.#progress = progress;
+  }
+
+  override get size() {
+    return this.#source.sizeBytes;
+  }
+
+  override stream() {
+    return this.#source.stream(this.#progress);
+  }
+}
+
 interface Upload {
   upload_id: string;
   filename: string;
@@ -36,14 +60,15 @@ interface Metadata {
 const record = (value: unknown): value is Json =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const invalid = (message: string) => new CliError("invalid_input", message);
-const maxFile = 50 * 1024 * 1024;
+const maxFragments = 2 * 1024 * 1024;
+const maxAttachmentBytes = 1024 ** 3;
 function publicPath(value: string) {
   if (value.split(/[\\/]/u).some(isExcludedPublicationEntry))
     throw invalid(
       "Resources cannot read private state or installed dependencies.",
     );
 }
-async function regular(source: string, signal: AbortSignal, max = maxFile) {
+async function regular(source: string, signal: AbortSignal) {
   publicPath(source);
   // Runtime workspace roots (for example playground) are projected directories.
   // Resolve only the parent: the leaf must still be a real file, and both the
@@ -56,12 +81,13 @@ async function regular(source: string, signal: AbortSignal, max = maxFile) {
   const info = await lstat(source);
   if (!info.isFile() || info.nlink !== 1)
     throw invalid("Resources must be regular files without aliases.");
-  return readExactHostFile(
-    root,
-    path.relative(root, source).split(path.sep).join("/"),
-    max,
-    signal,
-  );
+  const relative = path.relative(root, source).split(path.sep).join("/");
+  return {
+    sizeBytes: info.size,
+    read: (max = CONTEXT_FILE_MAX_BYTES) =>
+      readExactHostFile(root, relative, max, signal),
+    hash: (max?: number) => hashExactHostFile(root, relative, signal, max),
+  };
 }
 
 function utf8(bytes: Uint8Array) {
@@ -75,10 +101,9 @@ async function prepare(
   input: Json,
   context: CommandExecutionContext,
   operationId: string,
-  // File snapshots are Buffers, which a Blob accepts without copying.
-  contents: Map<string, Uint8Array<ArrayBuffer>>,
   signal: AbortSignal,
-): Promise<Metadata> {
+) {
+  const files = new Map<string, File | FileSource>();
   const canonicalCwd = await realpath(context.cwd);
   const inputInbox = String(input.inbox_id);
   const inbox =
@@ -101,33 +126,40 @@ async function prepare(
       : {}),
     ...(input.card_kind === "profile" ? { card_kind: "profile" as const } : {}),
   };
-  let total = 0;
+  let boundedBytes = 0;
   let fragmentBytes = 0;
-  const upload = async (
-    source: string,
-    segment: Json,
-    raw = false,
-  ): Promise<string> => {
-    let snapshot = await regular(source, signal);
+  const upload = async (source: string, segment: Json): Promise<string> => {
+    const file = await regular(source, signal);
+    if (file.sizeBytes > maxAttachmentBytes)
+      throw invalid("The upload limit is 1 GiB per attachment.");
     const filename = path.basename(source);
     const format = inferFileMetadata(filename);
+    if (
+      segment.type === "document" &&
+      segment.mode === undefined &&
+      file.sizeBytes > CONTEXT_FILE_MAX_BYTES
+    )
+      segment.mode = "file";
     if (
       segment.mode === "document" &&
       format.representation_format !== "markdown"
     )
       throw invalid("mode=document requires a Markdown file.");
+    let snapshot: RuntimeFileSnapshot | FileSource;
     if (segment.type === "fragment") {
-      if (snapshot.sizeBytes > 2 * 1024 * 1024)
+      if (fragmentBytes + file.sizeBytes > maxFragments)
         throw invalid("Fragments exceed the combined 2 MiB limit.");
+      snapshot = await file.read(maxFragments);
       const text = utf8(snapshot.content);
       if (!text.trim()) throw invalid("Fragment content must not be blank.");
       fragmentBytes += snapshot.sizeBytes;
     } else if (
-      !raw &&
       segment.type === "document" &&
       segment.mode !== "file" &&
+      segment.mode !== "tree" &&
       format.representation_format === "markdown"
     ) {
+      snapshot = await file.read();
       utf8(snapshot.content);
       snapshot = await bundleDocumentImages(
         { ...snapshot, filePath: `./playground/${filename}` },
@@ -136,25 +168,30 @@ async function prepare(
             throw invalid(
               "Document image paths cannot contain colons on Windows.",
             );
-          return {
-            ...(await regular(
-              path.resolve(
-                path.dirname(source),
-                relative.slice("./playground/".length),
-              ),
-              readSignal,
-            )),
-            filePath: relative,
-          };
+          const image = await regular(
+            path.resolve(
+              path.dirname(source),
+              relative.slice("./playground/".length),
+            ),
+            readSignal,
+          );
+          return { ...(await image.read()), filePath: relative };
         },
         signal,
       );
+    } else {
+      snapshot = await file.hash(
+        segment.mode === "tree" ? CONTEXT_FILE_MAX_BYTES : maxAttachmentBytes,
+      );
     }
-    if (snapshot.sizeBytes > maxFile)
-      throw invalid("A resource exceeds 50 MiB.");
-    total += snapshot.sizeBytes;
-    if (total > 512 * 1024 * 1024) throw invalid("New uploads exceed 512 MiB.");
-    if (fragmentBytes > 2 * 1024 * 1024)
+    if ("content" in snapshot || segment.mode === "tree") {
+      if (snapshot.sizeBytes > CONTEXT_FILE_MAX_BYTES)
+        throw invalid("A resource exceeds 50 MiB.");
+      boundedBytes += snapshot.sizeBytes;
+      if (boundedBytes > 512 * 1024 * 1024)
+        throw invalid("Tree and document uploads exceed 512 MiB.");
+    }
+    if (fragmentBytes > maxFragments)
       throw invalid("Fragments exceed the combined 2 MiB limit.");
     const upload_id = `upload_${metadata.uploads.length}`;
     metadata.uploads.push({
@@ -164,7 +201,12 @@ async function prepare(
       size_bytes: snapshot.sizeBytes,
       sha256: snapshot.sha256,
     });
-    contents.set(upload_id, snapshot.content as Uint8Array<ArrayBuffer>);
+    files.set(
+      upload_id,
+      "content" in snapshot
+        ? new File([snapshot.content], upload_id)
+        : snapshot,
+    );
     return upload_id;
   };
   for (const value of input.message_segments as Json[]) {
@@ -175,7 +217,7 @@ async function prepare(
     if (typeof source !== "string") {
       if (segment.type === "fragment") {
         fragmentBytes += Buffer.byteLength(String(segment.content));
-        if (fragmentBytes > 2 * 1024 * 1024)
+        if (fragmentBytes > maxFragments)
           throw invalid("Fragments exceed the combined 2 MiB limit.");
       }
       metadata.segments.push(segment);
@@ -232,7 +274,7 @@ async function prepare(
             entries.push({
               kind: "file",
               relative_path: child,
-              upload_id: await upload(full, segment, true),
+              upload_id: await upload(full, segment),
             });
           }
         }
@@ -258,7 +300,7 @@ async function prepare(
   }
   if (Buffer.byteLength(JSON.stringify(metadata)) > 5 * 1024 * 1024)
     throw invalid("Prepared message metadata exceeds 5 MiB.");
-  return metadata;
+  return { metadata, files };
 }
 function validateResult(value: unknown, metadata?: Metadata): Json {
   const failure = () =>
@@ -444,29 +486,34 @@ export async function executeMessageSend(
       "invalid_input",
       "A message send needs an operation ID.",
     );
-  const contents = new Map<string, Uint8Array<ArrayBuffer>>();
-  const metadata = await prepare(
+  const controller = new AbortController();
+  const { metadata, files } = await prepare(
     input,
     context,
     operationId,
-    contents,
-    new AbortController().signal,
+    controller.signal,
   );
+  const idle = transferTimeout(controller);
   const body = new FormData();
-  body.append("metadata", JSON.stringify(metadata));
-  for (const upload of metadata.uploads)
-    body.append(
-      "file",
-      new Blob([contents.get(upload.upload_id)!]),
-      upload.upload_id,
+  try {
+    body.append("metadata", JSON.stringify(metadata));
+    // Passing a filename to append makes Node wrap the File and lose its stream.
+    for (const [name, file] of files)
+      body.append(
+        "file",
+        file instanceof File ? file : new UploadFile(name, file, idle.refresh),
+      );
+    const response = await context.client.request(
+      "/api/agent/v1/messages/commit",
+      {
+        method: "POST",
+        headers: { "x-teamhub-operation-id": operationId },
+        body,
+        signal: files.size ? idle.signal : undefined,
+      },
     );
-  const response = await context.client.request(
-    "/api/agent/v1/messages/commit",
-    {
-      method: "POST",
-      headers: { "x-teamhub-operation-id": operationId },
-      body,
-    },
-  );
-  return validateResult(await readJson(response), metadata);
+    return validateResult(await readJson(response), metadata);
+  } finally {
+    idle.close();
+  }
 }

@@ -3,6 +3,7 @@ import {
   createTeamHubClient,
   operationHeaders,
   teamHubData,
+  transferTimeout,
 } from "./http-client.js";
 import {
   errorExitCode,
@@ -20,6 +21,22 @@ const config = {
   scope: { kind: "room" as const, id: "room_one" },
 };
 describe("direct TeamHub HTTP client", () => {
+  it("times out an idle transfer while allowing continued progress", () => {
+    vi.useFakeTimers();
+    const idle = transferTimeout();
+    try {
+      vi.advanceTimersByTime(179_000);
+      idle.refresh();
+      vi.advanceTimersByTime(179_000);
+      expect(idle.signal.aborted).toBe(false);
+      vi.advanceTimersByTime(1_000);
+      expect(idle.signal.aborted).toBe(true);
+    } finally {
+      idle.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("sends stable identity and business target directly without internal lifecycle fields", async () => {
     const fetcher = vi
       .fn<typeof fetch>()

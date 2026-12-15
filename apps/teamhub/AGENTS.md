@@ -330,6 +330,11 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   publishing the flushed object. A cancelled upload removes its staging file
   instead of returning an object; an already-blocked source read still has to
   return before cancellation can be observed.
+- Set `TEAMHUB_LARGE_MESSAGE_FILES=true` on TeamHub and the Web host to
+  stream original Room attachments of up to 1 GiB each. Retain the 1 GiB disk
+  reserve, scoped authorization, digest checks and atomic cleanup. Keep
+  bounded document conversions, previews, folder uploads and fragments
+  separate. The default keeps the existing upload limits.
 - PostgreSQL is recovery authority; SSE is a low-latency wake signal.
 - Realtime subscribers may close while a full queue disconnects them;
   concurrent shutdown must not block delivery to other Topics. The Done

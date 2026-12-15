@@ -19,12 +19,32 @@ func (a *App) uploadMessageAttachment(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if a.cfg.LargeMessageFiles {
+		// Do not stage an unbounded body until Room access has been checked.
+		// UploadMessageAttachment rechecks it inside the transaction.
+		_, err := a.collaboration.AuthorizedRoom(c.Request.Context(), currentPrincipal(c).Session.AccountID, c.Param("roomId"))
+		if a.notFoundOrError(c, "authorize message attachment", err) {
+			return
+		}
+		upload, object, err := a.streamMessageAttachment(c)
+		switch {
+		case errors.Is(err, collaboration.ErrInvalidMessageAttachment):
+			a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "message attachment upload is invalid")
+		case errors.Is(err, artifactstore.ErrTooLarge):
+			a.writeMessageAttachmentTooLarge(c, artifactstore.MaxMessageFileBytes)
+		case errors.Is(err, artifactstore.ErrStorageCapacity):
+			a.writeError(c, http.StatusInsufficientStorage, "INSUFFICIENT_STORAGE", "not enough storage for the message attachment")
+		case err != nil:
+			a.writeArtifactStorageError(c, err)
+		default:
+			a.publishMessageAttachment(c, key, upload, object)
+		}
+		return
+	}
 	upload, err := a.parseMessageAttachmentUpload(c)
 	if err != nil {
 		if errors.Is(err, artifactstore.ErrTooLarge) || isMaxBytesError(err) {
-			code, limit := "too_large", a.cfg.ArtifactMaxBytes
-			a.writeErrorWithDetails(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "message attachment exceeds the configured limit",
-				[]httpapi.ErrorDetail{{Field: "content", Code: &code, Reason: "exceeds the attachment size limit", LimitBytes: &limit}})
+			a.writeMessageAttachmentTooLarge(c, a.cfg.ArtifactMaxBytes)
 		} else {
 			a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "message attachment upload is invalid")
 		}
@@ -36,6 +56,16 @@ func (a *App) uploadMessageAttachment(c *gin.Context) {
 		a.writeArtifactStorageError(c, err)
 		return
 	}
+	a.publishMessageAttachment(c, key, upload, object)
+}
+
+func (a *App) writeMessageAttachmentTooLarge(c *gin.Context, limit int64) {
+	code := "too_large"
+	a.writeErrorWithDetails(c, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "message attachment exceeds the configured limit",
+		[]httpapi.ErrorDetail{{Field: "content", Code: &code, Reason: "exceeds the attachment size limit", LimitBytes: &limit}})
+}
+
+func (a *App) publishMessageAttachment(c *gin.Context, key string, upload collaboration.MessageAttachmentUpload, object artifactstore.Object) {
 	keepObject := false
 	defer func() {
 		if !keepObject {

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TeamHubArtifactDownloadProgress } from "@/features/teamhub/teamhub-types";
 
-import { triggerArtifactDownload } from "./artifact-preview-loader";
+import {
+  triggerArtifactDownload,
+  type ArtifactDownloadSource,
+} from "./artifact-preview-loader";
 
 export type FileDownloadStatus =
   | "idle"
@@ -45,18 +48,15 @@ interface ScopedDownloadState {
   state: FileDownloadState;
 }
 
-/**
- * Manages a bounded file download with streaming progress, cancellation,
- * completion feedback, and error recovery.
- */
 export function useFileDownload({
   download,
   filename,
   resetKey,
   sizeBytes,
 }: {
-  /** Fetches the file Blob while reporting progress. Absent disables downloading. */
-  download?: (options: FileDownloadRequestOptions) => Promise<Blob>;
+  download?: (
+    options: FileDownloadRequestOptions,
+  ) => Promise<ArtifactDownloadSource>;
   filename: string;
   /** Resets and aborts any active transfer when the target resource identity changes. */
   resetKey?: string;
@@ -192,23 +192,30 @@ export function useFileDownload({
 
     void (async () => {
       try {
-        const blob = await download({
+        const source = await download({
           onProgress: handleProgress,
           signal: controller.signal,
         });
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          if ("dispose" in source) source.dispose();
+          return;
+        }
         clearTimers();
-        triggerArtifactDownload(blob, safeDownloadFilename(capturedFilename));
+        triggerArtifactDownload(source, safeDownloadFilename(capturedFilename));
         if (!isCurrent()) return;
         controllerRef.current = null;
+        if ("url" in source) {
+          setScoped({ key: capturedKey, state: IDLE_FILE_DOWNLOAD_STATE });
+          return;
+        }
         setScoped({
           key: capturedKey,
           state: {
             justCompleted: true,
-            loadedBytes: blob.size,
+            loadedBytes: source.size,
             percent: 100,
             status: "done",
-            totalBytes: blob.size,
+            totalBytes: source.size,
           },
         });
         completionTimerRef.current = window.setTimeout(() => {

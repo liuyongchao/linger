@@ -36,7 +36,9 @@ import { ArtifactReadingViewport } from "./artifact-reading-viewport";
 import { ArtifactContentRendererLoader } from "./artifact-content-renderer-loader";
 import {
   downloadArtifactPreview,
+  downloadLatestFile,
   loadArtifactPreview,
+  needsBrowserDownload,
   type LoadedArtifactPreview,
 } from "./artifact-preview-loader";
 import {
@@ -152,25 +154,21 @@ export function ArtifactPreviewSurface({
     documentId,
     filename: resolvedFilename,
     mediaType: preview?.version.media_type,
+    sizeBytes: preview?.version.size_bytes,
     ...(isHistoricalVersion ? { versionId } : {}),
   });
   const download = useFileDownload({
     download:
       preview && !desktopActions
-        ? async ({ onProgress, signal }) =>
+        ? (options) =>
             isHistoricalVersion
-              ? downloadArtifactPreview({
-                  client,
-                  onProgress,
-                  preview,
-                  signal,
+              ? downloadArtifactPreview({ client, preview, ...options })
+              : downloadLatestFile(client, documentId, {
+                  ...options,
+                  preferBrowser: needsBrowserDownload(
+                    preview.version.size_bytes,
+                  ),
                 })
-              : (
-                  await client.downloadLatestDocument(documentId, {
-                    onProgress,
-                    signal,
-                  })
-                ).blob
         : undefined,
     filename: resolvedFilename,
     resetKey: `${documentId}:${versionId ?? ""}`,

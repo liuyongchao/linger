@@ -1,9 +1,17 @@
-import { link, mkdtemp, open, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  link,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readExactHostFile } from "./host-file-reader.js";
+import { hashExactHostFile, readExactHostFile } from "./host-file-reader.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -25,6 +33,54 @@ const read = (root: string) =>
   readExactHostFile(root, "report.md", 1024, new AbortController().signal);
 
 describe("pinned publication file aliases", () => {
+  it("rejects a new alias before streaming a prepared file", async () => {
+    const { root, file, alias } = await fixture();
+    const source = await hashExactHostFile(
+      root,
+      "report.md",
+      new AbortController().signal,
+    );
+    await link(file, alias);
+    await expect(source.stream().getReader().read()).rejects.toMatchObject({
+      code: "unavailable",
+    });
+  });
+
+  it("rejects growth during upload and before replay", async () => {
+    const { root, file } = await fixture();
+    await writeFile(file, Buffer.alloc(1024 * 1024));
+    const source = await hashExactHostFile(
+      root,
+      "report.md",
+      new AbortController().signal,
+    );
+    const reader = source.stream().getReader();
+    expect((await reader.read()).done).toBe(false);
+    await appendFile(file, "changed");
+    const finish = async () => {
+      while (!(await reader.read()).done) continue;
+    };
+    await expect(finish()).rejects.toMatchObject({ code: "changed" });
+    await expect(source.stream().getReader().read()).rejects.toMatchObject({
+      code: "changed",
+    });
+  });
+
+  it("stops delivery when the reader is aborted", async () => {
+    const { root, file } = await fixture();
+    await writeFile(file, Buffer.alloc(1024 * 1024));
+    const controller = new AbortController();
+    const source = await hashExactHostFile(
+      root,
+      "report.md",
+      controller.signal,
+    );
+    const reader = source.stream().getReader();
+    expect((await reader.read()).done).toBe(false);
+    controller.abort();
+    await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("keeps ordinary files readable but rejects an existing hardlink", async () => {
     const { root, file, alias } = await fixture();
     expect(Buffer.from((await read(root)).content).toString()).toBe(

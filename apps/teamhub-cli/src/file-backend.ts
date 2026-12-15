@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import type { TeamHubFileBackend } from "./files/teamhub-working-copies.js";
+import type {
+  TeamHubFileBackend,
+  TeamHubFileStream,
+} from "./files/teamhub-working-copies.js";
 import { CliError } from "./errors.js";
 import {
   readBounded,
   teamHubData,
+  transferTimeout,
   type TeamHubHttpClient,
 } from "./http-client.js";
 import { displayText } from "./display-text.js";
@@ -19,6 +23,57 @@ function query(values: Record<string, unknown>): string {
     if (value !== undefined) params.set(key, displayText(value));
   return params.size ? `?${params.toString()}` : "";
 }
+
+function verifiedStream(
+  response: Response,
+  sha256: string,
+  idle: ReturnType<typeof transferTimeout>,
+): TeamHubFileStream {
+  const header = response.headers.get("content-length");
+  const length = header === null ? null : Number(header);
+  if (
+    header !== null &&
+    (!/^\d+$/.test(header) || !Number.isSafeInteger(length))
+  )
+    throw invalid();
+  idle.refresh();
+  return {
+    close: idle.close,
+    async *chunks(signal) {
+      const hash = createHash("sha256");
+      let size = 0;
+      const reader = response.body?.getReader();
+      signal.addEventListener("abort", idle.close, { once: true });
+      try {
+        while (reader) {
+          signal.throwIfAborted();
+          const next = await reader.read().catch(() => {
+            throw new CliError(
+              "connection_failed",
+              "The connection closed before the response was complete.",
+            );
+          });
+          if (next.done) break;
+          size += next.value.byteLength;
+          if (length !== null && size > length) throw invalid();
+          idle.refresh();
+          hash.update(next.value);
+          yield next.value;
+        }
+        if (
+          (length !== null && size !== length) ||
+          hash.digest("hex") !== sha256
+        )
+          throw invalid();
+      } finally {
+        signal.removeEventListener("abort", idle.close);
+        await reader?.cancel().catch(() => undefined);
+        reader?.releaseLock();
+      }
+    },
+  };
+}
+
 export function createFileBackend(
   client: TeamHubHttpClient,
 ): TeamHubFileBackend & {
@@ -58,7 +113,7 @@ export function createFileBackend(
   };
   return {
     list,
-    async download(name, selectedFormat) {
+    async download(name, selectedFormat, raw) {
       let documentId = /^document_[A-Za-z0-9_-]+$/.test(name)
         ? name
         : undefined;
@@ -77,38 +132,59 @@ export function createFileBackend(
           );
         documentId = matches[0]!.document_id as string;
       }
-      const response = await client.request(
-        `${root}/${encodeURIComponent(documentId)}${"/content"}${query({ format: selectedFormat })}`,
-        { method: "GET" },
-      );
-      if (response.status === 202)
-        throw new CliError(
-          "projection_pending",
-          "Current Document content is being prepared; retry shortly.",
+      const idle = transferTimeout();
+      try {
+        const response = await client.request(
+          `${root}/${encodeURIComponent(documentId)}/content${query({ format: selectedFormat })}`,
+          {
+            method: "GET",
+            headers: { "accept-encoding": "identity" },
+            signal: idle.signal,
+          },
         );
-      const content = await readBounded(response, 50 * 1024 * 1024);
-      const sha256 = response.headers.get("x-content-sha256") ?? "";
-      const versionId = response.headers.get("x-document-version-id") ?? "";
-      const encodedName = response.headers.get("x-document-filename") ?? "";
-      const filename = Buffer.from(encodedName, "base64url").toString("utf8");
-      const readOnly = response.headers.get("x-document-read-only");
-      if (
-        !versionId ||
-        !filename ||
-        /[/\\\0]/u.test(filename) ||
-        Buffer.from(filename).toString("base64url") !== encodedName ||
-        !["true", "false"].includes(readOnly ?? "") ||
-        createHash("sha256").update(content).digest("hex") !== sha256
-      )
-        throw invalid();
-      return {
-        documentId,
-        versionId,
-        name: filename,
-        sha256,
-        readOnly: readOnly === "true",
-        content,
-      };
+        if (response.status === 202)
+          throw new CliError(
+            "projection_pending",
+            "Current Document content is being prepared; retry shortly.",
+          );
+        const sha256 = response.headers.get("x-content-sha256") ?? "";
+        const versionId = response.headers.get("x-document-version-id") ?? "";
+        const encodedName = response.headers.get("x-document-filename") ?? "";
+        const filename = Buffer.from(encodedName, "base64url").toString("utf8");
+        const readOnly = response.headers.get("x-document-read-only");
+        if (
+          !versionId ||
+          !filename ||
+          /[/\\\0]/u.test(filename) ||
+          Buffer.from(filename).toString("base64url") !== encodedName ||
+          !["true", "false"].includes(readOnly ?? "") ||
+          !/^[0-9a-f]{64}$/.test(sha256)
+        )
+          throw invalid();
+        const metadata = {
+          documentId,
+          versionId,
+          name: filename,
+          sha256,
+          readOnly: readOnly === "true",
+        };
+        if (
+          (selectedFormat === undefined || selectedFormat === "markdown") &&
+          (raw || (!metadata.readOnly && !/\.(md|markdown)$/iu.test(filename)))
+        )
+          return {
+            ...metadata,
+            content: verifiedStream(response, sha256, idle),
+          };
+        const content = await readBounded(response, 50 * 1024 * 1024);
+        if (createHash("sha256").update(content).digest("hex") !== sha256)
+          throw invalid();
+        idle.close();
+        return { ...metadata, content };
+      } catch (error) {
+        idle.close();
+        throw error;
+      }
     },
     async replace(input) {
       let response: Response;

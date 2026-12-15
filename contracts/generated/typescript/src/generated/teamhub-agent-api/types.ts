@@ -1317,6 +1317,7 @@ export interface components {
         filename: string;
         representation_format: string;
         media_type: string;
+        /** Format: int64 */
         size_bytes: number;
         sha256: string;
       }[];
@@ -1425,7 +1426,7 @@ export interface components {
     AgentMessageCommitMultipart: {
       /** @description Strict AgentMessageCommitMetadata JSON, at most 5 MiB, sent before file parts. Uploads identify immutable file parts by upload_id; file part filename is that ID. Local filesystem paths and binary/base64 data do not belong in metadata. Like every Agent command, it carries no execution fields: the CLI names its Local Run in the X-TeamHub-Run-Id header, which TeamHub records on the Message only for a running Run of the same Tenant and Agent whose status shows in the target's collaboration Room. */
       metadata: string;
-      /** @description Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined. */
+      /** @description Repeated opaque upload_id file parts. Default limit 50 MiB each and 512 MiB combined. With large message files enabled, each ordinary file can contain up to 1 GiB (1073741824 bytes). Multipart framing and other ordinary files do not count toward that limit. Folder, import and fragment limits still apply. */
       file?: string[];
     };
     AgentMessageCommitResponse: {

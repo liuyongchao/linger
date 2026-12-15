@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, realpathSync } from "node:fs";
+import { type BigIntStats, constants, realpathSync } from "node:fs";
 import {
   type FileHandle,
   lstat,
@@ -7,6 +7,7 @@ import {
   open,
   realpath,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import path from "node:path";
 import { isWindowsReservedName } from "@linger/service-kit";
@@ -19,6 +20,7 @@ import {
 } from "./host-file-system.js";
 import {
   ContextRuntimeFileError,
+  hashExactHostFile,
   normalizeWorkspaceLogicalPath,
   readExactHostFile,
   CONTEXT_FILE_MAX_BYTES,
@@ -454,19 +456,19 @@ function createSingleRootWorkspaceFiles(input: {
       parents.push({ filePath: current, dev: stat.dev, ino: stat.ino });
     }
     const target = path.join(canonicalRoot, filePath);
-    const stat = await lstat(target, { bigint: true }).catch(
-      (error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "ENOENT"
-        )
-          return null;
-        throw error;
-      },
-    );
-    if (stat && (stat.isSymbolicLink() || !stat.isFile())) throw invalidEntry();
+    const stat = await statIfPresent(target);
+    if (stat && (stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1n))
+      throw invalidEntry();
     return { target, stat, parents };
+  };
+  const fingerprint: TeamHubWorkspaceFiles["inspect"] = async (filePath) => {
+    if (!(await inspect(filePath)).stat) return null;
+    const { sha256 } = await hashExactHostFile(
+      hostRoot,
+      filePath,
+      input.signal,
+    );
+    return { sha256 };
   };
   const read: TeamHubWorkspaceFiles["read"] = async (filePath) => {
     const inspected = await inspect(filePath);
@@ -502,12 +504,12 @@ function createSingleRootWorkspaceFiles(input: {
       return validate(absolute.slice(matchingRoot.length + 1));
     },
     read,
-    async inspect(filePath) {
-      const value = await read(filePath);
-      return value ? { sha256: value.sha256 } : null;
-    },
+    inspect: fingerprint,
     async install(filePath, content, expectedSHA256) {
-      if (content.byteLength > CONTEXT_FILE_MAX_BYTES) {
+      if (
+        content instanceof Uint8Array &&
+        content.byteLength > CONTEXT_FILE_MAX_BYTES
+      ) {
         throw new TeamHubFileError("too_large", "File exceeds 50 MiB");
       }
       const inspected = await inspect(filePath);
@@ -523,13 +525,23 @@ function createSingleRootWorkspaceFiles(input: {
           constants.O_NOFOLLOW,
         0o600,
       );
+      let created: BigIntStats | undefined;
       try {
-        await handle.writeFile(content);
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      try {
+        let written: BigIntStats;
+        try {
+          created = await handle.stat({ bigint: true });
+          await writeFile(
+            handle,
+            content instanceof Uint8Array
+              ? content
+              : content.chunks(input.signal),
+            { signal: input.signal },
+          );
+          await handle.sync();
+          written = await handle.stat({ bigint: true });
+        } finally {
+          await handle.close();
+        }
         const verifyTarget = async () => {
           input.signal.throwIfAborted();
           for (const parent of inspected.parents) {
@@ -542,8 +554,18 @@ function createSingleRootWorkspaceFiles(input: {
             )
               throw changed();
           }
-          const current = await read(filePath);
+          const current = await fingerprint(filePath);
           if ((current?.sha256 ?? null) !== expectedSHA256) throw changed();
+          const named = await lstat(temporary, { bigint: true });
+          if (
+            !named.isFile() ||
+            named.nlink !== 1n ||
+            named.dev !== written.dev ||
+            named.ino !== written.ino ||
+            named.size !== written.size ||
+            named.mtimeNs !== written.mtimeNs
+          )
+            throw changed();
           input.signal.throwIfAborted();
         };
         if (expectedSHA256 === null) {
@@ -573,10 +595,27 @@ function createSingleRootWorkspaceFiles(input: {
         }
         await syncHostDirectory(path.dirname(inspected.target));
       } finally {
-        await rm(temporary, { force: true });
+        const remaining = await statIfPresent(temporary);
+        if (
+          created &&
+          remaining &&
+          remaining.dev === created.dev &&
+          remaining.ino === created.ino
+        )
+          await rm(temporary, { force: true });
       }
     },
   };
+}
+
+async function statIfPresent(filePath: string) {
+  try {
+    return await lstat(filePath, { bigint: true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    throw error;
+  }
 }
 
 async function ensurePrivateDirectory(directory: string): Promise<void> {

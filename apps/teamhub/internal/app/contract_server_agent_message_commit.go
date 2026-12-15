@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentsendmessage"
 	artifactstore "github.com/simplexai-labs/linger/apps/teamhub/internal/artifact"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/document"
+	teamhubagentapi "github.com/simplexai-labs/linger/contracts-go/teamhubagentapi"
 )
 
 // commitAgentMessage stages transport bytes without publishing business state;
@@ -24,21 +26,23 @@ func (a *App) commitAgentMessage(c *gin.Context) {
 		a.writeAgentSendMessageError(c, agentauth.ErrCredentialInvalid)
 		return
 	}
-	reader, err := agentFileToolMultipartReader(c, (512<<20)+(8<<20))
+	var reader *multipart.Reader
+	var err error
+	if a.cfg.LargeMessageFiles {
+		reader, err = messageMultipartReader(c)
+	} else {
+		reader, err = agentFileToolMultipartReader(c, (512<<20)+(8<<20))
+	}
 	if err != nil {
 		a.writeInvalidAgentSendMessage(c)
 		return
 	}
 	part, err := reader.NextPart()
 	if err != nil || part.FormName() != "metadata" || part.FileName() != "" {
-		if part != nil {
-			_ = part.Close()
-		}
 		a.writeInvalidAgentSendMessage(c)
 		return
 	}
 	metadata, err := io.ReadAll(io.LimitReader(part, (5<<20)+1))
-	_ = part.Close()
 	if err != nil || len(metadata) > 5<<20 {
 		a.writeInvalidAgentSendMessage(c)
 		return
@@ -65,6 +69,7 @@ func (a *App) commitAgentMessage(c *gin.Context) {
 		return
 	}
 	input := agentsendmessage.Input{SourceInboxIDs: []string{}, InvocationID: envelope.InvocationID, InboxID: envelope.InboxID, SourceMessageID: envelope.SourceMessageID, Continues: envelope.Continues, CardTitle: envelope.CardTitle, CardKind: envelope.CardKind, Atomic: &agentsendmessage.AtomicInput{Segments: envelope.Segments, Uploads: envelope.Uploads}}
+	input.LargeMessageFiles = a.cfg.LargeMessageFiles
 	if agentsendmessage.ValidateAtomicInput(input) != nil {
 		a.writeInvalidAgentSendMessage(c)
 		return
@@ -86,14 +91,10 @@ func (a *App) commitAgentMessage(c *gin.Context) {
 	for index, upload := range input.Atomic.Uploads {
 		file, err := reader.NextPart()
 		if err != nil || file.FormName() != "file" || file.FileName() != upload.UploadID {
-			if file != nil {
-				_ = file.Close()
-			}
 			a.writeInvalidAgentSendMessage(c)
 			return
 		}
-		object, err := a.artifacts.Put(c.Request.Context(), io.LimitReader(file, upload.SizeBytes+1))
-		_ = file.Close()
+		object, err := a.putMessageFile(c, io.LimitReader(file, upload.SizeBytes+1))
 		if err != nil {
 			a.writeAgentMessageCommitError(c, err)
 			return
@@ -104,11 +105,7 @@ func (a *App) commitAgentMessage(c *gin.Context) {
 			return
 		}
 	}
-	extra, err := reader.NextPart()
-	if extra != nil {
-		_ = extra.Close()
-	}
-	if !errors.Is(err, io.EOF) {
+	if _, err := reader.NextPart(); !errors.Is(err, io.EOF) {
 		a.writeInvalidAgentSendMessage(c)
 		return
 	}
@@ -130,6 +127,9 @@ func (a *App) writeAgentMessageCommitError(c *gin.Context, err error) bool {
 	// Resource publication retains the existing file-domain errors even though
 	// its transaction is now committed with the message.
 	switch {
+	case errors.Is(err, artifactstore.ErrStorageCapacity):
+		a.writeAgentAPIError(c, http.StatusInsufficientStorage, teamhubagentapi.AgentApiErrorCodeDependencyUnavailable, "not enough storage for the message attachment")
+		return true
 	case errors.Is(err, document.ErrAgentTreePathConflict),
 		errors.Is(err, document.ErrVersionConflict), errors.Is(err, document.ErrIdempotencyConflict),
 		errors.Is(err, document.ErrInvalidInput), errors.Is(err, document.ErrNotFound), errors.Is(err, document.ErrConflict),

@@ -3,7 +3,10 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 
 import { writeDocumentLinkClipboard } from "@/features/rooms/files/document-clipboard-link";
-import { triggerArtifactDownload } from "@/features/rooms/files/artifact-preview-loader";
+import {
+  downloadLatestFile,
+  triggerArtifactDownload,
+} from "@/features/rooms/files/artifact-preview-loader";
 import { documentDetailPath } from "@/features/rooms/files/document-detail-routes";
 import { teamHubData, teamHubDone } from "@/features/teamhub/teamhub-api";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
@@ -98,8 +101,8 @@ export function useMyDocumentsDocumentActions({
         }),
       );
       const filename = documentFileName(document);
-      const content = await client.downloadLatestDocument(document.id);
-      triggerArtifactDownload(content.blob, filename);
+      const source = await downloadLatestFile(client, document.id);
+      triggerArtifactDownload(source, filename);
     } catch (exportError) {
       setError(
         exportError instanceof Error

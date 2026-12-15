@@ -22,6 +22,7 @@ import {
   resolveArtifactPreviewMediaType,
 } from "@/features/rooms/files/artifact-renderer-policy";
 import {
+  downloadLatestFile,
   loadArtifactPreview,
   triggerArtifactDownload,
 } from "@/features/rooms/files/artifact-preview-loader";
@@ -149,10 +150,10 @@ export function DocumentVersionPreview({
     setDownloading(true);
     setError(null);
     try {
-      const content = await client.downloadLatestDocument(document.id, {
+      const source = await downloadLatestFile(client, document.id, {
         signal: controller.signal,
       });
-      triggerArtifactDownload(content.blob, previewFilename);
+      triggerArtifactDownload(source, previewFilename);
     } catch (downloadError) {
       if (!controller.signal.aborted) {
         setError(

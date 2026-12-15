@@ -41,6 +41,19 @@ export async function teamHubData<T>(call: Promise<{ data?: T }>): Promise<T> {
 const DEFAULT_UPGRADE_MAX_RETRIES = 3;
 const DEFAULT_UPGRADE_RETRY_AFTER_SECONDS = 5;
 const MAX_UPGRADE_RETRY_AFTER_SECONDS = 10;
+const HTTP_TIMEOUT_MS = 180_000;
+
+export function transferTimeout(controller = new AbortController()) {
+  const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS).unref();
+  return {
+    signal: controller.signal,
+    refresh: () => timer.refresh(),
+    close() {
+      clearTimeout(timer);
+      controller.abort();
+    },
+  };
+}
 
 function parseRetryAfterSeconds(header: string | null): number | undefined {
   if (!header) return undefined;
@@ -122,7 +135,7 @@ export function createTeamHubClient(
           ...options,
           headers,
           redirect: "error",
-          signal: options.signal ?? AbortSignal.timeout(180_000),
+          signal: options.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
         });
       } catch {
         timing?.record("http", timing.now() - started, {
