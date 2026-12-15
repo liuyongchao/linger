@@ -5906,7 +5906,7 @@ it("captures real SSE overflow, plain-text HTTP 503/400, and socket resets throu
   }
 });
 
-it("stops and omits length-truncated Pi responses without executing tool calls", async () => {
+it("stops and omits length-truncated Pi responses and persistent blocked Pi tool loops", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "linger-pi-incomplete-"));
   try {
     const result = await run(
@@ -5992,7 +5992,7 @@ it("stops and omits length-truncated Pi responses without executing tool calls",
         agentDir,
         model,
         thinkingLevel: "off",
-        noTools: "all",
+        tools: ["read"],
         resourceLoader,
         sessionManager,
         settingsManager,
@@ -6227,6 +6227,51 @@ it("stops and omits length-truncated Pi responses without executing tool calls",
       );
       assert.equal(leakedInFifth, false);
       assert.equal(assistantEnds[4].stopReason, "stop");
+
+      writeFileSync(path.join(cwd, "example.txt"), "stable");
+      writeFileSync(path.join(cwd, "other.txt"), "new evidence");
+      const answer = assistantEnds[4];
+      let callId = 0;
+      const read = (...paths) => ({
+        message: {
+          ...answer,
+          stopReason: "toolUse",
+          content: paths.map((path) => ({
+            type: "toolCall", name: "read", id: "read_" + ++callId, arguments: { path },
+          })),
+        },
+      });
+      const repeat = () => [
+        ...Array.from({ length: 5 }, () => read("example.txt")),
+        read("example.txt", "example.txt", "example.txt"),
+        read("example.txt"),
+      ];
+      const results = [];
+      session.subscribe((event) => {
+        if (event.type === "message_end" && event.message.role === "toolResult") {
+          results.push(event.message);
+        }
+      });
+
+      scripted.push(...repeat(), read("example.txt"), { message: answer });
+      await session.prompt("keep reading");
+      assert.equal(scripted.length, 1, "Pi requested another turn after the third blocked batch");
+      assert.equal(assistantEnds.at(-1).stopReason, "error");
+      assert.match(assistantEnds.at(-1).errorMessage, /Linger loop guard/);
+      assert.deepEqual(results.map((r) => r.isError), [
+        false, false, false, false, false, true, true, true, true,
+      ]);
+      assert.equal(sessionManager.buildSessionContext().messages.some(
+        (m) => m.role === "assistant" && m.content.some((b) => b.id === "read_" + callId),
+      ), false);
+
+      results.length = 0;
+      scripted.unshift(...repeat(), read("example.txt", "other.txt"));
+      await session.prompt("try another file");
+      assert.equal(results[0].isError, false);
+      assert.equal(results.at(-2).isError, true);
+      assert.equal(results.at(-1).content[0].text, "new evidence");
+      assert.equal(assistantEnds.at(-1).stopReason, "stop");
 
       session.dispose();
 
