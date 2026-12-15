@@ -6237,7 +6237,7 @@ it("stops and omits length-truncated Pi responses and persistent blocked Pi tool
           ...answer,
           stopReason: "toolUse",
           content: paths.map((path) => ({
-            type: "toolCall", name: "read", id: "read_" + ++callId, arguments: { path },
+            type: "toolCall", name: "read", id: "read_" + ++callId, arguments: { path, limit: "2" },
           })),
         },
       });
