@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"io"
 	"slices"
 	"strings"
@@ -24,10 +25,17 @@ import (
 // active Agent and live Direct Room, even for an authenticated internal caller.
 func (b *WeChatBot) Dispatch(ctx context.Context, req wire.WeChatBotInternalRequest) (wire.WeChatBotInternalResponse, error) {
 	var out wire.WeChatBotInternalResponse
-	if req.SourceKey == "" || len(req.SourceKey) > 128 || (req.Action != "post" && req.Action != "resolve" && req.Action != "result") {
+	if req.SourceKey == "" || len(req.SourceKey) > 128 {
 		return out, ErrInvalid
 	}
 	if req.Multiple != nil && req.Action != "resolve" {
+		return out, ErrInvalid
+	}
+	switch req.Action {
+	case "scheduled_wake", "scheduled_result":
+		return b.dispatchScheduled(ctx, req)
+	case "post", "resolve", "result":
+	default:
 		return out, ErrInvalid
 	}
 	job, err := b.queries.GetWeChatBotJob(ctx, store.GetWeChatBotJobParams{
@@ -335,6 +343,14 @@ func (b *WeChatBot) download(ctx context.Context, req wire.WeChatBotInternalRequ
 			digest := sha256.Sum256(data)
 			if int64(len(data)) != actual.SizeBytes || hex.EncodeToString(digest[:]) != file.Sha256 {
 				return nil, ErrForbidden
+			}
+			if req.Action == "scheduled_result" {
+				if actual.MediaType != "image/png" || (actual.SourceRoomID.Valid && actual.SourceRoomID.String != req.RoomId) {
+					return nil, ErrForbidden
+				}
+				if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
+					return nil, ErrForbidden
+				}
 			}
 			remaining -= actual.SizeBytes
 			downloads = append(downloads, wire.WeChatBotDownloadedFile{

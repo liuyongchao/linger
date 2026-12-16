@@ -9,12 +9,17 @@ import {
 import type { BotConfig } from "./config.js";
 import type { Job, Journal, Lane } from "./journal.js";
 import type { NativeClient, OutgoingFile } from "./native.js";
-import { admitted, BotFault, requireValue } from "./policy.js";
+import { BotFault, requireValue } from "./policy.js";
 
 type Dispatch = components["schemas"]["WeChatBotInternalRequest"];
 type Result = components["schemas"]["WeChatBotInternalResponse"];
 
-function parts(job: Job, result: Result) {
+function parts(job: Job, result?: Result) {
+  if (job.native_message_id === null) {
+    if (job.event.mode === "text") return [job.final_text];
+    requireValue(job.final_text === "" && Array.isArray(job.files));
+  }
+  requireValue(result);
   const files = result.files ?? [];
   requireValue(
     result.message_id === job.published_message_id && Array.isArray(files),
@@ -29,6 +34,13 @@ function parts(job: Job, result: Result) {
       const file = files[index++];
       requireValue(file);
       const bytes = Buffer.from(file.data_base64, "base64");
+      if (job.native_message_id === null)
+        requireValue(
+          manifest.delivery === "auto" &&
+            /\.png$/iu.test(file.name) &&
+            file.media_type === "image/png" &&
+            bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a",
+        );
       total += bytes.byteLength;
       requireValue(
         total <= 24 * 1024 * 1024 &&
@@ -63,6 +75,7 @@ export class Worker {
   readonly #logger: JsonLogger;
   readonly #config: BotConfig;
   readonly #signal: AbortSignal;
+  readonly #deferred: Partial<Record<Lane, string>> = {};
   #healthy = false;
   constructor(
     journal: Journal,
@@ -131,9 +144,10 @@ export class Worker {
   }
 
   async deliver(lane: Lane) {
-    const job = await this.#journal.next(lane);
+    const job = await this.#journal.next(lane, this.#deferred[lane]);
+    delete this.#deferred[lane];
     if (!job) return;
-    if (!admitted((await this.#journal.binding()).policy, job.event)) {
+    if (!(await this.#journal.permitted(job))) {
       await this.#journal.advance(
         job,
         job.state === "delivering" ? "uncertain" : "failed",
@@ -150,7 +164,24 @@ export class Worker {
       room_id: c.room_id,
       source_key: job.source_key,
     };
-    if (job.state === "ready" || job.state === "claimed") {
+    if (job.native_message_id === null) {
+      if (job.event.mode === "text") {
+        requireValue(lane === "send");
+        return this.#deliverParts(job);
+      }
+      if (lane === "turn") {
+        // TeamHub atomically binds the real wake, defers when busy and retires
+        // terminal Runs. No inferred completion or fabricated incoming event.
+        const reply = await this.#dispatch(job, {
+          ...identity,
+          action: "scheduled_wake",
+          text: "",
+        });
+        if (job.state === "queued" && reply?.message_id === "")
+          this.#deferred.turn = job.seq;
+        return;
+      }
+    } else if (job.state === "ready" || job.state === "claimed") {
       if (job.expired) {
         await this.#journal.advance(job, "failed");
         return;
@@ -164,8 +195,7 @@ export class Worker {
       });
       if (reply) await this.#journal.complete(job, reply);
       return;
-    }
-    if (job.state === "queued") {
+    } else if (job.state === "queued") {
       let text = job.event.content.trim()
         ? job.event.content
         : JSON.stringify({
@@ -183,16 +213,22 @@ export class Worker {
     }
     const request: Dispatch = {
       ...identity,
-      action: "result",
+      action: job.native_message_id === null ? "scheduled_result" : "result",
       message_id: job.message_id,
       run_id: job.run_id!,
       published_message_id: job.published_message_id!,
       files: Array.isArray(job.files) ? job.files : job.files?.files,
       text: job.final_text,
-      ...(c.shared_room_id ? { shared_room_id: c.shared_room_id } : {}),
+      ...(job.native_message_id !== null && c.shared_room_id
+        ? { shared_room_id: c.shared_room_id }
+        : {}),
     };
     const result = await this.#dispatch(job, request);
     if (!result) return;
+    return this.#deliverParts(job, result);
+  }
+
+  async #deliverParts(job: Job, result?: Result) {
     try {
       const outgoing = parts(job, result);
       if (job.state === "published")
@@ -218,7 +254,13 @@ export class Worker {
     try {
       return await this.#hub.dispatchWeChatBot(request, this.#signal);
     } catch (error) {
-      if (!(error instanceof DispatchRejected)) throw error;
+      if (!(error instanceof DispatchRejected)) {
+        if (request.action === "scheduled_result")
+          this.#deferred.send = job.seq;
+        if (request.action === "scheduled_wake" && job.state === "queued")
+          this.#deferred.turn = job.seq;
+        throw error;
+      }
       await this.#journal.advance(
         job,
         job.state === "delivering" ? "uncertain" : "failed",
@@ -234,20 +276,25 @@ export class Worker {
     const key = job.source_key;
     const stored = await this.#journal.reservePart(key, index);
     if (stored?.confirmed) return;
-    const destination = job.event.room_id || job.event.from_user;
+    const target = job.native_message_id === null ? job.chat_id : job.event;
+    const destination =
+      typeof target === "string" ? target : target.room_id || target.from_user;
     const kind = typeof part === "string" ? "text" : "media";
     if (stored?.native_id) {
       await this.#native.confirm(stored.native_id, destination, kind);
     } else {
       const wait = await this.#journal.cooldown();
       if (wait) await sleep(wait, this.#signal);
-      if (!admitted((await this.#journal.binding()).policy, job.event))
-        throw new BotFault(403);
+      const check = async () => {
+        if (!(await this.#journal.permitted(job))) throw new BotFault(403);
+      };
+      await check();
       await this.#journal.intend(key, index);
       const submitted = await this.#native.submit(
-        job.event,
+        target,
         part,
         "wx-channel-" + sha256Hex(key + ":" + index),
+        job.native_message_id === null ? check : undefined,
       );
       await this.#journal.receipt(key, index, submitted.id);
       await this.#native.confirm(submitted.id, destination, kind, submitted);

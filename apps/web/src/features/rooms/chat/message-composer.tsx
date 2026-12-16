@@ -51,6 +51,7 @@ import { Button } from "@/components/ui/button";
 import { ModalDialog } from "@/components/ui/modal-dialog";
 import { markdownPlainText } from "@/features/teamhub/markdown-plain-text";
 import {
+  displayTeamHubMessageText,
   findTeamHubMessageTokenMatches,
   teamHubMentionTokenAliases,
 } from "@/features/teamhub/teamhub-message-content";
@@ -1354,7 +1355,7 @@ function ReplyContextPreview({
             {message.author.display_name}
           </span>
           <span className="min-w-0 flex-1 truncate text-app-muted">
-            {markdownPlainText(message.raw_message)}
+            {markdownPlainText(displayTeamHubMessageText(message))}
           </span>
           <Button
             data-voice-risk="never"

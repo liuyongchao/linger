@@ -4667,6 +4667,8 @@ export interface components {
         | "playout_done"
         | "session_failure";
       turn_id?: components["schemas"]["Id"];
+      /** @description On a cascaded user_turn, text contains only newly spoken words. This is the preceding unheard turn ID for a continuation, or null for an independent turn. When absent, the provider may send a cumulative transcript. */
+      continuation_of?: string | null;
       /** @description Identifies one background update the runtime said, for its own subtitle bubble. */
       speech_id?: string;
       call_id?: string;
@@ -4674,6 +4676,7 @@ export interface components {
       tool?: "read_page" | "page_action" | "end_voice_mode";
       text?: string;
       interrupted?: boolean;
+      /** @description On reply_done, timeout_before_tool or timeout_after_tool asks the client to append a localized notice that speech could not deliver. A timeout after a tool call does not imply the action failed. */
       code?: string;
     };
     DocumentOpenResult: {
@@ -10201,6 +10204,26 @@ export interface components {
       calendars: components["schemas"]["GoogleCalendar"][];
       next_page_token?: string;
     };
+    /** @description A suggestion for the owner to review in the bound Direct Room. Never a grant. */
+    WeChatBotProposal: {
+      /** @enum {string} */
+      mode: "digest" | "text" | "manage";
+      time?: string;
+      timezone?: string;
+      text?: string;
+      routine_id?: string;
+      names?: string[];
+    };
+    WeChatBotDirectoryItem: {
+      id: string;
+      name: string;
+      /** @enum {string} */
+      kind: "contact" | "group";
+      /** @description RFC 3339 time of the latest thread activity. */
+      last_active_at?: string;
+      nickname?: string;
+      remark?: string;
+    };
     /** @enum {string} */
     WeChatBotMode: "open" | "allowlist" | "disabled";
     WeChatBotGroupPolicy: {
@@ -10230,7 +10253,18 @@ export interface components {
         | "control"
         | "policy"
         | "directory"
-        | "avatars";
+        | "avatars"
+        | "authorizations"
+        | "authorize"
+        | "revoke"
+        | "dismiss";
+      room_id?: string;
+      recent?: boolean;
+      authorization_id?: string;
+      routine_id?: string;
+      routine_revision?: string;
+      proposal?: components["schemas"]["WeChatBotProposal"];
+      targets?: components["schemas"]["WeChatBotDirectoryItem"][];
       key?: string;
       enabled?: boolean;
       revision?: string;
@@ -10238,11 +10272,21 @@ export interface components {
       ids?: string[];
       refresh?: boolean;
     };
-    WeChatBotDirectoryItem: {
+    WeChatBotOutcome: {
+      target_id: string;
+      state: string;
+    };
+    /** @description A Direct Room owner's pending request or confirmed daily delivery scope. */
+    WeChatBotAuthorization: {
       id: string;
-      name: string;
       /** @enum {string} */
-      kind: "contact" | "group";
+      state: "pending" | "active" | "inactive";
+      proposal: components["schemas"]["WeChatBotProposal"];
+      source_message_id?: string;
+      routine_id?: string;
+      routine_revision?: string;
+      targets?: components["schemas"]["WeChatBotDirectoryItem"][];
+      outcomes?: components["schemas"]["WeChatBotOutcome"][];
     };
     WeChatBotOwnerResponse: {
       available: boolean;
@@ -10251,6 +10295,7 @@ export interface components {
       revision?: string;
       policy?: components["schemas"]["WeChatBotWakePolicy"];
       healthy?: boolean;
+      authorizations?: components["schemas"]["WeChatBotAuthorization"][];
       items?: components["schemas"]["WeChatBotDirectoryItem"][];
       avatars?: {
         [key: string]: string;

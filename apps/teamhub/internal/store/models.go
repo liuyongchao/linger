@@ -2164,6 +2164,38 @@ type WebSearchSetting struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type WechatBotActiveGrant struct {
+	ID               string             `json:"id"`
+	TenantID         string             `json:"tenant_id"`
+	AccountID        string             `json:"account_id"`
+	HumanID          string             `json:"human_id"`
+	RoomID           string             `json:"room_id"`
+	AgentID          string             `json:"agent_id"`
+	RuntimeAgentID   string             `json:"runtime_agent_id"`
+	NativeAccountID  string             `json:"native_account_id"`
+	SourceMessageID  string             `json:"source_message_id"`
+	Proposal         []byte             `json:"proposal"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	State            string             `json:"state"`
+	RoutineID        pgtype.Text        `json:"routine_id"`
+	RoutineRevision  pgtype.Int8        `json:"routine_revision"`
+	AuthorizedAt     pgtype.Timestamptz `json:"authorized_at"`
+	ConfirmationHash pgtype.Text        `json:"confirmation_hash"`
+	WithdrawalHash   pgtype.Text        `json:"withdrawal_hash"`
+	Targets          []byte             `json:"targets"`
+}
+
+type WechatBotAuthorizedJob struct {
+	SourceKey  pgtype.Text        `json:"source_key"`
+	Mode       string             `json:"mode"`
+	TargetID   pgtype.Text        `json:"target_id"`
+	TargetName string             `json:"target_name"`
+	FixedText  string             `json:"fixed_text"`
+	DueAt      pgtype.Timestamptz `json:"due_at"`
+	RoutineID  pgtype.Text        `json:"routine_id"`
+	GrantID    string             `json:"grant_id"`
+}
+
 type WechatBotBinding struct {
 	Singleton       bool               `json:"singleton"`
 	TenantID        string             `json:"tenant_id"`
@@ -2182,10 +2214,29 @@ type WechatBotBinding struct {
 	LastSendAt      pgtype.Timestamptz `json:"last_send_at"`
 }
 
+type WechatBotDirectBinding struct {
+	Singleton         bool               `json:"singleton"`
+	TenantID          string             `json:"tenant_id"`
+	AccountID         string             `json:"account_id"`
+	HumanID           string             `json:"human_id"`
+	RoomID            string             `json:"room_id"`
+	AgentID           string             `json:"agent_id"`
+	RuntimeAgentID    string             `json:"runtime_agent_id"`
+	SharedRoomID      string             `json:"shared_room_id"`
+	NativeAccountID   string             `json:"native_account_id"`
+	Connected         bool               `json:"connected"`
+	Enabled           bool               `json:"enabled"`
+	Policy            []byte             `json:"policy"`
+	Revision          int64              `json:"revision"`
+	EventCursor       string             `json:"event_cursor"`
+	LastSendAt        pgtype.Timestamptz `json:"last_send_at"`
+	MembershipEpochID string             `json:"membership_epoch_id"`
+}
+
 type WechatBotEvent struct {
 	Seq                int64              `json:"seq"`
 	Binding            bool               `json:"binding"`
-	NativeMessageID    string             `json:"native_message_id"`
+	NativeMessageID    pgtype.Text        `json:"native_message_id"`
 	ChatID             pgtype.Text        `json:"chat_id"`
 	EventDay           pgtype.Date        `json:"event_day"`
 	Event              []byte             `json:"event"`
@@ -2199,6 +2250,27 @@ type WechatBotEvent struct {
 	PublishedMessageID pgtype.Text        `json:"published_message_id"`
 	FinalText          pgtype.Text        `json:"final_text"`
 	Files              []byte             `json:"files"`
+}
+
+type WechatBotGrant struct {
+	ID               string             `json:"id"`
+	TenantID         string             `json:"tenant_id"`
+	AccountID        string             `json:"account_id"`
+	HumanID          string             `json:"human_id"`
+	RoomID           string             `json:"room_id"`
+	AgentID          string             `json:"agent_id"`
+	RuntimeAgentID   string             `json:"runtime_agent_id"`
+	NativeAccountID  string             `json:"native_account_id"`
+	SourceMessageID  string             `json:"source_message_id"`
+	Proposal         []byte             `json:"proposal"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	State            string             `json:"state"`
+	RoutineID        pgtype.Text        `json:"routine_id"`
+	RoutineRevision  pgtype.Int8        `json:"routine_revision"`
+	AuthorizedAt     pgtype.Timestamptz `json:"authorized_at"`
+	ConfirmationHash pgtype.Text        `json:"confirmation_hash"`
+	WithdrawalHash   pgtype.Text        `json:"withdrawal_hash"`
+	Targets          []byte             `json:"targets"`
 }
 
 type WechatBotReceipt struct {

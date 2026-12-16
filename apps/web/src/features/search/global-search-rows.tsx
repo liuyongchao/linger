@@ -12,6 +12,7 @@ import { WorkspaceFileIcon } from "@/features/library/workspace-file-icon";
 import { ActorAvatar } from "@/features/rooms/members/actor-avatar";
 import { RoomAvatar } from "@/features/rooms/members/room-avatar";
 import { markdownPlainText } from "@/features/teamhub/markdown-plain-text";
+import { displayTeamHubMessageText } from "@/features/teamhub/teamhub-message-display";
 import type { Translate } from "@/i18n/language";
 import { useT } from "@/i18n/use-translation";
 
@@ -199,7 +200,7 @@ export function ResultRow({
           target={target!}
           text={
             result.kind === "message"
-              ? markdownPlainText(result.hit.message.raw_message)
+              ? markdownPlainText(displayTeamHubMessageText(result.hit.message))
               : undefined
           }
         />

@@ -3010,6 +3010,16 @@ export interface components {
     AgentExecuteAppToolResponse:
       | components["schemas"]["AgentAppToolResult"]
       | components["schemas"]["AgentAppToolConfirmationPending"];
+    /** @description A suggestion for the owner to review in the bound Direct Room. Never a grant. */
+    WeChatBotProposal: {
+      /** @enum {string} */
+      mode: "digest" | "text" | "manage";
+      time?: string;
+      timezone?: string;
+      text?: string;
+      routine_id?: string;
+      names?: string[];
+    };
     WeChatBotFile: {
       name: string;
       sha256: string;
@@ -3019,7 +3029,16 @@ export interface components {
     /** @description Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files. */
     WeChatBotAgentRequest: {
       /** @enum {string} */
-      action: "claim" | "archive" | "preview" | "publish";
+      action:
+        | "claim"
+        | "archive"
+        | "preview"
+        | "publish"
+        | "propose"
+        | "scheduled_claim"
+        | "scheduled_archive"
+        | "scheduled_publish";
+      proposal?: components["schemas"]["WeChatBotProposal"];
       /** @description Exact Native group ID for a read-only preview. */
       group?: string;
       source_key?: string;
@@ -3029,9 +3048,25 @@ export interface components {
       text?: string;
       files?: components["schemas"]["WeChatBotFile"][];
     };
+    /** @description One bound group on a real scheduled fire. Never an incoming message. */
+    WeChatBotScheduledSource: {
+      group: string;
+      name: string;
+      day: string;
+      /** Format: int64 */
+      timestamp: number;
+      profile_id: string;
+    };
     WeChatBotAgentResponse: {
       /** @enum {string} */
-      status: "none" | "claimed" | "published" | "archive" | "preview";
+      status:
+        | "none"
+        | "claimed"
+        | "published"
+        | "archive"
+        | "preview"
+        | "proposed";
+      scheduled?: components["schemas"]["WeChatBotScheduledSource"];
       source_key?: string;
       message_id?: string;
       event?: {

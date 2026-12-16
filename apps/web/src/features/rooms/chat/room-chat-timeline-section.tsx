@@ -1,4 +1,4 @@
-import { type ComponentProps } from "react";
+import { type ComponentProps, lazy, Suspense } from "react";
 
 import { isRunWorking } from "@/features/teamhub/run-status";
 import { useT } from "@/i18n/use-translation";
@@ -11,6 +11,10 @@ import { MessageTimeline } from "./message-timeline";
 import type { RoomChatData } from "./use-room-chat-data";
 import type { RoomChatConversationState } from "./use-room-chat-conversation-state";
 import type { RoomChatTimelineActions } from "./use-room-chat-timeline-actions";
+
+const WeChatAuthorization = lazy(async () => ({
+  default: (await import("./wechat-authorization")).WeChatAuthorization,
+}));
 
 interface RoomChatTimelineSectionProps {
   actions: RoomChatTimelineActions;
@@ -73,6 +77,23 @@ export function RoomChatTimelineSection({
       bottomClearance={state.timelineBottomClearance}
       canLoadOlder={messages.hasNextPage}
       currentActorId={currentActorId}
+      pendingChoice={
+        room.kind === "direct" &&
+        !room.channel &&
+        room.direct_peer_active !== false &&
+        room.direct_peer?.kind === "agent" &&
+        room.participation !== "left" &&
+        state.currentActor?.kind === "human" ? (
+          <Suspense fallback={null}>
+            <WeChatAuthorization
+              agentId={room.direct_peer.id}
+              roomId={room.id}
+              tenantId={tenantId}
+              messages={state.orderedMessages}
+            />
+          </Suspense>
+        ) : null
+      }
       directPeerId={room.kind === "direct" ? room.direct_peer?.id : undefined}
       documentTitles={documentTitles}
       documentMetadata={documentMetadata}

@@ -18,7 +18,11 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { FileTypeIcon } from "@/features/library/workspace-file-icon";
 import { documentFileName } from "@/features/library/document-display-name";
-import { isDocumentCardSegment } from "@/features/teamhub/teamhub-message-content";
+import {
+  displayTeamHubMessageSegments,
+  displayTeamHubMessageText,
+  isDocumentCardSegment,
+} from "@/features/teamhub/teamhub-message-content";
 import type {
   TeamHubDocumentPreviewTarget,
   TeamHubMessagePresentation,
@@ -314,9 +318,9 @@ function ConversationMessageRow({
   const bodyBlocks = useMemo(
     () =>
       openingGreeting === undefined
-        ? messageBodyBlocks(message.segments)
+        ? messageBodyBlocks(displayTeamHubMessageSegments(message))
         : [{ kind: "text" as const, body: openingGreeting }],
-    [message.segments, openingGreeting],
+    [message, openingGreeting],
   );
   const firstProfileBlock = profileDelivery && bodyBlocks[0];
   const profileParts =
@@ -688,7 +692,7 @@ function ConversationMessageRow({
             messages={message.context_messages.map((contextMessage) => ({
               author: contextMessage.author,
               key: contextMessage.message_id,
-              rawMessage: contextMessage.raw_message,
+              rawMessage: displayTeamHubMessageText(contextMessage),
             }))}
             own={isOwn}
           />
@@ -942,7 +946,7 @@ function ConversationMessageActions({
         onClick={() => {
           void import("@/lib/clipboard")
             .then(({ writeClipboardText }) =>
-              writeClipboardText(message.raw_message),
+              writeClipboardText(displayTeamHubMessageText(message)),
             )
             .then(() => {
               setCopied(true);

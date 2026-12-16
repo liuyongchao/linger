@@ -385,6 +385,95 @@ describe("Native account-scoped transport", () => {
     }
   });
 
+  it("joins recent personal and group threads to contact labels without sharing message text", async () => {
+    const direct = {
+      peerId: "a",
+      kind: "direct",
+      accountId: "wx",
+      displayName: "Old name",
+      lastMessage: { createdAt: "2026-12-16T11:00:00+08:00", text: "private" },
+    };
+    const client = new NativeClient(
+      fixture(),
+      new AbortController().signal,
+      async (url) => {
+        const target = new URL(requestUrlText(url));
+        if (target.pathname.endsWith("/contacts"))
+          return Response.json({
+            items: [
+              {
+                username: "a",
+                remark: "Office",
+                nickname: "A",
+                relation: "friend",
+              },
+              { username: "g@chatroom", relation: "non_contact" },
+              { username: "b", nickname: "B", relation: "friend" },
+              { username: "blocked", nickname: "Blocked", blocked: true },
+              {
+                username: "business",
+                nickname: "Official",
+                classification: { category: "business" },
+              },
+              { username: "wxid_123", displayName: "wxid_123" },
+            ],
+          });
+        return Response.json(
+          target.searchParams.has("cursor")
+            ? {
+                items: [
+                  direct,
+                  {
+                    ...direct,
+                    peerId: "unlisted",
+                    displayName: "D",
+                    lastMessage: null,
+                  },
+                ],
+              }
+            : {
+                items: [
+                  {
+                    peerId: "g@chatroom",
+                    displayName: "Office",
+                    kind: "group",
+                    lastMessage: { createdAt: "2026-12-16T02:00:00Z" },
+                  },
+                  { ...direct, peerId: "system", kind: "system" },
+                  { ...direct, peerId: "different", accountId: "other" },
+                  { ...direct, peerId: "blocked" },
+                  { ...direct, peerId: "invalid@chatroom" },
+                  { ...direct, peerId: "deleted", deleted: true },
+                ],
+                nextCursor: "page2",
+              },
+        );
+      },
+    );
+    try {
+      expect(await client.directory(true)).toEqual([
+        {
+          id: "a",
+          kind: "contact",
+          name: "Office",
+          remark: "Office",
+          nickname: "A",
+          last_active_at: "2026-12-16T03:00:00.000Z",
+        },
+        {
+          id: "g@chatroom",
+          kind: "group",
+          name: "Office",
+          last_active_at: "2026-12-16T02:00:00.000Z",
+        },
+        { id: "b", kind: "contact", name: "B", nickname: "B" },
+        { id: "unlisted", kind: "contact", name: "D" },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("pages contacts and groups, refreshes avatars and discards unsafe images", async () => {
     let revision = 0;
     const client = new NativeClient(

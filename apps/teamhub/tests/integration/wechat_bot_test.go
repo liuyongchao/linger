@@ -86,34 +86,7 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 		VALUES ('one','chat','{}','source','queued'), ('two','chat','{}','other','queued')`); err != nil {
 		t.Fatal(err)
 	}
-	call := func(path, token, roomID, runID string, payload any, want int) []byte {
-		t.Helper()
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, env.server.URL+path, bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		if runID != "" {
-			req.Header.Set("X-TeamHub-Context-Kind", "room")
-			req.Header.Set("X-TeamHub-Context-Id", roomID)
-			req.Header.Set("X-TeamHub-Run-Id", runID)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != want {
-			t.Fatalf("%s status=%d, want=%d body=%s err=%v", path, resp.StatusCode, want, body, err)
-		}
-		return body
-	}
+	call := weChatBotCaller(t, env)
 	const internalPath = "/internal/v1/channels/wechat-bot"
 	post := wire.WeChatBotInternalRequest{
 		Action: "post", TenantId: acmeTenant, AccountId: owner.AccountId, HumanId: owner.HumanId, RoomId: room,
@@ -192,6 +165,12 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	}
 	const agentPath = "/api/agent/v1/wechat-bot"
 	preview := map[string]any{"action": "preview", "group": "room@chatroom", "day": "2026-12-13"}
+	proposal := map[string]any{"action": "propose", "proposal": map[string]any{"mode": "digest"}}
+	if scenario == "preview" || scenario == "skill" {
+		if _, err := env.pool.Exec(ctx, "UPDATE wechat_bot_binding SET enabled=true"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if scenario == "preview" {
 		call(agentPath, credential.AccessToken, shared, runID, preview, http.StatusForbidden)
 		call(agentPath, credential.AccessToken, room, "unknown", preview, http.StatusForbidden)
@@ -224,6 +203,7 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 			t.Fatal("expected a mixed Run")
 		}
 		call(agentPath, credential.AccessToken, room, mixed, preview, http.StatusForbidden)
+		call(agentPath, credential.AccessToken, room, mixed, proposal, http.StatusForbidden)
 		if len(calls) != 0 {
 			t.Fatal("inactive or mixed preview reached Channels")
 		}
@@ -232,6 +212,9 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	// Native forwards the same visible text. Even before it records the
 	// Message ID in its event journal, it cannot supply a structured mention.
 	call(agentPath, credential.AccessToken, room, runID, preview, http.StatusForbidden)
+	if scenario == "skill" {
+		call(agentPath, credential.AccessToken, room, runID, proposal, http.StatusForbidden)
+	}
 	var replay wire.WeChatBotInternalResponse
 	decode(t, dispatch(post, http.StatusOK), &replay)
 	if replay.MessageId != posted.MessageId {
@@ -435,5 +418,39 @@ func testWeChatBotDelivery(t *testing.T, scenario string) {
 	}
 	if got := countRows(t, env, `SELECT count(*) FROM messages WHERE room_id=$1 AND author_actor_id='actor_acme_alice' AND message_kind='conversation'`, shared); got != 1+len(additional) {
 		t.Fatalf("forward count %d", got)
+	}
+}
+
+type weChatBotCall func(path, token, roomID, runID string, payload any, want int) []byte
+
+func weChatBotCaller(t *testing.T, env *testEnv) weChatBotCall {
+	ctx := t.Context()
+	return func(path, token, roomID, runID string, payload any, want int) []byte {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, env.server.URL+path, bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		if runID != "" {
+			req.Header.Set("X-TeamHub-Context-Kind", "room")
+			req.Header.Set("X-TeamHub-Context-Id", roomID)
+			req.Header.Set("X-TeamHub-Run-Id", runID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s status=%d, want=%d body=%s err=%v", path, resp.StatusCode, want, body, err)
+		}
+		return body
 	}
 }

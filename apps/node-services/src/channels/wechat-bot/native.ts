@@ -42,6 +42,36 @@ function segment(value: unknown): string {
   return encodeURIComponent(value);
 }
 
+function recentItem(
+  item: Record<string, unknown>,
+  id: string,
+  kind: DirectoryItem["kind"],
+  previous?: DirectoryItem,
+): DirectoryItem | undefined {
+  const label = (value: unknown) =>
+    typeof value === "string" && value.trim() && value.trim() !== id
+      ? value.trim()
+      : undefined;
+  const remark = label(item.remark) ?? previous?.remark;
+  const nickname = label(item.nickname) ?? previous?.nickname;
+  const name = remark ?? nickname ?? label(item.displayName) ?? previous?.name;
+  if (!name) return;
+  const at = isRecord(item.lastMessage)
+    ? item.lastMessage.createdAt
+    : undefined;
+  const timestamp = typeof at === "string" ? Date.parse(at) : NaN;
+  return {
+    id,
+    name,
+    kind,
+    ...(nickname && { nickname }),
+    ...(remark && { remark }),
+    ...(Number.isFinite(timestamp) && {
+      last_active_at: new Date(timestamp).toISOString(),
+    }),
+  };
+}
+
 export class NativeClient {
   readonly #base: string;
   readonly #account: string;
@@ -234,11 +264,12 @@ export class NativeClient {
     return { records, next };
   }
 
-  async directory(): Promise<DirectoryItem[]> {
+  async directory(recent = false): Promise<DirectoryItem[]> {
     const items = new Map<string, DirectoryItem>();
+    const excluded = new Set<string>();
     const signal = AbortSignal.timeout(15_000);
-    for (const kind of ["contact", "group"] as const) {
-      const path = kind === "contact" ? "/contacts" : "/threads";
+    for (const path of ["/contacts", "/threads"]) {
+      const contacts = path === "/contacts";
       let cursor = "";
       const seen = new Set<string>();
       do {
@@ -258,24 +289,53 @@ export class NativeClient {
             (item.accountId !== undefined && item.accountId !== this.#account)
           )
             continue;
-          const id =
-            (kind === "contact" ? item.username : item.peerId) || item.id;
-          if (
-            typeof id !== "string" ||
-            !id ||
-            id.endsWith("@chatroom") !== (kind === "group")
-          )
+          const id = (contacts ? item.username : item.peerId) || item.id;
+          if (typeof id !== "string" || !id) continue;
+          const group = id.endsWith("@chatroom");
+          if (contacts && group) continue;
+          if (recent) {
+            const category = isRecord(item.classification)
+              ? item.classification.category
+              : undefined;
+            if (
+              excluded.has(id) ||
+              id === this.#migrated?.bot ||
+              item.blocked === true ||
+              item.relation === "non_contact" ||
+              (category !== undefined &&
+                category !== "unknown" &&
+                category !== (group ? "group" : "openim")) ||
+              (!contacts && item.kind !== (group ? "group" : "direct"))
+            ) {
+              excluded.add(id);
+              items.delete(id);
+              continue;
+            }
+            const entry = recentItem(
+              item,
+              id,
+              group ? "group" : "contact",
+              items.get(id),
+            );
+            if (entry) items.set(id, entry);
             continue;
+          }
+          if (!contacts && !group) continue;
           const name =
             [item.remark, item.displayName, item.nickname].find(
               (s): s is string => typeof s === "string" && !!s.trim(),
             ) ?? id;
-          items.set(id, { kind, id, name });
+          items.set(id, { kind: group ? "group" : "contact", id, name });
         }
         cursor = typeof page.nextCursor === "string" ? page.nextCursor : "";
       } while (cursor);
     }
-    return [...items.values()];
+    const result = [...items.values()];
+    return recent
+      ? result.sort((a, b) =>
+          (b.last_active_at ?? "").localeCompare(a.last_active_at ?? ""),
+        )
+      : result;
   }
 
   async avatars(ids: string[], refresh: boolean) {
@@ -342,11 +402,17 @@ export class NativeClient {
     );
   }
 
-  async submit(event: EventRecord, part: string | OutgoingFile, key: string) {
-    const threadId = event.room_id || event.from_user;
+  async submit(
+    target: EventRecord | string,
+    part: string | OutgoingFile,
+    key: string,
+    beforeSend?: () => Promise<void>,
+  ) {
+    const threadId =
+      typeof target === "string" ? target : target.room_id || target.from_user;
     let body: Record<string, unknown>;
     if (typeof part === "string") {
-      const quote = event.quote;
+      const quote = typeof target === "string" ? undefined : target.quote;
       body = {
         threadId,
         text: part,
@@ -376,6 +442,8 @@ export class NativeClient {
         ...(part.kind === "image" ? { imageQuality: "original" } : {}),
       };
     }
+    // A scheduled grant can be revoked while uploading the image.
+    await beforeSend?.();
     const receipt = await this.#json("/sends", body, key);
     requireValue(typeof receipt.id === "string" && receipt.id);
     return { id: receipt.id, receipt, sourceId: body.sourceId };

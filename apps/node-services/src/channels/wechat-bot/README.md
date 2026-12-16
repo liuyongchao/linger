@@ -7,10 +7,11 @@ own HTTPS endpoint. The Agent's Computer still runs any Skills bound to it.
 
 ## Provision one account
 
-1. Upgrade TeamHub through migration 00925. Use one active Channels replica
+1. Upgrade TeamHub through migration 00928. Use one active Channels replica
    with the shared Linger service credentials and `TEAMHUB_DATABASE_URL`.
-   The database role needs read/write access to the three `wechat_bot_*`
-   tables and usage of the event sequence. Use a session-capable PostgreSQL
+   The database role needs read/write access to the binding, events and
+   receipts tables, usage of the event sequence and read access to
+   `wechat_bot_authorized_jobs`. TeamHub owns grants. Use a session-capable PostgreSQL
    connection for the receiver advisory lock.
 2. Bind a dedicated private Room and the intended Agent. Ordinary replies
    need no communication Skill. For business tasks, install compatible Skills
@@ -47,6 +48,41 @@ verify wake permissions, then enable intake. Connection alone keeps intake off.
 Initial values seed the database once. Pause intake and drain jobs, including
 uncertain deliveries, before changing a Room or Agent in the file and restarting.
 A new tenant, owner or Native account requires separate data migration.
+
+## Recent recipients
+
+The authenticated owner can request `directory` with `recent: true` to choose
+recipients in the bound Direct Room. Channels joins the account's contact
+remarks and nicknames to both group and direct threads by stable ID. Results
+use the latest message timestamp, newest first. Named contacts without a
+timestamp come last. No message content goes to the picker. System and
+business threads, blocked contacts and ID-only labels are omitted. Omit
+`recent` for the existing wake-policy directory.
+
+## Owner-approved daily deliveries
+
+In the bound Direct Room, ask the Agent to propose daily text or a digest.
+The owner reviews names or selects recipients, time, time zone and content
+before confirming. Only the authenticated owner can authorize or revoke.
+Group wake policy and preview access stay separate from this permission.
+
+TeamHub enqueues one job per approved recipient and scheduled occurrence
+of the existing Room Routine. Channels records no incoming message, quote
+or archive checkpoint for this work. Fixed text goes directly to each
+confirmed contact or group, exactly as approved. The Agent cannot change it.
+
+For a digest, provision the bot's verified WeChat profile ID in
+`migrated_wake.bot`. Each group gets its own Routine wake. The Skill uses
+`scheduled_claim` for that Run, `scheduled_archive` for the returned group
+and day in the archive time zone, then `scheduled_publish` with empty text
+and PNG attachments for automatic image delivery. Channels validates
+downloaded bytes and hashes. No ordinary reply or shared Room forwarding
+can replace the publication.
+
+Channels checks the current binding, scope and Routine revision for each
+read, publication and outgoing part. Pausing, revoking, changing the
+Routine or exceeding the one-hour window prevents new sends. Resume known
+receipts and quarantine missing ones using the same rules as incoming replies.
 
 ## Read-only group previews
 
@@ -94,10 +130,9 @@ messages and private assistant output cannot become ordinary replies.
 Channels opts in with `multiple: true` on resolve. Older clients can
 resolve only a single final message.
 
-Intake, Room turns and WeChat sends progress independently. Each queue
-keeps arrival order. New group inputs carry opaque group and sender labels
-in the Room. The labels provide conversational context only. Routing and
-permission checks use the original event. The Agent shares one Room.
+Intake, Room turns and WeChat sends progress independently. Ordinary
+messages keep arrival order. Group and sender identifiers remain internal.
+Routing and permission checks use the original event. The Agent shares one Room.
 
 Each Room message contributes its text followed by its attachments.
 Text excludes generated file labels and keeps paragraph breaks. Images use
@@ -116,14 +151,15 @@ For an existing installation, `migrated_wake` can retain the previous group
 grantor (`sender`), bot ID (`bot`), configured mention tokens (`aliases`), and
 exact command lists by group ID (`commands`). These triggers apply only to
 that sender in an allowed group with no explicit mention setting. An explicit
-mention requirement takes precedence. New installations omit this field.
+mention requirement takes precedence. Without a scheduled digest or migrated
+wake settings, omit this field.
 
 ## Recovery and verification
 
 Every event advances its cursor only with a durable archive or deduplication
 decision. Paused events stay archived and never replay. A missing, invalid or
 expired cursor requires reconciliation with Native before resuming. Do not
-reset it to the newest event. Accepted work drains while paused. Revocation
+reset it to the newest event. Accepted ordinary replies drain while paused. Revocation
 is rechecked before posting, forwarding and sending. The source, Run,
 published reply and attachment hashes must match. Known receipts can resume
 polling. An unresolved send remains `uncertain` and requires manual Native

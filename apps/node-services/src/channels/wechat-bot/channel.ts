@@ -69,7 +69,10 @@ export async function command(
       settings = await journal.binding();
       break;
     case "directory":
-      return { available: true, items: await native.directory() };
+      return {
+        available: true,
+        items: await native.directory(request.recent === true),
+      };
     case "avatars":
       requireValue(
         Array.isArray(request.ids) &&

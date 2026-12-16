@@ -940,6 +940,11 @@ function installSeedRoutes(server: TeamHubTestServer, seed: TeamHubTestSeed) {
     }))
     .on("GET", "/v0/rooms/{roomId}/background-tasks", () => ({ items: [] }))
     .on("GET", "/v0/rooms/{roomId}/routines", () => page([]))
+    .on("POST", "/v0/wechat-bot", ({ body }) =>
+      (body as { action?: string })?.action === "authorizations"
+        ? { available: false }
+        : teamHubErrorResponse(403, "FORBIDDEN"),
+    )
     .on("GET", "/v0/rooms/{roomId}/messages/{messageId}/activities", () => ({
       has_native_turn: false,
       provider_kind: "codex",

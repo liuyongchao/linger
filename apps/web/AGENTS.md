@@ -41,6 +41,9 @@ tool completions and the next call, until a narrative beat or Run stop.
   components that require an explicit light or dark mode.
 - `src/features/desktop-update`: lazy-loaded v12 bottom-left porcelain update orb and centered luminous porcelain macOS-style single-version Software Update sheet (plus `openDesktopUpdatePanel()` / `linger:open-desktop-update-panel` bridge for `AccountMenu`). Mounted only when `window.lingerDesktop.update` is present so browsers pay zero JS/CSS beyond the entry gate.
 - `src/features/teamhub`: Human API, Session, error, and realtime adapters.
+- Message presentation hides the WeChat Bot bridge's first-line group and
+  sender hashes from conversation bubbles, reply previews, search results,
+  and copied text. The stored content stays available for channel processing.
 - `src/features/rooms`: Room routes, Chat, Timeline, the right sidebar (Agent Info, Activity, Thread, Document) and membership UI. External IM Channel Rooms (`room.channel` such as `wechat` or `imessage`) group under the sidebar `Channels` section with `<ChannelBrandIcon>`, render strictly view-only in Web (`ChannelViewOnlyBanner` in place of the composer, with threads, quote replies, `@` mentions, emoji reactions, forwarding into Channel Rooms, and Voice Mode disabled), and omit the top room header chip and Room Settings entry (all channel configuration lives under `Settings › Channels`).
   The Dock and Activity Sidebar localize tool steps from the same action IDs,
   with a compatibility parser for English steps from older Computers. The
@@ -409,6 +412,15 @@ computer` group. An absent model is downloadable unless the Computer refuses
   TeamHub, including on manual refresh. Display available portraits while
   Native refreshes them and retain cached images for missing IDs or timeouts.
   Accept only inline raster images.
+- In a human's Direct Room with an Agent, lazy-load WeChat consent and check
+  for proposals on entry, Agent replies and foreground return. Only TeamHub's
+  bound owner can review one. Fetch the recent directory only while reviewing
+  a proposal. Names are hints. Preselect exact unique matches, show conflicts
+  and require explicit confirmation of stable recipients, daily time, zone,
+  content and any Routine replacement. A digest stays within its own group.
+  Fixed messages may include contacts. Use the conversation's CardBox and
+  multiple-choice rows below the reply for approval and revocation. Do not
+  open a dialog, add a scheduling entry, or run a client timer.
 - `src/features/settings`: Settings shell (`SettingsLayout`) and sections,
   including Settings › Phones (`settings/phones`, `PhonesSettingsPage`) for
   one-time QR phone pairing, paired phone approval and removal, same-Wi-Fi and
@@ -474,6 +486,12 @@ computer` group. An absent model is downloadable unless the Computer refuses
   on a different issue or after a confirmed healthy state. A Run with
   `cleanup_unconfirmed` asks the reader to check what it did and restart Linger
   on the Computer where it ran before retrying.
+- In Live, a `user_turn` with `continuation_of` set to a turn ID adds the new
+  words to that turn only while it is waiting to be saved. After its send
+  starts, show and save just the new words. Null marks an independent turn,
+  including deliberate repetition. Older runtimes may omit the field and
+  send cumulative transcripts. Display a localized timeout notice when Live
+  cannot play it, distinguishing an unstarted action from an uncertain result.
 - Switching between Meeting and Voice Mode ends the previous session and
   releases its microphone before the new mode starts. Meeting saving can
   continue in the background. The sidebar Meeting entry spins only while a
@@ -499,6 +517,7 @@ computer` group. An absent model is downloadable unless the Computer refuses
   `local_asr_model_` family, as an offline Computer for
   `local_asr_local_computer_offline`, and otherwise as local speech
   recognition that is not responding.
+  For each Live audio stream Web reads `totalSamplesReceived` with a fallback to `samplesReceived`.
   Meeting startup separates microphone connection (`Connecting the microphone…`)
   from speech recognition readiness (`Starting speech recognition…`), bounds
   retryable Capture start errors (`requestVoiceCaptureStart`, max 4 retries /

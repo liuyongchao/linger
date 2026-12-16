@@ -4,6 +4,7 @@ import { teamHubData, type TeamHubApi } from "@/features/teamhub/teamhub-api";
 
 export type BotRequest = components["schemas"]["WeChatBotOwnerRequest"];
 export type BotState = components["schemas"]["WeChatBotOwnerResponse"];
+export type BotAuthorization = components["schemas"]["WeChatBotAuthorization"];
 export type DirectoryItem = components["schemas"]["WeChatBotDirectoryItem"];
 export type WakePolicy = components["schemas"]["WeChatBotWakePolicy"];
 export type GroupRule = components["schemas"]["WeChatBotGroupPolicy"];

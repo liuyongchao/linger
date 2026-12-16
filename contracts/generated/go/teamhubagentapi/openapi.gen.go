@@ -1156,10 +1156,14 @@ func (e TrackingItemUpdateStatus) Valid() bool {
 
 // Defines values for WeChatBotAgentRequestAction.
 const (
-	Archive WeChatBotAgentRequestAction = "archive"
-	Claim   WeChatBotAgentRequestAction = "claim"
-	Preview WeChatBotAgentRequestAction = "preview"
-	Publish WeChatBotAgentRequestAction = "publish"
+	Archive          WeChatBotAgentRequestAction = "archive"
+	Claim            WeChatBotAgentRequestAction = "claim"
+	Preview          WeChatBotAgentRequestAction = "preview"
+	Propose          WeChatBotAgentRequestAction = "propose"
+	Publish          WeChatBotAgentRequestAction = "publish"
+	ScheduledArchive WeChatBotAgentRequestAction = "scheduled_archive"
+	ScheduledClaim   WeChatBotAgentRequestAction = "scheduled_claim"
+	ScheduledPublish WeChatBotAgentRequestAction = "scheduled_publish"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotAgentRequestAction enum.
@@ -1171,7 +1175,15 @@ func (e WeChatBotAgentRequestAction) Valid() bool {
 		return true
 	case Preview:
 		return true
+	case Propose:
+		return true
 	case Publish:
+		return true
+	case ScheduledArchive:
+		return true
+	case ScheduledClaim:
+		return true
+	case ScheduledPublish:
 		return true
 	default:
 		return false
@@ -1184,6 +1196,7 @@ const (
 	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
 	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
 	WeChatBotAgentResponseStatusPreview   WeChatBotAgentResponseStatus = "preview"
+	WeChatBotAgentResponseStatusProposed  WeChatBotAgentResponseStatus = "proposed"
 	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
 )
 
@@ -1197,6 +1210,8 @@ func (e WeChatBotAgentResponseStatus) Valid() bool {
 	case WeChatBotAgentResponseStatusNone:
 		return true
 	case WeChatBotAgentResponseStatusPreview:
+		return true
+	case WeChatBotAgentResponseStatusProposed:
 		return true
 	case WeChatBotAgentResponseStatusPublished:
 		return true
@@ -1217,6 +1232,27 @@ func (e WeChatBotFileDelivery) Valid() bool {
 	case Auto:
 		return true
 	case File:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotProposalMode.
+const (
+	Digest WeChatBotProposalMode = "digest"
+	Manage WeChatBotProposalMode = "manage"
+	Text   WeChatBotProposalMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotProposalMode enum.
+func (e WeChatBotProposalMode) Valid() bool {
+	switch e {
+	case Digest:
+		return true
+	case Manage:
+		return true
+	case Text:
 		return true
 	default:
 		return false
@@ -3540,8 +3576,11 @@ type WeChatBotAgentRequest struct {
 	// Group Exact Native group ID for a read-only preview.
 	Group     *string `json:"group,omitempty"`
 	MessageId *string `json:"message_id,omitempty"`
-	SourceKey *string `json:"source_key,omitempty"`
-	Text      *string `json:"text,omitempty"`
+
+	// Proposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
+	Proposal  *WeChatBotProposal `json:"proposal,omitempty"`
+	SourceKey *string            `json:"source_key,omitempty"`
+	Text      *string            `json:"text,omitempty"`
 }
 
 // WeChatBotAgentRequestAction defines model for WeChatBotAgentRequest.Action.
@@ -3549,13 +3588,16 @@ type WeChatBotAgentRequestAction string
 
 // WeChatBotAgentResponse defines model for WeChatBotAgentResponse.
 type WeChatBotAgentResponse struct {
-	Event              *map[string]interface{}      `json:"event,omitempty"`
-	MessageId          *string                      `json:"message_id,omitempty"`
-	Next               *string                      `json:"next,omitempty"`
-	PublishedMessageId *string                      `json:"published_message_id,omitempty"`
-	Records            *[]map[string]interface{}    `json:"records,omitempty"`
-	SourceKey          *string                      `json:"source_key,omitempty"`
-	Status             WeChatBotAgentResponseStatus `json:"status"`
+	Event              *map[string]interface{}   `json:"event,omitempty"`
+	MessageId          *string                   `json:"message_id,omitempty"`
+	Next               *string                   `json:"next,omitempty"`
+	PublishedMessageId *string                   `json:"published_message_id,omitempty"`
+	Records            *[]map[string]interface{} `json:"records,omitempty"`
+
+	// Scheduled One bound group on a real scheduled fire. Never an incoming message.
+	Scheduled *WeChatBotScheduledSource    `json:"scheduled,omitempty"`
+	SourceKey *string                      `json:"source_key,omitempty"`
+	Status    WeChatBotAgentResponseStatus `json:"status"`
 }
 
 // WeChatBotAgentResponseStatus defines model for WeChatBotAgentResponse.Status.
@@ -3570,6 +3612,28 @@ type WeChatBotFile struct {
 
 // WeChatBotFileDelivery defines model for WeChatBotFile.Delivery.
 type WeChatBotFileDelivery string
+
+// WeChatBotProposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
+type WeChatBotProposal struct {
+	Mode      WeChatBotProposalMode `json:"mode"`
+	Names     *[]string             `json:"names,omitempty"`
+	RoutineId *string               `json:"routine_id,omitempty"`
+	Text      *string               `json:"text,omitempty"`
+	Time      *string               `json:"time,omitempty"`
+	Timezone  *string               `json:"timezone,omitempty"`
+}
+
+// WeChatBotProposalMode defines model for WeChatBotProposal.Mode.
+type WeChatBotProposalMode string
+
+// WeChatBotScheduledSource One bound group on a real scheduled fire. Never an incoming message.
+type WeChatBotScheduledSource struct {
+	Day       string `json:"day"`
+	Group     string `json:"group"`
+	Name      string `json:"name"`
+	ProfileId string `json:"profile_id"`
+	Timestamp int64  `json:"timestamp"`
+}
 
 // WebBackendsQuery defines model for WebBackendsQuery.
 type WebBackendsQuery struct {

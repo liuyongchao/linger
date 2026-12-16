@@ -2,15 +2,19 @@
 -- Intake may be paused while accepted work is still delivering.
 SELECT job.state, job.message_id, job.run_id, job.published_message_id,
        job.final_text, job.files, bot.shared_room_id,
-       EXISTS (
+       (EXISTS (
            SELECT 1 FROM agent_local_runs run
            JOIN agent_execution_contexts execution ON execution.context_key=run.context_key
            WHERE execution.agent_actor_id=bot.agent_id AND execution.room_id=bot.room_id
              AND execution.membership_epoch_id=peer.membership_epoch_id
              AND run.status IN ('queued','running')
-       )::boolean AS busy
+       ) OR EXISTS (
+           SELECT 1 FROM wechat_bot_events scheduled
+           WHERE scheduled.native_message_id IS NULL AND scheduled.state IN ('ready','claimed')
+             AND scheduled.expires_at>now()
+       ))::boolean AS busy
 FROM wechat_bot_binding bot
-JOIN wechat_bot_events job ON job.binding=bot.singleton
+JOIN wechat_bot_events job ON job.binding=bot.singleton AND job.native_message_id IS NOT NULL
 JOIN rooms room ON room.id=bot.room_id AND room.tenant_id=bot.tenant_id
     AND room.direct_human_actor_id=bot.human_id AND room.direct_agent_actor_id=bot.agent_id
     AND room.deleted_at IS NULL AND room.deletion_started_at IS NULL

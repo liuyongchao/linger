@@ -78,6 +78,35 @@ describe("Room Chat", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("reviews pending WeChat access inside the Agent Direct Room", async () => {
+    const runtime = createTestTeamHubRuntime();
+    const read = vi.fn(() => ({
+      available: true,
+      enabled: true,
+      authorizations: [
+        { id: "request", state: "pending", proposal: { mode: "manage" } },
+      ],
+    }));
+    runtime.server.on("POST", "/v0/wechat-bot", read);
+    await renderRoomChat(
+      runtime,
+      testQueryClient(),
+      "/t/tenant-northstar/rooms/room-dm-codex/chat",
+    );
+    const choice = await screen.findByRole("region", {
+      name: "WeChat authorizations",
+    });
+    expect(choice.closest(".room-message-list")).not.toBeNull();
+    expect(choice).toHaveClass("card-box");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { action: "authorizations", room_id: "room-dm-codex" },
+      }),
+    );
+    expect(screen.getByLabelText("Message Room")).toBeInTheDocument();
+  });
+
   it("does not project hardware Capture into a non-AnotherMe Direct Room", async () => {
     const runtime = createTestTeamHubRuntime();
 

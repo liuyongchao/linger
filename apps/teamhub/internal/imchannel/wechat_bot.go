@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentcredential"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/artifact"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/collaboration"
@@ -22,6 +23,7 @@ import (
 // WeChatBot connects one operator-provisioned Direct Room to Channels. Pairing
 // sessions and isolated Another Me channel Rooms use the separate IM service.
 type WeChatBot struct {
+	pool      *pgxpool.Pool
 	queries   *store.Queries
 	collab    *collaboration.Service
 	documents *document.Service
@@ -31,8 +33,8 @@ type WeChatBot struct {
 
 // NewWeChatBot uses the internal Channels endpoint and never follows a redirect
 // carrying the operator's key or an Agent's response.
-func NewWeChatBot(queries *store.Queries, collab *collaboration.Service, docs *document.Service, objects artifact.ObjectStore, baseURL, token string) (*WeChatBot, error) {
-	bot := &WeChatBot{queries: queries, collab: collab, documents: docs, objects: objects}
+func NewWeChatBot(pool *pgxpool.Pool, collab *collaboration.Service, docs *document.Service, objects artifact.ObjectStore, baseURL, token string) (*WeChatBot, error) {
+	bot := &WeChatBot{pool: pool, queries: store.New(pool), collab: collab, documents: docs, objects: objects}
 	if baseURL == "" || token == "" {
 		return bot, nil
 	}
@@ -57,6 +59,10 @@ func (b *WeChatBot) Manage(ctx context.Context, tenantID, accountID, humanID str
 	if (request.Action == "connect") != (request.Key != nil) {
 		return out, ErrInvalid
 	}
+	switch request.Action {
+	case "authorizations", "authorize", "dismiss", "revoke":
+		return b.manageAuthorizations(ctx, tenantID, accountID, humanID, request)
+	}
 	var body node.WeChatBotNodeRequest
 	if err := body.FromWeChatBotNodeOwnerRequest(node.WeChatBotNodeOwnerRequest{
 		Kind: "owner", TenantId: tenantID, AccountId: accountID, HumanId: humanID, Request: request,
@@ -74,15 +80,35 @@ func (b *WeChatBot) Manage(ctx context.Context, tenantID, accountID, humanID str
 // Messages. A Run selector or source key supplied by a Skill grants no access.
 func (b *WeChatBot) Use(ctx context.Context, principal agentcredential.Principal, roomID, runID string, request node.WeChatBotAgentRequest) (teamhubagentapi.WeChatBotAgentResponse, error) {
 	var out teamhubagentapi.WeChatBotAgentResponse
-	messageIDs, err := b.queries.ListWeChatBotRunSources(ctx, store.ListWeChatBotRunSourcesParams{
-		TenantID: principal.TenantID, AgentActorID: principal.AgentActorID, RuntimeAgentID: principal.AgentID,
-		RoomID: roomID, RunID: runID, RequireRunning: true,
-	})
-	if err != nil {
-		return out, err
+	if request.Action == "propose" {
+		return b.propose(ctx, principal, roomID, runID, request)
 	}
-	if len(messageIDs) == 0 {
-		return out, ErrForbidden
+	if request.Proposal != nil {
+		return out, ErrInvalid
+	}
+	var messageIDs []string
+	var err error
+	switch request.Action {
+	case "scheduled_claim", "scheduled_archive", "scheduled_publish":
+		if !validScheduledCommand(request) {
+			return out, ErrInvalid
+		}
+		source, err := b.singleInput(ctx, principal, roomID, runID, true)
+		if err != nil {
+			return out, err
+		}
+		messageIDs = []string{source}
+	default:
+		messageIDs, err = b.queries.ListWeChatBotRunSources(ctx, store.ListWeChatBotRunSourcesParams{
+			TenantID: principal.TenantID, AgentActorID: principal.AgentActorID, RuntimeAgentID: principal.AgentID,
+			RoomID: roomID, RunID: runID, RequireRunning: true,
+		})
+		if err != nil {
+			return out, err
+		}
+		if len(messageIDs) == 0 {
+			return out, ErrForbidden
+		}
 	}
 	if request.Action == "preview" {
 		if len(messageIDs) != 1 {

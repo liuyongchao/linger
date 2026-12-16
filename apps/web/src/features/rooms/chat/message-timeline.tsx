@@ -141,6 +141,8 @@ interface MessageTimelineProps {
   linkedSource?: LinkedSourceMessage;
   messageFilePreview?: "enabled" | "disabled";
   messages: TeamHubMessage[];
+  /** A private, actionable choice in the conversation, outside the composer. */
+  pendingChoice?: ReactNode;
   /** Messages are about to appear, so an empty Room is not a fresh start. */
   messagesArriving?: boolean;
   redeliverRoomRun?: (runId: string) => Promise<TeamHubRoomRunRedeliverResult>;
@@ -208,6 +210,7 @@ export function MessageTimeline({
   linkedSource,
   messageFilePreview = "enabled",
   messages,
+  pendingChoice,
   messagesArriving = false,
   redeliverRoomRun,
   runStatuses = EMPTY_RUN_STATUSES,
@@ -464,6 +467,7 @@ export function MessageTimeline({
             {candidateMessages.map((message, index) =>
               renderMessage(message, index),
             )}
+            {pendingChoice}
             {pendingMessages.map((message, index) => {
               // A sending Message shows the time line its committed row
               // will show, so the commit does not insert one above it.

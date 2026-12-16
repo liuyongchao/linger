@@ -179,7 +179,7 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
         if (
           result &&
           typeof result.message_id === "string" &&
-          result.message_id
+          (result.message_id || request.action === "scheduled_wake")
         )
           return result;
       } catch {

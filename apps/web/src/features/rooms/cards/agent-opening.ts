@@ -1,3 +1,4 @@
+import { displayTeamHubMessageText } from "@/features/teamhub/teamhub-message-display";
 import type {
   TeamHubMessage,
   TeamHubRoomListItem,
@@ -145,8 +146,7 @@ export function displayAgentOpeningGreeting(
 
 /**
  * Localizes TeamHub's built-in opening card prompts and greetings in a Direct
- * Room's latest-message preview (sidebar rows and desktop notices), while
- * leaving ordinary messages untouched.
+ * Room's latest-message preview (sidebar rows and desktop notices).
  */
 export function displayRoomLatestMessage(
   room: Pick<TeamHubRoomListItem, "kind" | "direct_peer" | "latest_message">,
@@ -154,7 +154,7 @@ export function displayRoomLatestMessage(
 ): string {
   const latest = room.latest_message;
   if (!latest) return "";
-  const raw = latest.raw_message;
+  const raw = displayTeamHubMessageText(latest);
   if (
     room.kind !== "direct" ||
     latest.author.kind !== "agent" ||

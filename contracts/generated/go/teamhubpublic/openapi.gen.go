@@ -5762,6 +5762,27 @@ func (e VoiceTtsEngine) Valid() bool {
 	}
 }
 
+// Defines values for WeChatBotAuthorizationState.
+const (
+	WeChatBotAuthorizationStateActive   WeChatBotAuthorizationState = "active"
+	WeChatBotAuthorizationStateInactive WeChatBotAuthorizationState = "inactive"
+	WeChatBotAuthorizationStatePending  WeChatBotAuthorizationState = "pending"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotAuthorizationState enum.
+func (e WeChatBotAuthorizationState) Valid() bool {
+	switch e {
+	case WeChatBotAuthorizationStateActive:
+		return true
+	case WeChatBotAuthorizationStateInactive:
+		return true
+	case WeChatBotAuthorizationStatePending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WeChatBotDirectoryItemKind.
 const (
 	Contact WeChatBotDirectoryItemKind = "contact"
@@ -5803,17 +5824,25 @@ func (e WeChatBotMode) Valid() bool {
 
 // Defines values for WeChatBotOwnerRequestAction.
 const (
-	WeChatBotOwnerRequestActionAvatars   WeChatBotOwnerRequestAction = "avatars"
-	WeChatBotOwnerRequestActionConnect   WeChatBotOwnerRequestAction = "connect"
-	WeChatBotOwnerRequestActionControl   WeChatBotOwnerRequestAction = "control"
-	WeChatBotOwnerRequestActionDirectory WeChatBotOwnerRequestAction = "directory"
-	WeChatBotOwnerRequestActionPolicy    WeChatBotOwnerRequestAction = "policy"
-	WeChatBotOwnerRequestActionStatus    WeChatBotOwnerRequestAction = "status"
+	WeChatBotOwnerRequestActionAuthorizations WeChatBotOwnerRequestAction = "authorizations"
+	WeChatBotOwnerRequestActionAuthorize      WeChatBotOwnerRequestAction = "authorize"
+	WeChatBotOwnerRequestActionAvatars        WeChatBotOwnerRequestAction = "avatars"
+	WeChatBotOwnerRequestActionConnect        WeChatBotOwnerRequestAction = "connect"
+	WeChatBotOwnerRequestActionControl        WeChatBotOwnerRequestAction = "control"
+	WeChatBotOwnerRequestActionDirectory      WeChatBotOwnerRequestAction = "directory"
+	WeChatBotOwnerRequestActionDismiss        WeChatBotOwnerRequestAction = "dismiss"
+	WeChatBotOwnerRequestActionPolicy         WeChatBotOwnerRequestAction = "policy"
+	WeChatBotOwnerRequestActionRevoke         WeChatBotOwnerRequestAction = "revoke"
+	WeChatBotOwnerRequestActionStatus         WeChatBotOwnerRequestAction = "status"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotOwnerRequestAction enum.
 func (e WeChatBotOwnerRequestAction) Valid() bool {
 	switch e {
+	case WeChatBotOwnerRequestActionAuthorizations:
+		return true
+	case WeChatBotOwnerRequestActionAuthorize:
+		return true
 	case WeChatBotOwnerRequestActionAvatars:
 		return true
 	case WeChatBotOwnerRequestActionConnect:
@@ -5822,9 +5851,34 @@ func (e WeChatBotOwnerRequestAction) Valid() bool {
 		return true
 	case WeChatBotOwnerRequestActionDirectory:
 		return true
+	case WeChatBotOwnerRequestActionDismiss:
+		return true
 	case WeChatBotOwnerRequestActionPolicy:
 		return true
+	case WeChatBotOwnerRequestActionRevoke:
+		return true
 	case WeChatBotOwnerRequestActionStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotProposalMode.
+const (
+	Digest WeChatBotProposalMode = "digest"
+	Manage WeChatBotProposalMode = "manage"
+	Text   WeChatBotProposalMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotProposalMode enum.
+func (e WeChatBotProposalMode) Valid() bool {
+	switch e {
+	case Digest:
+		return true
+	case Manage:
+		return true
+	case Text:
 		return true
 	default:
 		return false
@@ -6190,22 +6244,22 @@ func (e WorkItemPriority) Valid() bool {
 
 // Defines values for WorkItemResolution.
 const (
-	WorkItemResolutionCompleted  WorkItemResolution = "completed"
-	WorkItemResolutionDuplicate  WorkItemResolution = "duplicate"
-	WorkItemResolutionFailed     WorkItemResolution = "failed"
-	WorkItemResolutionNotPlanned WorkItemResolution = "not_planned"
+	Completed  WorkItemResolution = "completed"
+	Duplicate  WorkItemResolution = "duplicate"
+	Failed     WorkItemResolution = "failed"
+	NotPlanned WorkItemResolution = "not_planned"
 )
 
 // Valid indicates whether the value is a known member of the WorkItemResolution enum.
 func (e WorkItemResolution) Valid() bool {
 	switch e {
-	case WorkItemResolutionCompleted:
+	case Completed:
 		return true
-	case WorkItemResolutionDuplicate:
+	case Duplicate:
 		return true
-	case WorkItemResolutionFailed:
+	case Failed:
 		return true
-	case WorkItemResolutionNotPlanned:
+	case NotPlanned:
 		return true
 	default:
 		return false
@@ -12694,11 +12748,33 @@ type VoiceTtsCoexistPolicy string
 // VoiceTtsEngine defines model for VoiceTtsEngine.
 type VoiceTtsEngine string
 
+// WeChatBotAuthorization A Direct Room owner's pending request or confirmed daily delivery scope.
+type WeChatBotAuthorization struct {
+	Id       string              `json:"id"`
+	Outcomes *[]WeChatBotOutcome `json:"outcomes,omitempty"`
+
+	// Proposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
+	Proposal        WeChatBotProposal           `json:"proposal"`
+	RoutineId       *string                     `json:"routine_id,omitempty"`
+	RoutineRevision *string                     `json:"routine_revision,omitempty"`
+	SourceMessageId *string                     `json:"source_message_id,omitempty"`
+	State           WeChatBotAuthorizationState `json:"state"`
+	Targets         *[]WeChatBotDirectoryItem   `json:"targets,omitempty"`
+}
+
+// WeChatBotAuthorizationState defines model for WeChatBotAuthorization.State.
+type WeChatBotAuthorizationState string
+
 // WeChatBotDirectoryItem defines model for WeChatBotDirectoryItem.
 type WeChatBotDirectoryItem struct {
 	Id   string                     `json:"id"`
 	Kind WeChatBotDirectoryItemKind `json:"kind"`
-	Name string                     `json:"name"`
+
+	// LastActiveAt RFC 3339 time of the latest thread activity.
+	LastActiveAt *string `json:"last_active_at,omitempty"`
+	Name         string  `json:"name"`
+	Nickname     *string `json:"nickname,omitempty"`
+	Remark       *string `json:"remark,omitempty"`
 }
 
 // WeChatBotDirectoryItemKind defines model for WeChatBotDirectoryItem.Kind.
@@ -12717,17 +12793,32 @@ type WeChatBotGroupPolicy struct {
 // WeChatBotMode defines model for WeChatBotMode.
 type WeChatBotMode string
 
+// WeChatBotOutcome defines model for WeChatBotOutcome.
+type WeChatBotOutcome struct {
+	State    string `json:"state"`
+	TargetId string `json:"target_id"`
+}
+
 // WeChatBotOwnerRequest Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
 type WeChatBotOwnerRequest struct {
-	Action  WeChatBotOwnerRequestAction `json:"action"`
-	Enabled *bool                       `json:"enabled,omitempty"`
-	Ids     *[]string                   `json:"ids,omitempty"`
-	Key     *string                     `json:"key,omitempty"`
+	Action          WeChatBotOwnerRequestAction `json:"action"`
+	AuthorizationId *string                     `json:"authorization_id,omitempty"`
+	Enabled         *bool                       `json:"enabled,omitempty"`
+	Ids             *[]string                   `json:"ids,omitempty"`
+	Key             *string                     `json:"key,omitempty"`
 
 	// Policy Native wake policy. A wildcard group can supply default overrides.
-	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
-	Refresh  *bool                `json:"refresh,omitempty"`
-	Revision *string              `json:"revision,omitempty"`
+	Policy *WeChatBotWakePolicy `json:"policy,omitempty"`
+
+	// Proposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
+	Proposal        *WeChatBotProposal        `json:"proposal,omitempty"`
+	Recent          *bool                     `json:"recent,omitempty"`
+	Refresh         *bool                     `json:"refresh,omitempty"`
+	Revision        *string                   `json:"revision,omitempty"`
+	RoomId          *string                   `json:"room_id,omitempty"`
+	RoutineId       *string                   `json:"routine_id,omitempty"`
+	RoutineRevision *string                   `json:"routine_revision,omitempty"`
+	Targets         *[]WeChatBotDirectoryItem `json:"targets,omitempty"`
 }
 
 // WeChatBotOwnerRequestAction defines model for WeChatBotOwnerRequest.Action.
@@ -12735,17 +12826,31 @@ type WeChatBotOwnerRequestAction string
 
 // WeChatBotOwnerResponse defines model for WeChatBotOwnerResponse.
 type WeChatBotOwnerResponse struct {
-	Available bool                      `json:"available"`
-	Avatars   *map[string]string        `json:"avatars,omitempty"`
-	Connected *bool                     `json:"connected,omitempty"`
-	Enabled   *bool                     `json:"enabled,omitempty"`
-	Healthy   *bool                     `json:"healthy,omitempty"`
-	Items     *[]WeChatBotDirectoryItem `json:"items,omitempty"`
+	Authorizations *[]WeChatBotAuthorization `json:"authorizations,omitempty"`
+	Available      bool                      `json:"available"`
+	Avatars        *map[string]string        `json:"avatars,omitempty"`
+	Connected      *bool                     `json:"connected,omitempty"`
+	Enabled        *bool                     `json:"enabled,omitempty"`
+	Healthy        *bool                     `json:"healthy,omitempty"`
+	Items          *[]WeChatBotDirectoryItem `json:"items,omitempty"`
 
 	// Policy Native wake policy. A wildcard group can supply default overrides.
 	Policy   *WeChatBotWakePolicy `json:"policy,omitempty"`
 	Revision *string              `json:"revision,omitempty"`
 }
+
+// WeChatBotProposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
+type WeChatBotProposal struct {
+	Mode      WeChatBotProposalMode `json:"mode"`
+	Names     *[]string             `json:"names,omitempty"`
+	RoutineId *string               `json:"routine_id,omitempty"`
+	Text      *string               `json:"text,omitempty"`
+	Time      *string               `json:"time,omitempty"`
+	Timezone  *string               `json:"timezone,omitempty"`
+}
+
+// WeChatBotProposalMode defines model for WeChatBotProposal.Mode.
+type WeChatBotProposalMode string
 
 // WeChatBotWakePolicy Native wake policy. A wildcard group can supply default overrides.
 type WeChatBotWakePolicy struct {

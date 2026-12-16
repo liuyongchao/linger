@@ -52,6 +52,46 @@ function makeMessage(overrides: Partial<TeamHubMessage> = {}): TeamHubMessage {
   };
 }
 
+describe("MessageRow WeChat source labels", () => {
+  const label = "[WeChat group=1a2b3c4d5e6f sender=0987654321ab]";
+
+  it("shows the message text while hiding the bridge's source label", () => {
+    const raw = label + "\nPlease prepare the daily report.";
+    const { container } = render(
+      <MessageRow
+        {...baseRowProps}
+        message={makeMessage({
+          author: alice,
+          raw_message: raw,
+          segments: [{ type: "text", content: raw }],
+        })}
+      />,
+    );
+
+    const body = container.querySelector(".message-row-body");
+    expect(body?.textContent).toBe("Please prepare the daily report.");
+    expect(body?.textContent).not.toContain(label);
+  });
+
+  it("preserves a source-label example written inside the message", () => {
+    const raw = "An example follows:\n" + label;
+    const { container } = render(
+      <MessageRow
+        {...baseRowProps}
+        message={makeMessage({
+          author: alice,
+          raw_message: raw,
+          segments: [{ type: "text", content: raw }],
+        })}
+      />,
+    );
+
+    expect(container.querySelector(".message-row-body")?.textContent).toContain(
+      label,
+    );
+  });
+});
+
 describe("MessageRow hover sent timestamp", () => {
   it("renders a compact localized <time> with full date-time title inside .message-row-meta", () => {
     const createdAt = "2026-11-11T10:00:00Z";

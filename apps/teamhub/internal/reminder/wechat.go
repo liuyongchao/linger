@@ -1,0 +1,185 @@
+package reminder
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/ids"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/messagecreation"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/store"
+)
+
+// WeChatSchedule describes the daily Routine an owner selected when confirming a grant.
+type WeChatSchedule struct {
+	ID       string
+	Revision int64
+	Cadence  Cadence
+	Mode     string
+}
+
+// SetWeChatScheduleTx creates or updates the selected Routine with its grant in the same transaction.
+// Removing the final recipient pauses only the revision covered by that grant.
+func SetWeChatScheduleTx(ctx context.Context, tx pgx.Tx, grant store.LockWeChatBotGrantRow, plan WeChatSchedule) (store.RoomReminder, error) {
+	var record store.RoomReminder
+	q := store.New(tx)
+	owner, err := HumanCaller(grant.AccountID).authorize(ctx, tx, q, grant.RoomID)
+	if err != nil {
+		return record, err
+	}
+	if owner.ActorID != grant.HumanID || owner.TenantID != grant.TenantID {
+		return record, ErrForbidden
+	}
+	pause := plan.Mode == ""
+	if pause {
+		plan.ID, plan.Revision = grant.RoutineID.String, grant.RoutineRevision.Int64
+	}
+	if plan.ID != "" {
+		record, err = q.LockRoomReminder(ctx, store.LockRoomReminderParams{ID: plan.ID, TenantID: grant.TenantID, RoomID: grant.RoomID})
+		if pause && (errors.Is(err, pgx.ErrNoRows) || err == nil && record.Revision != plan.Revision) {
+			return store.RoomReminder{}, nil
+		}
+		if err != nil {
+			return record, notFound(err)
+		}
+		if record.Revision != plan.Revision || record.MentionActorID.String != grant.AgentID ||
+			record.CadenceKind.String != "daily" || record.TrackingItemID.Valid || record.TemplateAgentActorID.Valid ||
+			len(record.Trigger) > 0 || record.CreatedByActorID != grant.AgentID && record.CreatedByActorID != grant.HumanID {
+			return record, ErrConflict
+		}
+		if pause {
+			plan.Cadence = cadenceFromRecord(record)
+		}
+	} else if pause {
+		return record, ErrConflict
+	}
+	if !pause {
+		if err := lockMention(ctx, q, grant.RoomID, &grant.AgentID); err != nil {
+			return record, err
+		}
+	}
+	cadence := plan.Cadence
+	next, err := upcomingRun(cadence, !pause)
+	if err != nil {
+		return record, err
+	}
+	action := "updated"
+	if plan.ID == "" {
+		if err := checkLimits(ctx, q, owner, nil, cadence.Kind, true); err != nil {
+			return record, err
+		}
+		action = "created"
+		name := "WeChat message"
+		if plan.Mode == "digest" {
+			name = "WeChat daily digest"
+		}
+		record, err = q.CreateRoomReminder(ctx, store.CreateRoomReminderParams{
+			ID: ids.New("routine"), TenantID: owner.TenantID, RoomID: owner.RoomID, CreatedByActorID: owner.ActorID,
+			Name: name, Instruction: "Delivery requires the owner's matching WeChat authorization. A manual run does not send anything.",
+			MentionActorID: optionalText(&grant.AgentID), CadenceKind: optionalText(&cadence.Kind),
+			Timezone: cadence.Timezone, Hour: optionalInt4(cadence.Hour), Minute: optionalInt4(cadence.Minute),
+			Enabled: true, NextRunAt: optionalTimestamptz(next),
+		})
+	} else {
+		record, err = q.UpdateRoomReminder(ctx, store.UpdateRoomReminderParams{
+			ID: record.ID, TenantID: record.TenantID, RoomID: record.RoomID, ExpectedRevision: plan.Revision,
+			Name: record.Name, Instruction: record.Instruction, MentionActorID: record.MentionActorID, CadenceKind: record.CadenceKind,
+			Timezone: cadence.Timezone, Hour: optionalInt4(cadence.Hour), Minute: optionalInt4(cadence.Minute),
+			Enabled: !pause, NextRunAt: optionalTimestamptz(next),
+		})
+	}
+	if err != nil {
+		return record, notFound(err)
+	}
+	if err = scheduleTx(ctx, tx, record.ID, next); err != nil {
+		return record, err
+	}
+	_, err = appendChanged(ctx, q, owner, record.ID, action, record.Revision)
+	return record, err
+}
+
+// A scheduled digest gets its own hidden input only when Channels can process
+// this group. No display name, user text or historical instruction enters it.
+const weChatDigestInstruction = "Use the wechat-digest Skill for this authorized scheduled digest. Run prepare --scheduled, analyze just this source, render --scheduled and publish --scheduled. Never send other output."
+
+// WakeWeChatDigestTx creates a trusted Routine input for one queued group.
+// The caller binds the resulting Message to the dispatch before committing.
+func WakeWeChatDigestTx(ctx context.Context, tx pgx.Tx, binding store.GetWeChatBotScheduledJobParams, routineID string) (string, error) {
+	q := store.New(tx)
+	owner, err := q.GetActor(ctx, store.GetActorParams{ID: binding.HumanID, TenantID: binding.TenantID})
+	if err != nil {
+		return "", err
+	}
+	agent, err := q.GetActor(ctx, store.GetActorParams{ID: binding.AgentID, TenantID: binding.TenantID})
+	if err != nil {
+		return "", err
+	}
+	content, err := fireContent(scheduleLabel("WeChat daily digest"), weChatDigestInstruction, &agent)
+	if err != nil {
+		return "", err
+	}
+	result, err := messagecreation.Create(ctx, q, messagecreation.Draft{
+		TenantID: binding.TenantID, RoomID: binding.RoomID, Author: owner, Content: content, Kind: "agent_runtime",
+		FiredRoutine: &messagecreation.FiredRoutine{ID: routineID, Instruction: weChatDigestInstruction},
+	})
+	if err != nil {
+		return "", err
+	}
+	return result.Message.ID, nil
+}
+
+// Only the due-row lock in fireOccurrence can mint scheduled dispatches.
+// RunNow also uses deliverReminder and must never enter this path.
+func enqueueWeChatOccurrence(ctx context.Context, q *store.Queries, r store.RoomReminder, dueAt, now time.Time) (bool, error) {
+	if r.CadenceKind.String != "daily" || !r.MentionActorID.Valid {
+		return false, nil
+	}
+	g, err := q.GetWeChatBotOccurrence(ctx, store.GetWeChatBotOccurrenceParams{RoutineID: r.ID, DueAt: requiredTimestamptz(dueAt)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	expires := dueAt.Add(time.Hour)
+	if !g.Admitted || !now.Before(expires) || dueAt.After(now) {
+		return true, nil
+	}
+	var plan struct{ Mode, Text string }
+	var targets []struct{ ID, Name string }
+	if err = json.Unmarshal(g.Proposal, &plan); err != nil {
+		return false, err
+	}
+	if err = json.Unmarshal(g.Targets, &targets); err != nil {
+		return false, err
+	}
+	slot := dueAt.UTC().Format(time.RFC3339Nano)
+	for _, target := range targets {
+		key, err := json.Marshal([3]string{r.ID, slot, target.ID})
+		if err != nil {
+			return false, err
+		}
+		digest := sha256.Sum256(key)
+		event, err := json.Marshal(map[string]string{"origin": "routine", "mode": plan.Mode, "grant_id": g.ID,
+			"routine_id": r.ID, "due_at": slot, "target_name": target.Name})
+		if err != nil {
+			return false, err
+		}
+		row := store.EnqueueWeChatBotOccurrenceParams{
+			SourceKey: hex.EncodeToString(digest[:]), ChatID: target.ID, Event: event,
+			State: "queued", ExpiresAt: requiredTimestamptz(expires),
+		}
+		if plan.Mode == "text" {
+			row.State = "published"
+			row.FinalText = optionalText(&plan.Text)
+		}
+		if err = q.EnqueueWeChatBotOccurrence(ctx, row); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}

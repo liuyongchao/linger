@@ -1,8 +1,29 @@
 import { startsMentionToken } from "./mention-boundary";
+import {
+  displayTeamHubMessageText,
+  type MessageDisplayInput,
+} from "./teamhub-message-display";
 import type { TeamHubActorRef, TeamHubMessageSegment } from "./teamhub-types";
 import { isRecord } from "@linger/service-kit";
 
+export { displayTeamHubMessageText };
+
 const messageIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+export function displayTeamHubMessageSegments(
+  message: MessageDisplayInput & { segments: TeamHubMessageSegment[] },
+): TeamHubMessageSegment[] {
+  const [first] = message.segments;
+  if (
+    message.segments.length !== 1 ||
+    first?.type !== "text" ||
+    first.content !== message.raw_message
+  ) {
+    return message.segments;
+  }
+  const content = displayTeamHubMessageText(message);
+  return content === first.content ? message.segments : [{ ...first, content }];
+}
 
 /** A delivered Document shown as a card; a canvas is a card that also opens in the panel. */
 export function isDocumentCardSegment(segment: TeamHubMessageSegment) {

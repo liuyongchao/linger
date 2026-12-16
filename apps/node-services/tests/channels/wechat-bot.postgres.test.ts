@@ -1,7 +1,15 @@
-import { requestUrlText } from "@linger/service-kit";
+import { isRecord, requestUrlText } from "@linger/service-kit";
 import { createJsonLogger, sha256Hex } from "@linger/service-kit/node";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import { HttpChannelsTeamHubClient } from "../../src/channels/teamhub-client.js";
 import { command } from "../../src/channels/wechat-bot/channel.js";
@@ -762,5 +770,422 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     await expect(read()).rejects.toMatchObject({ status: 403 });
     expect(await journal.binding()).toMatchObject({ event_cursor: "c1" });
     expect(await snapshot()).toEqual(before);
+  });
+
+  describe("owner-authorized daily deliveries", () => {
+    const group = "room@chatroom";
+    const daily = "  exact daily message\nsecond line  ";
+    const configWithProfile: BotConfig = {
+      ...config,
+      migrated_wake: {
+        sender: "previous",
+        bot: "bot-account",
+        aliases: [],
+        commands: {},
+      },
+      initial_connected: true,
+      initial_enabled: true,
+    };
+    const due = new Date("2026-11-10T18:30:00Z");
+    const png = Buffer.from("89504e470d0a1a0a00000000", "hex");
+    const card = {
+      name: "report.png",
+      delivery: "auto",
+      sha256: sha256Hex(png),
+    };
+    const submitted: unknown[] = [];
+    const hub = vi.fn<HttpChannelsTeamHubClient["dispatchWeChatBot"]>();
+    const onUpload = vi.fn<() => Promise<void>>();
+    const transport = new NativeClient(
+      configWithProfile,
+      stop.signal,
+      async (url, init) => {
+        const path = new URL(requestUrlText(url)).pathname;
+        if (path.endsWith("/sends/pending"))
+          return Response.json({
+            id: "pending",
+            state: "succeeded",
+            destination: group,
+          });
+        if (path.endsWith("/uploads")) {
+          await onUpload();
+          return Response.json({ id: "image" });
+        }
+        if (!path.endsWith("/sends") || typeof init?.body !== "string")
+          throw new Error("Unexpected Native operation");
+        const payload: unknown = JSON.parse(init.body);
+        submitted.push({
+          key: new Headers(init.headers).get("idempotency-key"),
+          payload,
+        });
+        if (isRecord(payload) && "text" in payload)
+          return Response.json({ id: "sent", state: "server_accepted" });
+        return Response.json({
+          id: "photo",
+          kind: "send",
+          state: "succeeded",
+          accountId: "native",
+          phase: "completed",
+          threadId: group,
+          sourceId: "image",
+          serverMessageId: "123",
+          result: { profileProjection: "complete", messageIds: ["saved"] },
+        });
+      },
+    );
+    const executor = () =>
+      new Worker(
+        journal,
+        transport,
+        { dispatchWeChatBot: hub },
+        configWithProfile,
+        logger,
+        stop.signal,
+      );
+    beforeAll(async () => {
+      await sql`ALTER TABLE wechat_bot_events ALTER COLUMN native_message_id DROP NOT NULL`;
+      // TeamHub owns the authorization view. Supply its current rows explicitly.
+      await sql`CREATE TABLE wechat_bot_authorized_jobs (
+        source_key text PRIMARY KEY, mode text, target_id text, target_name text, fixed_text text, due_at timestamptz)`;
+    });
+    afterAll(async () => {
+      await transport.close();
+    });
+    beforeEach(async () => {
+      await sql`TRUNCATE wechat_bot_receipts, wechat_bot_events, wechat_bot_binding, wechat_bot_authorized_jobs`;
+      journal = new Journal(sql, configWithProfile);
+      await journal.initialize();
+      submitted.length = 0;
+      history.mockReset();
+      hub.mockReset();
+      onUpload.mockReset();
+    });
+
+    async function schedule(
+      id: string,
+      destination: string,
+      mode: "text" | "digest" = "text",
+      at = due,
+    ) {
+      const key = sha256Hex(id);
+      const event = {
+        origin: "routine",
+        mode,
+        grant_id: "confirmed",
+        routine_id: "daily",
+        due_at: at.toISOString(),
+        target_name: "Office",
+      };
+      const text = mode === "text" ? daily : "";
+      await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event,source_key,state,expires_at,files,final_text)
+        VALUES(NULL,${destination},${JSON.stringify(event)}::text::jsonb,${key},${mode === "text" ? "published" : "queued"},now()+interval '1 hour','[]',${text})`;
+      await sql`INSERT INTO wechat_bot_authorized_jobs VALUES(${key},${mode},${destination},'Office',${text},${at})`;
+      return key;
+    }
+
+    it("sends only the approved literal once per recipient and slot, independent of the Agent", async () => {
+      const groupKey = await schedule("one", group);
+      const contactKey = await schedule("two", "friend");
+      const nextKey = await schedule(
+        "tomorrow",
+        group,
+        "text",
+        new Date(due.valueOf() + 86400000),
+      );
+      for (const item of [groupKey, contactKey, nextKey]) {
+        await sql`UPDATE wechat_bot_binding SET last_send_at=NULL`;
+        await executor().deliver("send");
+        expect(await journal.reservePart(item, 0)).toMatchObject({
+          confirmed: true,
+        });
+      }
+      await executor().deliver("send");
+      expect(submitted).toEqual(
+        [groupKey, contactKey, nextKey].map((sourceKey, index) => ({
+          key: "wx-channel-" + sha256Hex(sourceKey + ":0"),
+          payload: { threadId: index === 1 ? "friend" : group, text: daily },
+        })),
+      );
+      expect(hub).not.toHaveBeenCalled();
+      expect(await journal.binding()).toMatchObject({ event_cursor: "c0" });
+    });
+
+    it("skips stale and changed grants, recovers known receipts and quarantines lost ones", async () => {
+      const revoked = await schedule("revoked", group);
+      await sql`DELETE FROM wechat_bot_authorized_jobs WHERE source_key=${revoked}`;
+      const edited = await schedule("edited", "other");
+      await sql`UPDATE wechat_bot_authorized_jobs SET fixed_text='changed' WHERE source_key=${edited}`;
+      const known = await schedule("known", group);
+      const lost = await schedule("lost", group);
+      await sql`UPDATE wechat_bot_events SET state='delivering' WHERE source_key IN (${known},${lost})`;
+      await journal.intend(known, 0);
+      await journal.receipt(known, 0, "pending");
+      await journal.intend(lost, 0);
+      for (let i = 0; i < 3; i++) await executor().deliver("send");
+      await expect(executor().deliver("send")).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(
+        await sql`SELECT state FROM wechat_bot_events WHERE native_message_id IS NULL ORDER BY seq`,
+      ).toEqual([
+        { state: "failed" },
+        { state: "failed" },
+        { state: "delivered" },
+        { state: "uncertain" },
+      ]);
+      expect(submitted).toEqual([]);
+    });
+
+    it("keeps busy wakes pending without accepting empty ordinary results or posting a substitute", async () => {
+      const key = await schedule("waiting", group, "digest");
+      const requests: unknown[] = [];
+      const busy = new HttpChannelsTeamHubClient({
+        baseUrl: "https://hub.invalid",
+        credential: "fixture",
+        fetchImpl: async (_url, init) => {
+          if (typeof init?.body !== "string")
+            throw new Error("Missing request");
+          requests.push(JSON.parse(init.body));
+          return Response.json({ message_id: "" });
+        },
+      });
+      const check = new Worker(
+        journal,
+        transport,
+        busy,
+        configWithProfile,
+        logger,
+        stop.signal,
+      );
+      await check.deliver("turn");
+      const request = {
+        tenant_id: "tenant",
+        account_id: "account",
+        human_id: "human",
+        agent_id: "agent",
+        runtime_agent_id: "runtime",
+        room_id: "private",
+        source_key: key,
+        text: "",
+      };
+      expect(await journal.next()).toMatchObject({
+        state: "queued",
+        message_id: null,
+      });
+      await sql`UPDATE wechat_bot_events SET state='ready',message_id='message' WHERE source_key=${key}`;
+      await check.deliver("turn");
+      await agent({ action: "scheduled_claim" });
+      await check.deliver("turn");
+      expect(requests).toEqual(
+        Array(3).fill({ ...request, action: "scheduled_wake" }),
+      );
+      for (const action of [
+        "post",
+        "resolve",
+        "result",
+        "scheduled_result",
+      ] as const)
+        await expect(
+          busy.dispatchWeChatBot({ ...request, action }, stop.signal),
+        ).rejects.toThrow();
+      await sql`UPDATE wechat_bot_events SET expires_at=now() WHERE source_key=${key}`;
+      await check.deliver("turn");
+      expect(await journal.next()).toBeUndefined();
+      expect(submitted).toEqual([]);
+    });
+
+    async function wake() {
+      const key = await schedule("digest", group, "digest");
+      hub.mockImplementationOnce(async (request) => {
+        expect(request).toMatchObject({
+          action: "scheduled_wake",
+          source_key: key,
+          text: "",
+        });
+        await sql`UPDATE wechat_bot_events SET state='ready',message_id='message' WHERE source_key=${key}`;
+        return { message_id: "message" };
+      });
+      await executor().deliver("turn");
+      return key;
+    }
+
+    it("confines a scheduled wake to one group, day, current profile and verified PNGs", async () => {
+      const key = await wake();
+      const claim = { action: "scheduled_claim" };
+      expect(await agent({ action: "claim" })).toEqual({ status: "none" });
+      await expect(
+        agent(claim, "run", ["message", "another"]),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(await agent(claim)).toEqual({
+        source_key: key,
+        message_id: "message",
+        status: "claimed",
+        scheduled: {
+          group,
+          name: "Office",
+          day: "2026-11-11",
+          timestamp: due.valueOf() / 1000,
+          profile_id: "bot-account",
+        },
+      });
+      const archive = {
+        action: "scheduled_archive",
+        source_key: key,
+        day: "2026-11-11",
+      };
+      await sql`INSERT INTO wechat_bot_events(native_message_id,chat_id,event_day,event,state)
+        VALUES ('included',${group},'2026-11-11','{"msg_id":"included"}','archived'),
+               ('other','different@chatroom','2026-11-11','{"msg_id":"other"}','archived')`;
+      expect(await agent(archive)).toMatchObject({
+        status: "archive",
+        records: [{ msg_id: "included" }],
+      });
+      for (const overrides of [
+        { day: "2026-11-10" },
+        { source_key: "other" },
+        { group },
+        { action: "archive" },
+      ])
+        await expect(agent({ ...archive, ...overrides })).rejects.toThrow();
+      await expect(agent(archive, "other")).rejects.toThrow();
+      const publish = {
+        action: "scheduled_publish",
+        source_key: key,
+        message_id: "reply",
+        text: "",
+        files: [card],
+      };
+      for (const overrides of [
+        { text: "injected" },
+        { files: [] },
+        { files: [{ ...card, delivery: "file" }] },
+        { files: [{ ...card, name: "a.jpg" }] },
+        { action: "publish" },
+      ])
+        await expect(agent({ ...publish, ...overrides })).rejects.toThrow();
+      await agent(publish);
+      await agent(publish);
+      expect(await agent(claim)).toMatchObject({
+        status: "published",
+        published_message_id: "reply",
+      });
+      hub.mockResolvedValueOnce({
+        message_id: "reply",
+        files: [
+          {
+            ...card,
+            media_type: "image/png",
+            data_base64: png.toString("base64"),
+          },
+        ],
+      });
+      await executor().deliver("send");
+      expect(hub.mock.calls[1]?.[0]).toMatchObject({
+        action: "scheduled_result",
+        source_key: key,
+        run_id: "run",
+        text: "",
+      });
+      expect(hub.mock.calls[1]?.[0]).not.toHaveProperty("shared_room_id");
+      expect(submitted).toEqual([
+        {
+          key: "wx-channel-" + sha256Hex(key + ":0"),
+          payload: {
+            threadId: group,
+            kind: "image",
+            sourceId: "image",
+            imageQuality: "original",
+          },
+        },
+      ]);
+    });
+
+    it("lets another recipient progress during a transient digest retry and rejects disguised images", async () => {
+      const key = await wake();
+      await agent({ action: "scheduled_claim" });
+      const invalid = Buffer.from("not an image");
+      const file = { ...card, sha256: sha256Hex(invalid) };
+      await agent({
+        action: "scheduled_publish",
+        source_key: key,
+        message_id: "reply",
+        text: "",
+        files: [file],
+      });
+      await schedule("independent", "contact");
+      const retry = executor();
+      hub
+        .mockRejectedValueOnce(new Error("Temporary timeout"))
+        .mockResolvedValueOnce({
+          message_id: "reply",
+          files: [
+            {
+              ...file,
+              media_type: "image/png",
+              data_base64: invalid.toString("base64"),
+            },
+          ],
+        });
+      await expect(retry.deliver("send")).rejects.toThrow("Temporary timeout");
+      await retry.deliver("send");
+      await expect(retry.deliver("send")).rejects.toThrow();
+      expect(submitted).toEqual([
+        expect.objectContaining({
+          payload: { threadId: "contact", text: daily },
+        }),
+      ]);
+      expect(await journal.next()).toBeUndefined();
+    });
+
+    it("rechecks the grant after reading Native history and before sending a completed upload", async () => {
+      const key = await wake();
+      await agent({ action: "scheduled_claim" });
+      const revoke = async () => {
+        await sql`DELETE FROM wechat_bot_authorized_jobs WHERE source_key=${key}`;
+      };
+      history.mockImplementationOnce(async () => {
+        await revoke();
+        return Response.json({
+          coverage: { partial: false },
+          nextCursor: null,
+          asOfEventCursor: "view",
+          viewExpiresAt: Math.floor(Date.now() / 1000) + 600,
+          items: [{ ...source, accountId: "native" }],
+        });
+      });
+      const read = {
+        action: "scheduled_archive",
+        source_key: key,
+        day: "2026-11-11",
+        after: "native:v1",
+      };
+      await expect(agent(read)).rejects.toMatchObject({ status: 403 });
+      await expect(agent({ action: "scheduled_claim" })).rejects.toMatchObject({
+        status: 403,
+      });
+      await sql`INSERT INTO wechat_bot_authorized_jobs VALUES(${key},'digest',${group},'Office','',${due})`;
+      await agent({
+        action: "scheduled_publish",
+        source_key: key,
+        message_id: "reply",
+        text: "",
+        files: [card],
+      });
+      hub.mockResolvedValueOnce({
+        message_id: "reply",
+        files: [
+          {
+            ...card,
+            media_type: "image/png",
+            data_base64: png.toString("base64"),
+          },
+        ],
+      });
+      onUpload.mockImplementationOnce(revoke);
+      await expect(executor().deliver("send")).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(submitted).toEqual([]);
+    });
   });
 });

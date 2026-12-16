@@ -3049,9 +3049,11 @@ func (e WeChatBotFileDelivery) Valid() bool {
 
 // Defines values for WeChatBotInternalRequestAction.
 const (
-	Post    WeChatBotInternalRequestAction = "post"
-	Resolve WeChatBotInternalRequestAction = "resolve"
-	Result  WeChatBotInternalRequestAction = "result"
+	Post            WeChatBotInternalRequestAction = "post"
+	Resolve         WeChatBotInternalRequestAction = "resolve"
+	Result          WeChatBotInternalRequestAction = "result"
+	ScheduledResult WeChatBotInternalRequestAction = "scheduled_result"
+	ScheduledWake   WeChatBotInternalRequestAction = "scheduled_wake"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotInternalRequestAction enum.
@@ -3062,6 +3064,10 @@ func (e WeChatBotInternalRequestAction) Valid() bool {
 	case Resolve:
 		return true
 	case Result:
+		return true
+	case ScheduledResult:
+		return true
+	case ScheduledWake:
 		return true
 	default:
 		return false

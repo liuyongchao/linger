@@ -67,7 +67,18 @@ func (s *Service) fireOccurrence(ctx context.Context, reminderID string, dueAt t
 	if isPreviousOccurrenceUnfinished(occurrenceState, now) {
 		return ScheduleResult{}, false, tx.Commit(ctx)
 	}
-	seq, messageID, dropped, err := deliverReminder(ctx, tx, queries, record, true)
+	handled, err := enqueueWeChatOccurrence(ctx, queries, record, dueAt, now)
+	if err != nil {
+		return ScheduleResult{}, false, err
+	}
+	var seq int64
+	var messageID string
+	var dropped bool
+	if handled {
+		seq, err = appendFired(ctx, queries, record)
+	} else {
+		seq, messageID, dropped, err = deliverReminder(ctx, tx, queries, record, true)
+	}
 	if err != nil {
 		return ScheduleResult{}, false, err
 	}
@@ -174,6 +185,12 @@ func requireTemplateAgentActive(ctx context.Context, queries *store.Queries, rec
 	return nil
 }
 
+func appendFired(ctx context.Context, queries *store.Queries, record store.RoomReminder) (int64, error) {
+	return appendChangedWithName(ctx, queries, Authority{
+		TenantID: record.TenantID, RoomID: record.RoomID, ActorID: record.CreatedByActorID,
+	}, record.ID, "fired", record.Revision, record.Name)
+}
+
 // deliverReminder posts one fire; the caller has checked the template Agent. A
 // scheduled fire for the AnotherMe of a Human's direct Room joins the quiet-wake
 // queue instead (queue), so it never interrupts a conversation; a manual run
@@ -191,9 +208,7 @@ func deliverReminder(ctx context.Context, tx pgx.Tx, queries *store.Queries, rec
 	instruction := wakeInstruction(record)
 	origin := &messagecreation.FiredRoutine{ID: record.ID, Instruction: strings.TrimSpace(instruction)}
 	seq := func() (int64, error) {
-		return appendChangedWithName(ctx, queries, Authority{
-			TenantID: record.TenantID, RoomID: record.RoomID, ActorID: record.CreatedByActorID,
-		}, record.ID, "fired", record.Revision, record.Name)
+		return appendFired(ctx, queries, record)
 	}
 	if queue && mention != nil {
 		room, ok, err := AnotherMeRoom(ctx, queries, record.TenantID, record.RoomID)

@@ -67,8 +67,11 @@
   [Native WeChat Bot](src/channels/wechat-bot/README.md) uses a mounted
   server-only credential, account-scoped PostgreSQL state and a separate
   owner-bound Direct Room. A single receiver archives messages while intake
-  is paused. Only results explicitly tied to the Agent Run and the originating
-  WeChat message can be delivered.
+  is paused. Incoming replies require both the originating WeChat message
+  and its Agent Run. Only a confirmed owner grant on a real Room Routine
+  occurrence can send without an incoming message. Recheck its recipient
+  and scope through TeamHub's authorization view before delivery. A scheduled
+  digest also requires its own Run and explicit same-group PNG publication.
   Background work that uses a later role's seam starts from the role's
   `started()`, which the host calls once every selected role has started, and
   stops from `stopping()`, called before the first role stops: Memory's

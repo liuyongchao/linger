@@ -34,6 +34,48 @@ components:
           type: object
           additionalProperties:
             { $ref: "#/components/schemas/WeChatBotGroupPolicy" }
+    WeChatBotProposal:
+      description: A suggestion for the owner to review in the bound Direct Room. Never a grant.
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [digest, text, manage] }
+        time: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        timezone: { type: string, maxLength: 96 }
+        text: { type: string, maxLength: 2000 }
+        routine_id: { type: string }
+        names:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 256 }
+    WeChatBotAuthorization:
+      description: A Direct Room owner's pending request or confirmed daily delivery scope.
+      type: object
+      additionalProperties: false
+      required: [id, state, proposal]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [pending, active, inactive] }
+        proposal: { $ref: "#/components/schemas/WeChatBotProposal" }
+        source_message_id: { type: string }
+        routine_id: { type: string }
+        routine_revision: { type: string }
+        targets:
+          type: array
+          maxItems: 32
+          items: { $ref: "#/components/schemas/WeChatBotDirectoryItem" }
+        outcomes:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeChatBotOutcome"
+    WeChatBotOutcome:
+      type: object
+      additionalProperties: false
+      required: [target_id, state]
+      properties:
+        target_id: { type: string }
+        state: { type: string }
     WeChatBotOwnerRequest:
       description: Only connect accepts a key. Control requires enabled and revision. Policy requires policy and revision. Avatars requires ids.
       type: object
@@ -42,7 +84,29 @@ components:
       properties:
         action:
           type: string
-          enum: [status, connect, control, policy, directory, avatars]
+          enum:
+            [
+              status,
+              connect,
+              control,
+              policy,
+              directory,
+              avatars,
+              authorizations,
+              authorize,
+              revoke,
+              dismiss,
+            ]
+        room_id: { type: string }
+        recent: { type: boolean }
+        authorization_id: { type: string }
+        routine_id: { type: string }
+        routine_revision: { type: string }
+        proposal: { $ref: "#/components/schemas/WeChatBotProposal" }
+        targets:
+          type: array
+          maxItems: 32
+          items: { $ref: "#/components/schemas/WeChatBotDirectoryItem" }
         key: { type: string, writeOnly: true }
         enabled: { type: boolean }
         revision: { type: string }
@@ -60,6 +124,13 @@ components:
         id: { type: string }
         name: { type: string }
         kind: { type: string, enum: [contact, group] }
+        last_active_at:
+          {
+            type: string,
+            description: RFC 3339 time of the latest thread activity.,
+          }
+        nickname: { type: string }
+        remark: { type: string }
     WeChatBotOwnerResponse:
       type: object
       additionalProperties: false
@@ -71,6 +142,9 @@ components:
         revision: { type: string }
         policy: { $ref: "#/components/schemas/WeChatBotWakePolicy" }
         healthy: { type: boolean }
+        authorizations:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotAuthorization" }
         items:
           type: array
           items: { $ref: "#/components/schemas/WeChatBotDirectoryItem" }
@@ -94,7 +168,22 @@ components:
       additionalProperties: false
       required: [action]
       properties:
-        action: { type: string, enum: [claim, archive, preview, publish] }
+        action:
+          {
+            type: string,
+            enum:
+              [
+                claim,
+                archive,
+                preview,
+                publish,
+                propose,
+                scheduled_claim,
+                scheduled_archive,
+                scheduled_publish,
+              ],
+          }
+        proposal: { $ref: "#/components/schemas/WeChatBotProposal" }
         group:
           description: Exact Native group ID for a read-only preview.
           type: string
@@ -106,13 +195,28 @@ components:
         files:
           type: array
           items: { $ref: "#/components/schemas/WeChatBotFile" }
+    WeChatBotScheduledSource:
+      description: One bound group on a real scheduled fire. Never an incoming message.
+      type: object
+      additionalProperties: false
+      required: [group, name, day, timestamp, profile_id]
+      properties:
+        group: { type: string }
+        name: { type: string }
+        day: { type: string }
+        timestamp: { type: integer, format: int64 }
+        profile_id: { type: string }
     WeChatBotAgentResponse:
       type: object
       additionalProperties: false
       required: [status]
       properties:
         status:
-          { type: string, enum: [none, claimed, published, archive, preview] }
+          {
+            type: string,
+            enum: [none, claimed, published, archive, preview, proposed],
+          }
+        scheduled: { $ref: "#/components/schemas/WeChatBotScheduledSource" }
         source_key: { type: string }
         message_id: { type: string }
         event:
@@ -177,7 +281,11 @@ components:
           text,
         ]
       properties:
-        action: { type: string, enum: [post, resolve, result] }
+        action:
+          {
+            type: string,
+            enum: [post, resolve, result, scheduled_wake, scheduled_result],
+          }
         multiple:
           description: Opt in on resolve to receiving all final messages from the same verified Run, in presentation order.
           type: boolean

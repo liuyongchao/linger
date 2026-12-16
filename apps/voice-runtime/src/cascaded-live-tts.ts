@@ -92,6 +92,8 @@ export interface TtsTurnPlaybackState {
   readonly mergeLaterMaxWeight: number;
   ttsContextId: string | undefined;
   incomplete: boolean;
+  /** Earlier failures do not tell us whether the final clause was delivered. */
+  lastClauseCompleted: boolean;
   coldStart: boolean;
   stopped?: boolean;
   readonly update: boolean;
@@ -102,6 +104,8 @@ export interface TtsTurnPlaybackState {
   previousTail: Int16Array;
   pendingPause: PendingInterClausePause | undefined;
   audioStarted: boolean;
+  /** Opening estimates use synthesis readiness, retry lead starts at publication. */
+  firstPcmAtMs: number | undefined;
   firstAudioAtMs: number | undefined;
   firstClauseSynthStartedAtMs: number | undefined;
 }
@@ -111,6 +115,7 @@ export interface ConsumeTurnTtsParams {
   readonly pendingClauses: EmittedSpeechClause[];
   readonly isLlmFinished: () => boolean;
   readonly waitForClause: () => Promise<void>;
+  readonly outputHold?: () => Promise<void> | undefined;
   readonly isActive: () => boolean;
   readonly signal: AbortSignal;
   readonly onAudioStarted: () => void;
@@ -257,6 +262,7 @@ export class CascadedTtsPlayer {
       mergeLaterMaxWeight,
       ttsContextId: this.#contextId,
       incomplete: false,
+      lastClauseCompleted: false,
       coldStart: !params.afterTool,
       update: params.update,
       lastCaption: params.previousSpokenTail || undefined,
@@ -266,6 +272,7 @@ export class CascadedTtsPlayer {
       previousTail: new Int16Array(0),
       pendingPause: undefined,
       audioStarted: false,
+      firstPcmAtMs: undefined,
       firstAudioAtMs: undefined,
       firstClauseSynthStartedAtMs: undefined,
     };
@@ -333,8 +340,23 @@ export class CascadedTtsPlayer {
     this.#warmupAbort.abort();
   }
 
-  async consumeClauses(params: ConsumeTurnTtsParams): Promise<void> {
-    const { turnState } = params;
+  async consumeClauses(sink: ConsumeTurnTtsParams): Promise<void> {
+    const { turnState } = sink;
+    // Time the first release past both the opening buffer and any input hold.
+    // A direct sink publishes synchronously.
+    const markPublished = () => {
+      if (!sink.signal.aborted && sink.isActive())
+        turnState.firstAudioAtMs = performance.now();
+    };
+    const params = {
+      ...sink,
+      onAudioStarted: () => {
+        sink.onAudioStarted();
+        const hold = sink.outputHold?.();
+        if (hold) void hold.then(markPublished);
+        else markPublished();
+      },
+    };
     const streaming = turnState.autoregressiveTts;
     if (
       (!streaming && !isWholeChunkSentenceTts(this.#config.modelId)) ||
@@ -366,6 +388,9 @@ export class CascadedTtsPlayer {
         params.turnState.mergeLaterMaxWeight,
       );
       await this.#playClause(params, clause);
+      // Bound pending output between clauses without blocking a decoder mid-stream.
+      const hold = params.outputHold?.();
+      if (hold) await hold;
       if (params.turnState.stopped) return;
       if (onOpening && params.turnState.audioStarted) {
         onOpening();
@@ -520,6 +545,8 @@ export class CascadedTtsPlayer {
       if (!turnState.audioStarted && clauseState.capReason === "timeout")
         turnState.stopped = true;
     }
+    turnState.lastClauseCompleted =
+      clauseState.samples > 0 && !clauseState.capReason;
     if (clauseState.samples > 0) {
       const durationMs = (clauseState.samples * 1_000) / REPLY_SAMPLE_RATE;
       if (!clauseState.capReason) {
@@ -681,6 +708,9 @@ export class CascadedTtsPlayer {
         ...timing,
         rawDurationMs: Math.round(
           (capper.rawSamples * 1_000) / REPLY_SAMPLE_RATE,
+        ),
+        maxRawSilenceMs: Math.round(
+          (capper.longestQuietSamples * 1_000) / REPLY_SAMPLE_RATE,
         ),
         silenceTrimmedMs: Math.round(
           (capper.trimmedSamples * 1_000) / REPLY_SAMPLE_RATE,

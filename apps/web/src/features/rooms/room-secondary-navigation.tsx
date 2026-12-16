@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { searchShortcutLabel } from "@/features/search/search-shortcut";
 import { markdownPlainText } from "@/features/teamhub/markdown-plain-text";
+import { displayTeamHubMessageText } from "@/features/teamhub/teamhub-message-display";
 import { actorDisplayName } from "@/features/teamhub/starter-agent-text";
 import { useT } from "@/i18n/use-translation";
 
@@ -458,7 +459,7 @@ export function RoomSecondaryNavigation({
                           {room.latest_message ? (
                             <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
                               {markdownPlainText(
-                                room.latest_message.raw_message,
+                                displayTeamHubMessageText(room.latest_message),
                               )}
                             </span>
                           ) : null}
@@ -721,7 +722,7 @@ function ChannelRoomLink({
         <RoomRowTitle pinned={false}>{displayName}</RoomRowTitle>
         {room.latest_message ? (
           <span className="mt-0.5 block truncate text-xs leading-4 text-muted-foreground">
-            {markdownPlainText(room.latest_message.raw_message)}
+            {markdownPlainText(displayTeamHubMessageText(room.latest_message))}
           </span>
         ) : null}
       </span>

@@ -113,6 +113,23 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   state. Internal callbacks must match that provisioned Direct Room and job.
   Pausing intake preserves accepted work. Delivery may outlive the Run, but
   requires its exact reply, source, text and immutable file versions.
+- A WeChat Agent can only propose a daily delivery from one original Human
+  conversation input in the bound Direct Room. Exclude channel replays,
+  automated wakes and mixed Runs. A pending proposal expires in 24 hours.
+  Only the owner's session can approve, dismiss or revoke. Check the chosen
+  IDs, names and kinds against the current Native directory before approval.
+  Freeze the Native account, owner, Agent, Room, daily clock, timezone,
+  content and Room Routine revision in the same transaction. Reusing a
+  Routine requires an explicit revision. Removing its last recipient pauses
+  only that revision. An edit requires fresh approval.
+- The scheduled Routine worker alone can enqueue one WeChat dispatch per
+  recipient and occurrence. Manual runs never enqueue. Reuse the existing
+  channel queue and receipts. Scheduled rows have no Native Message ID,
+  archive day or cursor. The authorized jobs view checks the current enabled
+  binding, exact target, grant, revision and one-hour window. Fixed text
+  bypasses the Agent. Each digest uses a separate trusted Routine input
+  without recipient labels. It can return only its own quoted PNG attachments
+  to that same group. Never resolve fallback text or forward to a shared Room.
   Without a Skill receipt, resolve only a successful foreground Run with
   one input. Channels can opt in to all final timeline messages in output
   event order. Legacy callers require a unique final message. Recheck the
