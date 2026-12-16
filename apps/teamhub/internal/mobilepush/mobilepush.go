@@ -44,8 +44,9 @@ func (Args) InsertOpts() river.InsertOpts { return river.InsertOpts{Queue: Queue
 
 // Kinds of push a phone may receive; docs/mobile.md lists their alert text.
 const (
-	KindMessage  = "message"
-	KindDecision = "decision"
+	KindMessage      = "message"
+	KindDecision     = "decision"
+	KindVerification = "verification"
 )
 
 // Handle tells the phone what to open; it names no content.
@@ -130,6 +131,10 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 			return river.JobSnooze(runRecheck)
 		}
 	}
+	return w.deliver(ctx, facts)
+}
+
+func (w *Worker) deliver(ctx context.Context, facts store.GetMobilePushMessageRow) error {
 	targets, err := w.queries.ListPushTargetsForRoom(ctx, store.ListPushTargetsForRoomParams{TenantID: facts.TenantID, RoomID: facts.RoomID})
 	if err != nil {
 		return fmt.Errorf("list push targets: %w", err)
@@ -146,10 +151,9 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		case err != nil:
 			failed = errors.Join(failed, err)
 		case status == http.StatusGone || status == http.StatusUnauthorized:
-			if err := w.queries.ClearPairedPhonePushGrant(ctx, store.ClearPairedPhonePushGrantParams{ID: target.ID, PushGrant: pgtype.Text{String: target.PushGrant, Valid: true}}); err != nil {
+			if err := w.dropGrant(ctx, target, status); err != nil {
 				failed = errors.Join(failed, err)
 			}
-			w.logger.Info("mobile.push_grant_dropped", "phone_id", target.ID, "status", status)
 		case status == http.StatusTooManyRequests:
 			// The phone's quota is spent; the alert is dropped, not retried.
 			w.logger.Info("mobile.push_rate_limited", "phone_id", target.ID)
@@ -158,6 +162,12 @@ func (w *Worker) Work(ctx context.Context, job *river.Job[Args]) error {
 		}
 	}
 	return failed
+}
+
+func (w *Worker) dropGrant(ctx context.Context, target store.ListPushTargetsForRoomRow, status int) error {
+	err := w.queries.ClearPairedPhonePushGrant(ctx, store.ClearPairedPhonePushGrantParams{ID: target.ID, PushGrant: pgtype.Text{String: target.PushGrant, Valid: true}})
+	w.logger.Info("mobile.push_grant_dropped", "phone_id", target.ID, "status", status)
+	return err
 }
 
 // Classify decides which alert, if any, one phone gets for a Message: a

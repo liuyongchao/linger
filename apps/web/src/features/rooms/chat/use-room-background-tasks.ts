@@ -1,18 +1,20 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { refreshQueriesInBackground } from "@/features/teamhub/background-query-refresh";
 import { teamHubData } from "@/features/teamhub/teamhub-api";
 import type { TeamHubClient } from "@/features/teamhub/teamhub-client";
 import type { TeamHubRoomBackgroundTask } from "@/features/teamhub/teamhub-types";
+import {
+  roomBackgroundTasksQueryKey,
+  tenantRoomActivityQueryKey,
+} from "../room-queries";
 
 const EMPTY_BACKGROUND_TASKS: readonly TeamHubRoomBackgroundTask[] = [];
 
-export function roomBackgroundTasksQueryKey(tenantId: string, roomId: string) {
-  return ["teamhub", tenantId, roomId, "background-tasks"] as const;
-}
-
 /**
- * The background Tasks this Room's Meta delegated that are still running. A
- * new Task arrives with the Room's work_item.changed event; while any run,
- * the list is polled so a finished one leaves it.
+ * The background Tasks this Room's Meta delegated that are still active. New
+ * Tasks arrive with work_item.changed, live scheduling and execution changes
+ * arrive with room-background-tasks invalidation hints, and a light poll stays
+ * active while any Task remains so missed hints or older servers still refresh.
  */
 export function useRoomBackgroundTasks({
   client,
@@ -35,7 +37,7 @@ export function useRoomBackgroundTasks({
       ),
     enabled: enabled && Boolean(roomId),
     refetchInterval: (query) =>
-      query.state.data?.items.length ? 10_000 : false,
+      query.state.data?.items.length ? 5_000 : false,
   });
   return tasks.data?.items ?? EMPTY_BACKGROUND_TASKS;
 }
@@ -60,6 +62,9 @@ export function useCancelRoomBackgroundTask({
         params: { path: { roomId, taskId } },
       }),
     );
+    void refreshQueriesInBackground(queryClient, {
+      queryKey: tenantRoomActivityQueryKey(tenantId),
+    });
     await queryClient.invalidateQueries({
       queryKey: roomBackgroundTasksQueryKey(tenantId, roomId),
     });

@@ -1697,6 +1697,7 @@ export interface components {
     VoiceRuntimeProviderKeys: {
       soniox_api_key?: string;
       xai_api_key?: string;
+      openai_api_key?: string;
       /** @description True when local speech transcription is enabled for at least one enrolled Computer or via deployment override, so node-services starts ASR and recorder workers without a Soniox key. */
       local_asr_enabled?: boolean;
       /** @description Optional direct OpenAI-compatible speech transcription base URL for headless deployments without an enrolled Computer. */
@@ -1759,7 +1760,7 @@ export interface components {
        * @description Live voice backend engine selected for this session; absent means xai.
        * @enum {string}
        */
-      live_engine?: "xai" | "cascaded";
+      live_engine?: "xai" | "cascaded" | "openai";
       tenant_id?: components["schemas"]["VoiceId"];
       owner_actor_id?: components["schemas"]["VoiceId"];
       agent_actor_id?: components["schemas"]["VoiceId"];
@@ -2695,13 +2696,13 @@ export interface components {
       /** @enum {string} */
       status: "queued" | "working" | "thinking" | "waiting_background";
       /**
-       * @description Optional structured stage for queued status (for example loading_local_model while a standby local model loads before the Runtime starts). Clients branch on stage, never title prose.
+       * @description Optional structured stage for queued status (loading_local_model while a standby local model loads before the Runtime starts, or yielded after a background Task yielded its model slot to higher- priority work and is waiting to resume). Clients branch on stage, never title prose.
        * @enum {string}
        */
-      stage?: "loading_local_model";
+      stage?: "loading_local_model" | "yielded";
       /**
        * Format: int32
-       * @description Optional count of active or queued runs ahead when status is queued.
+       * @description Optional 1-indexed position in the model or capacity wait queue when status is queued (0 when admitted).
        */
       queue_ahead?: number;
       /** @description Optional public queue label for queued, or the full provider-visible reasoning summary title for thinking. Omit for working and waiting_background; raw reasoning is never allowed. */
@@ -3802,6 +3803,11 @@ export interface components {
       sponsor: components["schemas"]["AgentSponsorRef"];
       represented_human?: components["schemas"]["AgentRepresentedHumanRef"];
     };
+    /**
+     * @description A backend that takes an API key saved in the product. you is deprecated and removed; naming it fails with 400 invalid_input.
+     * @enum {string}
+     */
+    WebSearchKeyBackend: "tavily" | "brave" | "firecrawl" | "exa" | "you";
     /** @description Immutable, case-sensitive Skill Manifest identifier. */
     SkillManifestIdentifier: string;
     /**
@@ -3830,6 +3836,8 @@ export interface components {
       connected_app_keys: string[];
       /** @description Sorted keys of every catalog app a Human can connect for Agents, such as linear, with or without a Composio key, so the Agent asks for authorization with teamhub apps connect instead of reaching the app another way. A fixed catalog, so the digest leaves it out; Agent Service renders it again on every Run. */
       connectable_app_keys: string[];
+      /** @description Sorted IDs of web search backends that currently have a usable saved API key (non-rejected). Folded into effective_sha256 so warm sessions rebuild dynamic instructions when keys are added or removed. */
+      web_search_key_backends?: components["schemas"]["WebSearchKeyBackend"][];
       skills: components["schemas"]["AgentEffectiveSkill"][];
     };
     ProactiveWindowMessage: {

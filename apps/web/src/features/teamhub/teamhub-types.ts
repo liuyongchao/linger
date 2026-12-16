@@ -8,6 +8,13 @@ export type TeamHubAgentReasoningEffort =
   components["schemas"]["AgentReasoningEffort"];
 export type TeamHubRoomBackgroundTask =
   components["schemas"]["RoomBackgroundTask"];
+export type TeamHubRoomBackgroundTaskStatus =
+  components["schemas"]["RoomBackgroundTaskStatus"];
+export type TeamHubRoomBackgroundTaskActivityPhase =
+  components["schemas"]["RoomBackgroundTaskActivityPhase"];
+export type TeamHubRoomBackgroundTaskActivityKind = NonNullable<
+  TeamHubRoomBackgroundTask["activity_kind"]
+>;
 export type TeamHubRoomRunCancelResult =
   components["schemas"]["RoomRunCancelResult"];
 export type TeamHubRoomRunRedeliverResult =
@@ -398,6 +405,7 @@ export type TeamHubTenant = components["schemas"]["Tenant"];
 export type TeamHubInvalidationResource =
   | "room"
   | "room-run-status"
+  | "room-background-tasks"
   | "directory"
   | "agents"
   | "another-me"
@@ -413,6 +421,13 @@ export interface TeamHubResourceInvalidation {
   id: string;
   resource: TeamHubInvalidationResource;
   room_seq?: number;
+  tenant_id: string;
+}
+
+export interface TeamHubRoomResync {
+  reason: "replay_limit";
+  room_id: string;
+  room_seq: number;
   tenant_id: string;
 }
 

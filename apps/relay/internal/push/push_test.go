@@ -113,6 +113,35 @@ func TestAGrantDeliversAGenericAlertForItsComputerOnly(t *testing.T) {
 	}
 }
 
+func TestVerificationAlertsKeepDecisionsAndPageDataSeparate(t *testing.T) {
+	now := time.Now()
+	_, expo, server := newService(t, &now)
+	for _, tc := range []struct{ lang, title, want string }{
+		{"zh-CN", "\u8bf7\u63a5\u7ba1\u7f51\u9875\u5b8c\u6210\u9a8c\u8bc1", "\u4efb\u52a1\u5df2\u6682\u505c\u3002\u70b9\u6309\u8fd4\u56de\u539f\u804a\u5929\u3002"},
+		{"en", "Take over the web page to verify", "Your task is paused. Tap to return to the chat."},
+		{"", "Take over the web page to verify", "Your task is paused. Tap to return to the chat."},
+	} {
+		status, body := post(t, server, "/v1/push/grants", map[string]string{"expo_token": token, "host_id": host, "language": tc.lang})
+		if status != 200 {
+			t.Fatalf("grant status %d", status)
+		}
+		status, _ = post(t, server, "/v1/push/send", map[string]any{
+			"grant": body["grant"], "kind": "verification",
+			"handle": map[string]string{"host_id": host, "room_id": "room_1", "event_id": "verification_123", "origin": "private.example"},
+		})
+		if status != http.StatusAccepted {
+			t.Fatalf("send status %d", status)
+		}
+		msg := expo.requests[len(expo.requests)-1]
+		data := msg["data"].(map[string]any)
+		if msg["title"] != tc.title || msg["body"] != tc.want || msg["collapseId"] != "verification:room_1" || msg["tag"] != msg["collapseId"] ||
+			msg["ttl"] != (12*time.Hour).Seconds() || msg["interruptionLevel"] != "time-sensitive" ||
+			len(data) != 4 || data["kind"] != "verification" || data["event_id"] != "verification_123" || data["room_id"] != "room_1" || data["host_id"] != host {
+			t.Fatalf("unexpected verification alert: %v", msg)
+		}
+	}
+}
+
 func TestAlertsFollowTheGrantsLanguage(t *testing.T) {
 	now := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	_, expo, server := newService(t, &now)
@@ -190,6 +219,26 @@ func TestGrantRequestsAreValidated(t *testing.T) {
 	} {
 		if status, _ := post(t, server, "/v1/push/grants", body); status != http.StatusBadRequest {
 			t.Fatalf("%v = %d", body, status)
+		}
+	}
+}
+
+func TestVerificationReceipt(t *testing.T) {
+	now := time.Now()
+	_, expo, server := newService(t, &now)
+	grant := grantFor(t, server)
+	for _, tc := range []struct {
+		reply string
+		want  int
+	}{
+		{`{"data":[{"status":"error","details":{"error":"MessageRateExceeded"}}]}`, http.StatusServiceUnavailable},
+		{`{"data":[{"status":"error","details":{"error":"DeviceNotRegistered"}}]}`, http.StatusGone},
+		{`{"data":[{}]}`, http.StatusBadGateway},
+		{`{"data":[`, http.StatusBadGateway},
+	} {
+		expo.reply = tc.reply
+		if got, _ := send(t, server, grant, "verification", host); got != tc.want {
+			t.Fatalf("receipt %q: got %d, want %d", tc.reply, got, tc.want)
 		}
 	}
 }

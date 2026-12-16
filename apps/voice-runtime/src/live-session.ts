@@ -18,6 +18,15 @@ export interface LiveAudioFrameMeta {
   readonly gatedSilence?: boolean;
 }
 
+export function outputStatus(output: string) {
+  try {
+    const status = (JSON.parse(output) as { status?: unknown }).status;
+    return typeof status === "string" ? status : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface LiveTool {
   name: string;
   description: string;
@@ -31,7 +40,8 @@ export interface LiveSetup {
   tenantId?: string;
   ownerActorId?: string;
   agentActorId?: string;
-  liveEngine?: "xai" | "cascaded";
+  agentName?: string;
+  liveEngine?: "xai" | "openai" | "cascaded";
 }
 
 export interface LiveFunctionCall {
@@ -51,7 +61,8 @@ type LiveEventData =
   | {
       type: "speech_started";
       itemId: string;
-      source?: "shared_vad" | "recognized_input";
+      /** A provider transcript starts a new input and supersedes old playback. */
+      source?: "shared_vad" | "recognized_input" | "provider_transcript";
     }
   | { type: "transcript_delta"; itemId: string; text: string }
   | {
@@ -106,6 +117,8 @@ export interface LivePlaybackPosition {
 }
 
 export interface LiveSession {
+  /** Initial audio cushion for providers streaming on a real-time clock. */
+  readonly playbackBuffer?: { targetMs: number; maxWaitMs: number };
   /** Sample delivered audio without mutating the worker's ordered turn state. */
   setPlaybackPositionReader?(
     read: () => LivePlaybackPosition | undefined,

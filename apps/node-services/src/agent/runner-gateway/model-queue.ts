@@ -304,24 +304,26 @@ export function endpointLocality(
           .sort((a, b) => a.id.localeCompare(b.id));
   const constrained = rows.some((row) => {
     const pool = localModels.pools.find(({ id, kind }) =>
-      row.pool ? id === row.pool : kind === "gpu",
+      row.pool ? id === row.pool : kind === "gpu" || kind === "unified",
     );
+    // Match the unified pool's 80% RAM budget when its capacity is missing.
     const totalBytes =
       pool?.total_bytes ||
-      localModels.host?.gpus.find(
-        ({ index }) => !row.pool || row.pool === `gpu:${index}`,
-      )?.total_bytes ||
-      0;
+      (row.pool === "unified" || pool?.kind === "unified"
+        ? Math.floor((localModels.host?.ram_total_bytes ?? 0) * 0.8)
+        : (localModels.host?.gpus.find(
+            ({ index }) => !row.pool || row.pool === `gpu:${index}`,
+          )?.total_bytes ?? 0));
     return totalBytes > 0 && totalBytes <= CONSTRAINED_LOCAL_VRAM_MAX_BYTES;
   });
   return {
     foregroundHoldMs: constrained ? CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS : 0,
     hasLoadedModel: rows.length > 0,
     modelIdentity: JSON.stringify([
-      modelId,
+      normalizeLocalPiModel(modelId),
       ...rows.map((row) => [
         row.id,
-        row.pi_model,
+        normalizeLocalPiModel(row.pi_model),
         row.pool,
         row.endpoint?.base_url,
       ]),
@@ -867,7 +869,7 @@ export class ModelQueue {
         state.occupancy.record(this.now(), state.active);
         this.#drain(state);
       },
-      resume: (signal) => {
+      resume: (signal, onQueueWait) => {
         if (result || !suspended) return Promise.resolve();
         if (pendingResume) return pendingResume.promise;
         const waitSignal =
@@ -895,11 +897,16 @@ export class ModelQueue {
             seq,
             signal: waitSignal,
             chain: work.chain,
+            ...(onQueueWait ? { onQueuePosition: onQueueWait } : {}),
             resumeLeaseId: leaseId,
             lastQueueAhead: -1,
             admit: () => {
               suspended = false;
               state.suspended -= 1;
+              if (waiter.lastQueueAhead > 0) {
+                waiter.lastQueueAhead = 0;
+                waiter.onQueuePosition?.(0);
+              }
               clear();
               resolve();
             },
@@ -908,12 +915,16 @@ export class ModelQueue {
               reject(error);
             },
             onAbort: () => {
-              this.#removeWaiter(state, waiter);
+              if (this.#removeWaiter(state, waiter)) {
+                this.#notifyQueuePositions(state);
+              }
               waiter.reject(waitSignal?.reason);
               this.#drainAfterAbort(state);
             },
             cancel: () => {
-              this.#removeWaiter(state, waiter);
+              if (this.#removeWaiter(state, waiter)) {
+                this.#notifyQueuePositions(state);
+              }
               clear();
               resolve();
             },

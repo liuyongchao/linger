@@ -83,6 +83,7 @@ export interface BootstrapAgentManagerOptions {
     | Promise<AgentManagerOperationalReadiness>;
   /** Memory's flashback in this process for Another Me; off when absent. */
   flashback?: Flashback;
+  disableMemoryMaintenance?: boolean;
   /**
    * Stateless model calls on Local Computer Runtimes: Agent Memory
    * maintenance and TeamHub's /v1/model-calls. Both are off when absent.
@@ -140,6 +141,20 @@ export const bootstrapAgentManager = async (
           authorizer: options.runnerGateway,
         })
       : undefined;
+  const memoryModelCall = options.disableMemoryMaintenance
+    ? undefined
+    : options.modelCall;
+  if (!memoryModelCall) {
+    createAgentLogger({ component: "agent-memory" }).log(
+      "info",
+      "agent_memory.maintenance_unavailable",
+      {
+        reason: options.disableMemoryMaintenance
+          ? "disabled_by_config"
+          : "gateway_not_configured",
+      },
+    );
+  }
   const application = createAgentManagerApplication({
     // Reply rhythm sends through TeamHub's message sequences.
     replyRhythm: {},
@@ -157,8 +172,8 @@ export const bootstrapAgentManager = async (
     },
     // Per-Context recall state lives inside the feature session.
     ...(options.flashback ? { flashback: { client: options.flashback } } : {}),
-    ...(options.modelCall
-      ? { agentMemoryMaintenance: { modelCall: options.modelCall } }
+    ...(memoryModelCall
+      ? { agentMemoryMaintenance: { modelCall: memoryModelCall } }
       : {}),
     identityResolver:
       options.identityResolver ??

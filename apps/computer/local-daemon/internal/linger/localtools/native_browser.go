@@ -33,7 +33,7 @@ var (
 // errNoManagedBrowser fails a browser call before anything ran: the
 // Computer has no browser the Agent profile can run in. It names only the
 // browsers BrowserCandidates looks for on this platform.
-var errNoManagedBrowser = errors.New("BROWSER_UNAVAILABLE: install " + managedBrowserChoices(runtime.GOOS) + " to use the managed browser")
+var errNoManagedBrowser = codedError("BROWSER_UNAVAILABLE", "install "+managedBrowserChoices(runtime.GOOS)+" to use the managed browser")
 
 func managedBrowserChoices(goos string) string {
 	if goos == "linux" {
@@ -100,7 +100,7 @@ func (m *Manager) nativeBrowserFor(ctx context.Context, agentID string) (*native
 		return nil, err
 	}
 	if err := reclaimProfile(profile); err != nil {
-		return nil, errors.New("BROWSER_UNAVAILABLE: " + err.Error())
+		return nil, codedError("BROWSER_UNAVAILABLE", err.Error())
 	}
 	portFile := filepath.Join(profile, "DevToolsActivePort")
 	// A surviving Chrome from an earlier daemon must not be adopted using a
@@ -156,7 +156,7 @@ func (m *Manager) awaitNativeBrowser(ctx context.Context, agentID string, browse
 	for {
 		select {
 		case <-browser.done:
-			err := errors.New("BROWSER_UNAVAILABLE: managed Chrome exited; close an older Computer-owned Chrome before retrying")
+			err := codedError("BROWSER_UNAVAILABLE", "managed Chrome exited; close an older Computer-owned Chrome before retrying")
 			if cleanupErr := browser.cleanupError(); cleanupErr != nil {
 				m.publishBrowser(agentID, browser)
 				return browser, errors.Join(err, cleanupErr)
@@ -184,7 +184,7 @@ func (m *Manager) awaitNativeBrowser(ctx context.Context, agentID string, browse
 		}
 		select {
 		case <-readyCtx.Done():
-			err := errors.New("BROWSER_UNAVAILABLE: managed Chrome did not become ready")
+			err := codedError("BROWSER_UNAVAILABLE", "managed Chrome did not become ready")
 			if cleanupErr := browser.close(); cleanupErr != nil {
 				m.publishBrowser(agentID, browser)
 				return browser, errors.Join(err, cleanupErr)
@@ -201,14 +201,19 @@ func (m *Manager) publishBrowser(agentID string, browser *nativeBrowser) {
 	m.mu.Unlock()
 }
 
-// snapProfileRoot returns where a Snap browser keeps Agent profiles. Snap
-// confinement denies hidden folders in the home folder, such as the Computer's
-// state folder, so Chromium could not lock a profile there and exited.
-func snapProfileRoot(executable, home string) string {
-	if filepath.Dir(executable) != "/snap/bin" || home == "" {
+// SnapProfileRoot returns where a Snap browser keeps profiles under folder.
+// Snap confinement denies hidden folders in the home folder, so Chromium
+// requires a path under ~/snap/<bin>/common/<folder>.
+func SnapProfileRoot(executable, home, folder string) string {
+	if filepath.Dir(executable) != "/snap/bin" || home == "" || folder == "" {
 		return ""
 	}
-	return filepath.Join(home, "snap", filepath.Base(executable), "common", "linger-browser-profiles")
+	return filepath.Join(home, "snap", filepath.Base(executable), "common", folder)
+}
+
+// snapProfileRoot returns where a Snap browser keeps Agent profiles.
+func snapProfileRoot(executable, home string) string {
+	return SnapProfileRoot(executable, home, "linger-browser-profiles")
 }
 
 // stopNativeBrowser stops an Agent's Chrome. A later call for the Agent

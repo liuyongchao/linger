@@ -354,6 +354,47 @@ describe("Room Message timeline cards", () => {
     }
   });
 
+  it("leaves an earlier Live caption in order as subsequent messages are queued and saved", () => {
+    const question = ordinaryHumanMessage();
+    const answer = ordinaryAgentMessage();
+    const caption = {
+      actor: answer.author,
+      id: "early:reply",
+      text: "Early interrupted words",
+      pending: false,
+    };
+    const view = renderTimeline([], {
+      pendingMessages: [
+        {
+          attachments: [],
+          body: question.raw_message,
+          clientId: "queued",
+          contextMessages: [],
+          createdAt: Date.now(),
+          mentions: [],
+          status: "sending",
+        },
+      ],
+      voiceLiveReplies: [{ ...caption, beforeMessageId: "queued" }],
+    });
+    const rows = () => screen.getAllByRole("article");
+    expect(rows()[0]).toHaveTextContent(caption.text);
+    expect(rows()[1]).toHaveTextContent(question.raw_message);
+    const saved = {
+      voiceLiveReplies: [{ ...caption, beforeMessageId: question.id }],
+    };
+    view.rerender(timelineElement([question, answer], saved));
+    expect(rows()).toHaveLength(3);
+    expect(rows()[0]).toHaveTextContent(caption.text);
+    expect(rows()[1]).toHaveTextContent(question.raw_message);
+    expect(rows()[2]).toHaveTextContent(answer.raw_message);
+    view.rerender(
+      timelineElement([question, answer, { ...question, id: "newest" }], saved),
+    );
+    expect(rows()[0]).toHaveTextContent(caption.text);
+    expect(rows().at(-1)).toHaveTextContent(question.raw_message);
+  });
+
   it("reuses unchanged history during outgoing updates but renders edits and current actions", () => {
     const renderMarkdown = vi.spyOn(markdown, "MessageMarkdown");
     const first = ordinaryHumanMessage();
@@ -2207,6 +2248,42 @@ describe("Room Message timeline cards", () => {
       ];
       view.rerender(renderDock());
       expect(shownStatus()).toBe("Codex: Typing");
+      expect(
+        dock.querySelector(".town-status-roll-out")?.textContent,
+      ).toContain("Prefilling your context (68%)");
+
+      // Long prefill finishing directly into Thinking also transitions immediately without stalling.
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      records = [
+        ...records,
+        runtimeActivityFinishedRecord("8", "phase-resp", "succeeded"),
+        runtimeActivityStartedRecord(
+          "9",
+          "phase-prefill-2",
+          "response",
+          "prefilling_context",
+          "segment-1",
+          undefined,
+          { done: 3000, total: 10000, percent: 30 },
+        ),
+      ];
+      view.rerender(renderDock());
+      expect(shownStatus()).toBe("Codex: Prefilling your context (30%)");
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      records = [
+        ...records,
+        runtimeActivityFinishedRecord("10", "phase-prefill-2", "succeeded"),
+        runtimeStatusRecord("11", "thinking"),
+      ];
+      view.rerender(renderDock());
+      expect(shownStatus()).toBe("Codex: Thinking");
+      expect(
+        dock.querySelector(".town-status-roll-out")?.textContent,
+      ).toContain("Prefilling your context (30%)");
 
       // Concurrent dual Agents keep independent queued vs prefilling states with zero cross-talk.
       const agentA = runStatus({
@@ -4698,6 +4775,10 @@ describe("Agent reply arrival", () => {
 function renderTimeline(
   message: TeamHubMessage | TeamHubMessage[],
   interactions: {
+    pendingMessages?: ComponentProps<typeof MessageTimeline>["pendingMessages"];
+    voiceLiveReplies?: ComponentProps<
+      typeof MessageTimeline
+    >["voiceLiveReplies"];
     bottomClearance?: ComponentProps<typeof MessageTimeline>["bottomClearance"];
     directPeerId?: string;
     documentMetadata?: ComponentProps<
@@ -4765,7 +4846,7 @@ function timelineElement(
           onOpenThread={vi.fn()}
           {...interactions}
           onRetry={vi.fn()}
-          pendingMessages={[]}
+          pendingMessages={interactions.pendingMessages ?? []}
           presentations={interactions.presentations ?? {}}
           tenantId="tenant-1"
         />
@@ -5137,6 +5218,39 @@ describe("Runtime timeline projection reuse", () => {
       phase: true,
       transient: "fallback",
       text: "Loading local model…",
+      tone: "live",
+    });
+  });
+
+  it("preserves Queued label for yielded stage on background Meta Runs instead of visibility override", () => {
+    const status = runStatus({
+      id: "run-yielded-bg",
+      visibility_kind: "background_routine",
+      queue_ahead: 0,
+    });
+    const yieldedEvent: TeamHubRuntimePresentationEventRecord = {
+      event: {
+        stage: "yielded",
+        status: "queued",
+        queue_ahead: 1,
+        type: "status.changed",
+      },
+      event_ordinal: "1",
+      segment_id: "segment-1",
+    };
+    const [view] = buildRuntimeTimelineViews({
+      cache: new Map(),
+      runStatuses: [status],
+      runtimePresentationEventsByRunStatusId: {
+        "run-yielded-bg": [yieldedEvent],
+      },
+      t: translate,
+    });
+    expect(view?.line).toEqual({
+      indicator: "clock",
+      phase: true,
+      transient: "fallback",
+      text: "Queued · 1 ahead",
       tone: "live",
     });
   });

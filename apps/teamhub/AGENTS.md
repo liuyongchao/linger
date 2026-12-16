@@ -326,6 +326,9 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   Runtime status coordination, and Local Computer state. Expose
   command-oriented generated APIs; never expose generic table CRUD to Agent
   Service.
+- The waiting-Run scan uses the same Document comment eligibility check as
+  claim. Keep eligible Runs discoverable even when the Context is already
+  active so a failed executor bind can recover without another revision.
 - Never import another app's source or log Runtime secrets.
 - Before opening or updating a long-lived branch with SQL migrations, fetch
   the current target branch, sync its migrations, and run
@@ -463,11 +466,15 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   extraction completes and resolves `ffmpeg`/`ffprobe` lazily, preferring
   `TEAMHUB_VOICE_TOOLS_BIN` over system `PATH` (falling back to `PATH` without
   caching until the bundled binaries appear).
-  `internal/voicekey` resolves the Soniox and xAI keys at each use, the
+  `internal/voicekey` resolves the Soniox, xAI and OpenAI Live keys at each use, the
   environment key over one saved in the product (`voice_provider_keys`, sealed
   with `TEAMHUB_SECRET_ENCRYPTION_KEY`), so a save applies without a restart
   on every replica. A save wakes the Node Services voice workers best effort.
-  Only a save checks a key with its provider, never a use. A Soniox key is
+  OpenAI Live dispatches target `linger-openai-live-runtime` so a legacy Grok
+  worker cannot receive the call. Unknown explicit engines fail dispatch.
+  Only a save checks a key with its provider, never a use. OpenAI checks
+  model access without placing a call. Its 429 quota or budget codes map to
+  `VOICE_KEY_NO_BALANCE` and throttling maps to `VOICE_PROVIDER_RATE_LIMITED`. A Soniox key is
   also probed on the realtime stream (the start request, no audio, five
   seconds at most), and Soniox's HTTP status gives a refusal its code
   (`VOICE_KEY_REJECTED`, `VOICE_KEY_NO_BALANCE`,
@@ -512,7 +519,8 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `active_speech_provider`, `speech_provider`, `local_speech_enabled`,
   `local_speech_available`, and `local_speech_ready`, and keeps `live_supported`
   and `live_enabled` false whenever local speech is the selected or active
-  source so xAI Cloud Live never leaks past a local voice choice.
+  source so neither cloud Live provider receives local speech. Explicit cloud
+  engine choices require their own key. Legacy calls prefer Grok, then GPT-Live.
   `LINGER_LOCAL_SPEECH` (`on`/`off`, on by default) gates local speech: off,
   speech resolution reads
   no Computer and ignores `VOICE_LOCAL_ASR_URL`, a saved `local` preference
@@ -522,25 +530,32 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `LOCAL_SPEECH_SERVICE_UNAVAILABLE`, and the policy reports
   `local_speech_enabled: false` so clients hide every local speech entry.
 - Web search: `internal/websearch` runs Agent searches and page reads through
-  Tavily, Brave, Firecrawl and You.com with deployment-wide keys in
+  Tavily, Brave, Firecrawl and Exa with deployment-wide keys in
   `web_search_keys` (sealed with `TEAMHUB_SECRET_ENCRYPTION_KEY`, read at each
-  call) and the chosen default in `web_search_settings`. TeamHub calls only the
-  providers' fixed API hosts; the CLI reads `direct` pages itself. A search
-  without a backend runs the chosen default as if it were named, even when its
-  key stopped working; without one it uses the first backend with a usable key,
-  else You.com's keyless MCP trial, which TeamHub does not count. A failed call
-  never falls back to another backend. MCP calls send the protocol version
-  even when the server creates no session, and complete when their matching
-  response arrives instead of waiting for the event stream to close.
-  `include_quota=false` lists the
-  backends without calling any provider. A missing or refused key,
-  or the end of the trial, posts a `search_key` card that stores the request.
-  A key added from that card replays the request first: a provider 401/403
-  leaves the key unsaved and the card open; any other outcome saves it and
-  answers the card `configured` with the backend and the call's results or
-  error code. Any save answers every other pending card `configured` with the
-  saved backend, which the Agent reruns with; saves outside a card use the
-  official check (Brave has none and stays unverified until its first call).
+  call) and settings (`default_backend`, `allow_provider_open` default false) in
+  `web_search_settings`. Retired backends (`duckduckgo`, `you`) are removed from
+  active lists and answer `400 invalid_input` with `details.next`; persisted
+  retired defaults are treated as unset and cleaned up by migration `00927`.
+  TeamHub calls only the providers' fixed API hosts; the CLI reads `direct`
+  pages itself. Without a named backend, search picks the chosen default when
+  usable else the first usable key (`tavily` → `brave` → `firecrawl` → `exa`).
+  Default searches never return `409 search_key_requested`: no usable key makes
+  no external call, posts at most one non-waking `setup_tip` card per Human
+  every 24 hours, and returns `503 dependency_unavailable` with
+  `details.next: ["browser_search"]`; quota exhaustion posts a non-waking
+  `quota_tip` card and returns `402 search_quota_exhausted` with
+  `details.next: ["browser_search"]`; rate limits and unavailability post no
+  card and return their failure code with `details.next: ["browser_search"]`.
+  Non-waking tip cards never overwrite pending blocking cards and never wake
+  any Agent when dismissed, expired, or settled by a key save. Named
+  `--backend` and `web connect` keep blocking `search_key` cards (`409
+search_key_requested`) with request replay on key save. `include_quota=false`
+  lists active backends and `allow_provider_open` without calling providers.
+  AnotherMe onboarding inserts a skippable `profile_setup_web_search` card
+  (Exa, Tavily) between apps and sources when keys can be saved and none is
+  saved yet. Effective Agent resources (`GET /v0/agents/{agentId}/effective-resources`)
+  expose usable saved key backend IDs in `web_search_key_backends` and fold
+  them into `effective_sha256`.
   Provider titles and snippets strip HTML with a tokenizer, preserving literal
   comparisons and quoted attribute boundaries. The formatter decodes entities
   once after tokenization and then applies the character limit.
@@ -609,6 +624,18 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   refusals return generic `MODEL_SOURCE_FAILED` (HTTP 502), and timeouts,
   `MODEL_SOURCE_EXPIRED`, or client disconnects return `MODEL_SOURCE_UNCONFIRMED`
   (HTTP 504).
+- Browser takeover (`internal/app/handlers_browser_takeover.go`) requires
+  the Computer owner's paired phone on its current Noise connection. Check
+  the running context and Room in `ListBrowserTakeoverRuns` on every call.
+  The optional same-host Daemon socket only carries transient commands and
+  bounded responses. Never persist requests, frames, or leases in a command
+  ledger, log, or Room. The Mobile Gateway listens on the private socket
+  even when the job queue is disabled. A new request wakes the listener.
+  Recheck at delivery deadlines and after one minute of silence. `internal/mobilepush` rechecks each
+  phone's grant, decision preference and presence until it sends a
+  content-free verification alert or the request ends. A desktop left
+  open defers the alert for at most 30 seconds. Notification handles
+  never contain Run or takeover IDs. See `docs/mobile.md` for the protocol.
 - Mobile Gateway (`internal/mobilegateway`) runs whenever `LINGER_SECRET_SEED`
   supplies a static key secret (without one, pairing and relay endpoints answer
   `503 MOBILE_UNAVAILABLE`). It keeps one Relay control link per
@@ -722,3 +749,32 @@ newest_at]`, sampled newest first up to `600` bytes/message and `16 KiB`
   `details.existing_message_id`. Different Runs, different Rooms/Inboxes,
   distinct reply targets, distinct text, or attachment/document/fragment
   differences are not rejected.
+- Tenant Room activity (`GET /v0/tenants/{tenantId}/room-activity`,
+  `ListRunningRoomIDsForTenantAccount` and `ListFailedRoomIDsForTenantAccount`):
+  `running_room_ids` includes both active unreplied Meta Local Runs and visible
+  non-quiet `running` background Tasks (delegated Tasks via `origin` room links
+  and Voice Live Tasks via `home_room_id`, rolling Thread origins to their
+  parent Room, excluding `waiting_for_approval`, and excluding pending Tasks
+  whose Local Computer is offline unless an AlterEgo Local Run is already
+  `running`). Both `running_room_ids` and `failed_room_ids` enforce active
+  Human participation (`room_actor_participating`) and non-deleted Room/Thread
+  visibility.
+- Background Task live status (`GET /v0/rooms/{roomId}/background-tasks` in
+  `internal/collaboration/room_control.go` and `background_task_status.go`):
+  each visible (non-quiet) active Task is read with its primary active Local
+  Run (executing Run first, otherwise next claimable Run in chat-first arrival
+  order) and live presentation events inside one `RepeatableRead` `ReadOnly`
+  transaction (`ListRoomVisibleBackgroundTasks` +
+  `ListBackgroundTaskRunLiveEvents`). Each summary includes optional `status`
+  (`pending`, `queued`, `loading_local_model`, `yielded`,
+  `waiting_for_approval`, `waiting_background`, `running`), `active_run_id`,
+  `event_ordinal`, `queue_ahead`, `activity_phase`, and `activity_kind`; a
+  post-wait activity/plan/output watermark prevents completed steps from
+  resurrecting obsolete waiting states. `OfferRuntimePresentationEvents`
+  accepts `stage: "yielded"` on `status: "queued"`; `RequeueLocalRun` appends
+  an attempt-scoped `queued` status event and republishes status; and visible
+  Task Run status/activity/plan changes, `RequeueLocalRun`, and Task execution
+  status transitions publish lightweight `room-background-tasks`
+  (`InvalidateRoomBackgroundTasks`, registered in `human-events.yaml`) hints to
+  every origin/home Room (`ListTaskOriginRoomIDs`, excluding quiet Tasks)
+  without adding origin `room_events` rows or locks.

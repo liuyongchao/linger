@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/uiruntime"
 )
 
 // linuxApplications are the desktop applications open_application launches.
@@ -316,11 +318,11 @@ func (op *operation) linuxComputerCall(ctx context.Context, name string, args js
 				gotPID, pidErr := activeWindowPID(lease, []byte(strconv.FormatInt(action.targetWindowID, 10)))
 				if pidErr != nil || gotPID <= 0 {
 					lease.Finish(true)
-					return nil, fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: window_id %d does not exist", action.targetWindowID)
+					return nil, uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: window_id %d does not exist", action.targetWindowID), "COMPUTER_WINDOW_NOT_FOUND")
 				}
 				if action.targetPID > 0 && gotPID != action.targetPID {
 					lease.Finish(true)
-					return nil, fmt.Errorf("COMPUTER_WINDOW_MISMATCH: window_id %d belongs to pid %d, not %d", action.targetWindowID, gotPID, action.targetPID)
+					return nil, codedErrorf("COMPUTER_WINDOW_MISMATCH", "window_id %d belongs to pid %d, not %d", action.targetWindowID, gotPID, action.targetPID)
 				}
 			} else if action.targetPID > 0 {
 				windows, listErr := queryLinuxWindows(lease)
@@ -330,7 +332,7 @@ func (op *operation) linuxComputerCall(ctx context.Context, name string, args js
 				}
 				if len(filterLinuxWindows(windows, action.targetPID, "")) == 0 {
 					lease.Finish(true)
-					return nil, fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: no window found for pid %d", action.targetPID)
+					return nil, uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: no window found for pid %d", action.targetPID), "COMPUTER_WINDOW_NOT_FOUND")
 				}
 			}
 			output, err := shot()
@@ -857,10 +859,25 @@ func (op *operation) finishDesktopWithScreen(lease *localLinuxLease, err error, 
 	if err != nil {
 		// A refused or unverified input still shows the window, so the Agent
 		// corrects it without another read.
-		result, _ := json.Marshal(map[string]any{"isError": true, "content": []any{
-			map[string]string{"type": "text", "text": err.Error()},
-			map[string]string{"type": "text", "text": op.elements.describe(state)},
-		}})
+		outcome := "failed"
+		switch {
+		case !confirmed:
+			outcome = "unknown"
+		case errors.Is(err, errNotSent):
+			outcome = "not_dispatched"
+		}
+		structured := map[string]string{"outcome": outcome, "error": err.Error()}
+		if code := uiruntime.ErrorCode(err); code != "" {
+			structured["code"] = code
+		}
+		result, _ := json.Marshal(map[string]any{
+			"isError": true,
+			"content": []any{
+				map[string]string{"type": "text", "text": err.Error()},
+				map[string]string{"type": "text", "text": op.elements.describe(state)},
+			},
+			"structuredContent": structured,
+		})
 		return result, nil //nolint:nilerr // the failure is reported as a tool error result with the window
 	}
 	// Every input returns its effect, so the Agent needs no extra turn to

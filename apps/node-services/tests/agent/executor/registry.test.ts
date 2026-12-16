@@ -41,9 +41,14 @@ import {
 } from "node:timers/promises";
 import {
   TeamHubRuntimeStateError,
+  type RuntimeContext,
   createTeamHubRuntimeStateClient,
 } from "../../../src/agent/executor/teamhub-runtime-state-client.js";
 import { createTeamHubGhostStore } from "../../../src/agent/executor/ghost-store.js";
+import {
+  TeamHubExecutionContextStore,
+  toWireRef,
+} from "../../../src/agent/executor/context-store.js";
 import { createTeamHubRuntimeStateClientFake } from "../test-support/teamhub-runtime-state-client.js";
 import { restorePersistedBindings } from "../../../src/agent/bootstrap/binding-restore.js";
 import type { LocalRuntimeSettings } from "../../../src/agent/runtime-settings.js";
@@ -57,6 +62,7 @@ import {
   AgentManagerError,
   AgentIdentityResolutionError,
 } from "../../../src/agent/executor/agent-manager-api.js";
+import { ContextExecutor } from "../../../src/agent/executor/context-executor.js";
 import {
   ExecutorRegistry,
   type ExecutorRegistryDependencies,
@@ -7135,5 +7141,220 @@ describe("Execution Context Room presence preparation", () => {
     const fake = harness.fakes.get(encodeExecutionContextRef(ref))!;
     await vi.waitFor(() => expect(resumes(fake)).toHaveLength(2));
     expect(releaseIfIdle).not.toHaveBeenCalled();
+  });
+});
+
+describe("Trusted turn activation", () => {
+  it.each(["hint first", "response first", "response lost"] as const)(
+    "handles the trusted turn revision once with the executor ready (%s)",
+    async (timing) => {
+      const ref = alterEgoRef();
+      const key = encodeExecutionContextRef(ref);
+      let context: RuntimeContext = {
+        context_key: key,
+        ref: toWireRef(ref),
+        tenant_id: "tenant-1",
+        agent_actor_id: "actor:agent-1",
+        target_residency: "active",
+        state_revision: "1",
+        next_input_sequence: "0",
+      };
+      const setContextResidency = vi.fn(async () => context);
+      const contextStore = new TeamHubExecutionContextStore({
+        client: createTeamHubRuntimeStateClientFake({
+          getContext: async () => context,
+          ensureContext: async () => ({ created: false, context }),
+          setContextResidency,
+        }),
+      });
+      const fake = new FakeRuntime();
+      const refreshWorkState = vi.fn(async () => undefined);
+      const openState = fake.openState.bind(fake);
+      fake.openState = async (input) =>
+        Object.assign(await openState(input), { refreshWorkState });
+      const harness = createHarness({
+        contextStore,
+        createRuntime: () => fake,
+      });
+      await seedGhost(harness.ghostStore);
+      await harness.manager.restore();
+      await harness.manager.startContext(ref);
+      await nextTurn();
+      refreshWorkState.mockClear();
+      setContextResidency.mockClear();
+
+      const delivery = { target: ref, messages: [message()] } as const;
+      fake.receiveGate = new Deferred();
+      const submission = harness.manager.submitTrustedTurn(delivery);
+      await vi.waitFor(() => expect(fake.events).toContain("submit:start"));
+
+      // TeamHub commits the Run and active residency before replying.
+      const agentRunRef = fake.state.enqueueTrustedTurn(delivery.messages);
+      const committed = {
+        state_revision: "2",
+        target_residency: "active",
+        next_input_sequence: "1",
+      } as const;
+      context = { ...context, ...committed };
+      const hint = () =>
+        contextStore.claimByKey(key, true, "changed", committed.state_revision);
+      if (timing !== "response first") {
+        await hint();
+        await nextTurn();
+      }
+      const inputsBeforeReply = fake.inputs.length;
+      if (timing === "response lost") {
+        fake.receiveGate.reject(new Error("response lost"));
+        await expect(submission).rejects.toThrow("response lost");
+      } else {
+        contextStore.observeCommittedState(ref, committed);
+        fake.receiveGate.resolve();
+        await expect(submission).resolves.toEqual({ agentRunRef });
+        if (timing === "response first") await hint();
+      }
+      await vi.waitFor(() =>
+        expect(fake.state.getLocalRun(agentRunRef)?.status).toBe("succeeded"),
+      );
+      await nextTurn();
+      expect(inputsBeforeReply).toBe(0);
+      expect(fake.inputs).toHaveLength(1);
+      expect(refreshWorkState).toHaveBeenCalledTimes(
+        timing === "response lost" ? 1 : 0,
+      );
+      expect(setContextResidency).not.toHaveBeenCalled();
+
+      // A replay returns the original ID without committing another revision.
+      refreshWorkState.mockClear();
+      fake.receiveGate = null;
+      await expect(
+        harness.manager.submitTrustedTurn(delivery),
+      ).resolves.toEqual({ agentRunRef });
+      await nextTurn();
+      expect(refreshWorkState).toHaveBeenCalledOnce();
+      expect(fake.inputs).toHaveLength(1);
+    },
+  );
+
+  it("executes a trusted turn persisted during activation exactly once", async () => {
+    vi.stubEnv("AGENT_LOG_LEVEL", "info");
+    setAgentLogOptions({ format: "json" });
+    const standardOutput = vi
+      .spyOn(console, "log")
+      .mockImplementation(() => undefined);
+    try {
+      const activationGate = new Deferred();
+      const ghostStore = createInMemoryGhostStore<TestRuntime>();
+      const contextStore = createInMemoryExecutionContextStore();
+      await seedGhost(ghostStore);
+      const ref = alterEgoRef();
+      await contextStore.ensure(ref, "suspended");
+      const harness = createHarness({
+        ghostStore,
+        contextStore,
+        createRuntime: () => {
+          const fake = new FakeRuntime();
+          fake.startGate = activationGate;
+          return fake;
+        },
+      });
+      await harness.manager.ensureBinding(ref);
+      const starting = harness.manager.startContext(ref);
+      const fake = harness.fakes.get(encodeExecutionContextRef(ref))!;
+      await vi.waitFor(() => expect(fake.activations).toHaveLength(1));
+
+      // Submit a trusted turn while activation is still in flight (RunLoop does
+      // not exist yet when acceptTrustedTurn commits).
+      const submitting = harness.manager.submitTrustedTurn({
+        target: ref,
+        messages: [message()],
+      });
+      await vi.waitFor(() => expect(fake.received).toHaveLength(1));
+      expect(fake.inputs).toHaveLength(0);
+
+      activationGate.resolve();
+      const [, { agentRunRef }] = await Promise.all([starting, submitting]);
+      await vi.waitFor(() =>
+        expect(fake.state.getLocalRun(agentRunRef)?.status).toBe("succeeded"),
+      );
+      expect(fake.inputs).toHaveLength(1);
+
+      const persistedLogs = standardOutput.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .filter((entry) => entry.event === "trusted_turn.persisted");
+      expect(persistedLogs).toContainEqual(
+        expect.objectContaining({
+          level: "info",
+          event: "trusted_turn.persisted",
+          contextKey: encodeExecutionContextRef(ref),
+          messageCount: 1,
+        }),
+      );
+    } finally {
+      setAgentLogOptions();
+      vi.unstubAllEnvs();
+      standardOutput.mockRestore();
+    }
+  });
+
+  it("returns the persisted runId from submitTrustedTurn when requestStop runs concurrently as activation settles", async () => {
+    const originalRequestActive = ContextExecutor.prototype.requestActive;
+    let triggerStop: (() => Promise<void>) | undefined;
+    let getStatus: (() => string) | undefined;
+    let trustedTurnJoined = false;
+    const requestActiveSpy = vi
+      .spyOn(ContextExecutor.prototype, "requestActive")
+      .mockImplementation(function (
+        this: ContextExecutor<TestRuntime>,
+        reason: string,
+        persistTarget?: boolean,
+      ) {
+        triggerStop = () => this.requestStop();
+        getStatus = () => this.status;
+        if (reason === "trusted_turn") {
+          trustedTurnJoined = true;
+        }
+        return originalRequestActive.call(this, reason, persistTarget);
+      });
+    try {
+      const activationGate = new Deferred();
+      const ghostStore = createInMemoryGhostStore<TestRuntime>();
+      const contextStore = createInMemoryExecutionContextStore();
+      await seedGhost(ghostStore);
+      const ref = alterEgoRef();
+      await contextStore.ensure(ref, "suspended");
+      const harness = createHarness({
+        ghostStore,
+        contextStore,
+        createRuntime: () => {
+          const fake = new FakeRuntime();
+          fake.startGate = activationGate;
+          return fake;
+        },
+      });
+      await harness.manager.ensureBinding(ref);
+      const starting = harness.manager.startContext(ref);
+      const fake = harness.fakes.get(encodeExecutionContextRef(ref))!;
+      await vi.waitFor(() => expect(fake.activations).toHaveLength(1));
+
+      const submitting = harness.manager.submitTrustedTurn({
+        target: ref,
+        messages: [message()],
+      });
+      await vi.waitFor(() => expect(trustedTurnJoined).toBe(true));
+      expect(triggerStop).toBeDefined();
+
+      // Queue stop directly behind the in-flight activation on #transitionTail
+      // so stop() sets #stopped = true in the microtask before submitTrustedTurn
+      // resumes from requestActive("trusted_turn").
+      const stopping = triggerStop!();
+
+      activationGate.resolve();
+      const [submitted] = await Promise.all([submitting, starting, stopping]);
+
+      expect(submitted.agentRunRef).toBeTruthy();
+      expect(getStatus!()).toBe("stopped");
+    } finally {
+      requestActiveSpy.mockRestore();
+    }
   });
 });

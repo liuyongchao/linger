@@ -20,6 +20,10 @@ creation, or an Artifact write authority beside the unified Document module.
 When older Agent documentation conflicts with the records above, the records
 take precedence.
 
+Cascaded Live may recover a resident session by resending full history.
+The worker passes the remaining timeout and `allow_retry: false` on that
+request. The Live route must not retry it again, with or without tools.
+
 ## Common Commands
 
 - `pnpm --filter @linger/node-services exec vitest run <test-file>`: run
@@ -92,6 +96,9 @@ take precedence.
   TeamHub claims the chat first. Do not add a second
   scheduler, execution store, or Runtime executor beside it, and do not
   restore TeamHub Run admission.
+- A trusted turn commits the queued Run and active residency together. A ready
+  executor can claim that work directly. Cache its acknowledged revision
+  without waking the same executor again for an unchanged residency.
 - The executor assembles the latest response in memory with a limit of one million
   Unicode code points per retained message. Above 4 MiB of UTF-16 IDs and text it evicts the
   least recently active messages. A delta for an evicted ID starts fresh.
@@ -161,6 +168,10 @@ take precedence.
   read at Context activation. The read-only files are inline Context View
   content, retained with the View rather than backed by a shared directory.
   Before-run synchronization neither rereads Agent Memory nor walks those files.
+  The shared Coordinator schedules extraction after ten successful Meta Runs.
+  Setting `LINGER_DISABLE_AGENT_MEMORY_MAINTENANCE` to `1` or `true` at startup
+  disables extraction, consolidation and automatic Context compaction.
+  Published memory remains readable and other model calls stay enabled.
 - Local Runner Runtimes read collaboration resources through the
   standalone TeamHub CLI, authorized by current Agent identity on each request.
   Tenant workers, resource roots, file deltas, topology registration and
@@ -450,7 +461,17 @@ take precedence.
   plain `"queued"` if activation aborts, goes offline, or recycles before
   claiming, while dropping stale `next_queued_run` previews on overlapping wakes),
   and `RunLoop` reuses that status session and serializes pre-start status
-  before transitioning to `working`. With `prestart_runtime_stages`, a queued
+  before transitioning to `working`. When a running segment yields to higher-
+  priority work (`ProviderRunYieldedError`), `RunLoop` chains
+  `status: "queued", stage: "yielded"` and subsequent `onQueueWait` updates
+  onto `preStartStatusPublish` (drained before requeue or finish and skipped
+  after abort), and transitions back to `working` when the resumed segment
+  starts (with `runtime-status.ts` stripping `stage: "yielded"` before
+  `queue_ahead` on HTTP 400 fallback against older TeamHub releases). When a
+  suspended background-tool `ModelLease` waits to reacquire a busy slot via
+  `lease.resume()`, `RunnerOperationState.pushLeaseQueueStatus` surfaces queued
+  and resumed `status.changed` events in FIFO order on the Operation's event
+  stream. With `prestart_runtime_stages`, a queued
   model retry or context compaction opens a recovery activity on that session.
   At native handoff the Run closes a startup retry and carries an open
   compaction into its native activity so the same row receives its outcome.
@@ -463,11 +484,19 @@ take precedence.
 - `previous_session` on `operation.start` goes only to Computer 0.63.0 or later
   (`FIRST_PREVIOUS_SESSION_COMPUTER_VERSION`), because older Computers reject
   unknown envelope fields and close the connection. On `session_not_found` or
-  `context_too_long`, `RunLoop` requeues the Run once, clears the persisted
-  Runtime Session with `recovery_reason`, and reactivates in a fresh native
-  session so the Run resumes with inlined recent messages and an exported
-  transcript referenced in `<system-reminder>` (wire field gated on Computer
-  0.63.0+; current Daemon builds write `./playground/.previous-context/<idx>.md`).
+  `context_too_long`, `RunLoop` silently requeues the Run, clears the persisted
+  Runtime Session with `recovery_reason` (asserting `sessionMaterialized: true`
+  when prior progress occurred so first-run Pi/Claude sessions still export
+  their transcript), and reactivates in a fresh native session so the Run
+  resumes with inlined recent messages and an exported transcript referenced in
+  `<system-reminder>` (wire field gated on Computer 0.63.0+; current Daemon
+  builds write `./playground/.previous-context/<idx>.md`). Fresh-session runs
+  with durable in-run progress (tool calls, file changes, or confirmed applied
+  steers, which are preserved into the fresh claim) and previously yielded runs
+  can recover silently from `context_too_long` up to
+  `MAX_CONTEXT_TOO_LONG_SESSION_RECOVERIES_PER_RUN` (3) times per Run, while
+  zero-progress fresh-session `context_too_long` failures fail immediately
+  without looping.
 - Pi idle session compaction (`execute` `session_compact` with
   `runtime_type: "pi"`) goes only to Computer 0.65.0 or later
   (`FIRST_PI_SESSION_COMPACTION_COMPUTER_VERSION`), because older Computers

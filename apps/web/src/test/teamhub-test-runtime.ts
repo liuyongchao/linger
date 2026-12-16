@@ -1123,7 +1123,7 @@ function installSeedRoutes(server: TeamHubTestServer, seed: TeamHubTestSeed) {
         const version = seed.documentVersions.get(params.documentVersionId!);
         if (!version) return notFound("NOT_FOUND");
         return {
-          expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+          expires_at: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
           preview_url: new URL(
             `/v0/document-previews/preview-${++previewSessions}/${encodeURIComponent(version.filename)}`,
             request.url,
@@ -1319,6 +1319,13 @@ function installSeedRoutes(server: TeamHubTestServer, seed: TeamHubTestSeed) {
           }
         : seed.webSearch,
     )
+    .on("PUT", "/v0/web-search/settings", ({ body }) => {
+      const next = Boolean(
+        (body as { allow_provider_open?: boolean })?.allow_provider_open,
+      );
+      seed.webSearch = { ...seed.webSearch, allow_provider_open: next };
+      return { allow_provider_open: next };
+    })
     .on(
       "GET",
       "/v0/external-connections/{externalConnectionId}",

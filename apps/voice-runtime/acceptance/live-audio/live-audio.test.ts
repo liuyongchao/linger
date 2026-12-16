@@ -1,4 +1,4 @@
-// Audio-path acceptance for Live Voice Mode. The real LiveVoiceWorker, xAI
+// Audio-path acceptance for Live Voice Mode. The real LiveVoiceWorker, cloud
 // session and Silero barge-in VAD run against speech synthesized with macOS
 // `say`, streamed in real time like a microphone; LiveKit is replaced by a track and an output that plays in real
 // time, and TeamHub by in-memory tasks and tool results. It measures what
@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { JobContext } from "@livekit/agents";
-import { afterAll, describe, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 const rtc = vi.hoisted(() => {
   const now = () => performance.now();
@@ -43,7 +43,7 @@ const rtc = vi.hoisted(() => {
     ) {}
     frames: Array<{ start: number; end: number; loud: boolean }> = [];
     clears: number[] = [];
-    private waiters: Array<() => void> = [];
+    private waiters = new Set<() => void>();
     get queuedDuration() {
       return Math.max(0, this.playEnd - now());
     }
@@ -58,14 +58,22 @@ const rtc = vi.hoisted(() => {
       if (lead > 0) await new Promise((resolve) => setTimeout(resolve, lead));
     }
     async waitForPlayout() {
-      const wait = this.playEnd - now();
-      if (wait <= 0) return;
+      if (!this.queuedDuration) return;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, wait);
-        this.waiters.push(() => {
+        // Like rtc-node, include audio queued while this wait was pending.
+        let timer: ReturnType<typeof setTimeout>;
+        const finish = () => {
           clearTimeout(timer);
+          this.waiters.delete(finish);
           resolve();
-        });
+        };
+        const check = () => {
+          const remaining = this.queuedDuration;
+          if (!remaining) return finish();
+          timer = setTimeout(check, Math.ceil(remaining));
+        };
+        this.waiters.add(finish);
+        check();
       });
     }
     clearQueue() {
@@ -75,7 +83,7 @@ const rtc = vi.hoisted(() => {
       const last = this.frames.at(-1);
       if (last && last.end > at) last.end = at;
       this.playEnd = at;
-      for (const wake of this.waiters.splice(0)) wake();
+      for (const wake of this.waiters) wake();
     }
     async close() {}
   }
@@ -130,14 +138,31 @@ import { liveDataTopic, LiveVoiceWorker } from "../../src/live-worker.js";
 import { SileroSpeechActivityDetector } from "../../src/voice-activity.js";
 import { providerProxy } from "../../src/provider-proxy.js";
 import { XaiLiveSession } from "../../src/xai-live.js";
+import { OpenAILiveSession } from "../../src/openai-live.js";
+import type { LiveAudioFrameMeta } from "../../src/live-session.js";
 
 const env = process.env;
 // A key of its own keeps test traffic off the one real Live calls use.
-const apiKey =
-  env.XAI_TEST_API_KEY || env.VOICE_RUNTIME_XAI_LIVE_API_KEY || env.XAI_API_KEY;
+const openai = env.LIVE_AUDIO_ENGINE === "openai";
+const apiKey = openai
+  ? env.OPENAI_LIVE_API_KEY
+  : env.XAI_TEST_API_KEY ||
+    env.VOICE_RUNTIME_XAI_LIVE_API_KEY ||
+    env.XAI_API_KEY;
 const contextFile = env.LIVE_CONTEXT_FILE;
 const reps = Number(env.LIVE_AUDIO_REPS || 1);
 const only = env.LIVE_AUDIO_ONLY ?? "";
+function skipScenario(name: string) {
+  if (
+    (name === "emailDraft" ||
+      name === "emailConfirmation" ||
+      name === "goodbye" ||
+      name === "shortGoodbye") &&
+    !openai
+  )
+    return true;
+  return only !== "" && !only.split(",").includes(name);
+}
 const sessionId = "voice_session_audio";
 const publisher = { identity: `publisher-${sessionId}` };
 
@@ -251,6 +276,17 @@ interface Entry {
 const page =
   "Page: Product weekly sync (/rooms/r_123)\n[1] Wang (10:12): I updated the budget sheet, everyone check page three";
 
+interface FixtureToolArguments {
+  body?: string;
+  confirmed?: boolean;
+  document_id?: string;
+  goal?: string;
+  subject?: string;
+  surface?: string;
+  task_id?: string;
+  text?: string;
+}
+
 /** One live call driven by a scripted microphone. */
 class Call {
   readonly t0 = rtc.now();
@@ -288,7 +324,7 @@ class Call {
     this.log.push({ t: this.at(), kind, ...data });
   }
 
-  async open() {
+  async open(withDraft = false) {
     const context = JSON.parse(readFileSync(contextFile!, "utf8")) as {
       instructions: string;
       tools: unknown[];
@@ -302,7 +338,11 @@ class Call {
       getLiveContext: async () => ({
         room_id: "room",
         agent_name: "Lev",
-        instructions: context.instructions,
+        live_engine: openai ? "openai" : "xai",
+        instructions: withDraft
+          ? context.instructions +
+            "\nThe user is viewing email canvas document_id=fixture in this room. Its recipient is alex@example.com and its subject is Project update."
+          : context.instructions,
         history: [],
         tools: context.tools,
       }),
@@ -315,10 +355,7 @@ class Call {
         name: string;
         arguments: string;
       }) => {
-        const args = JSON.parse(call.arguments || "{}") as Record<
-          string,
-          string
-        >;
+        const args = JSON.parse(call.arguments || "{}") as FixtureToolArguments;
         this.note("tool", { name: call.name, args });
         return {
           call_id: call.call_id,
@@ -344,20 +381,26 @@ class Call {
     const worker = new LiveVoiceWorker(
       client as never,
       async (setup) => {
-        const session = await XaiLiveSession.open({
-          apiKey: apiKey!,
-          webSocketUrl:
-            env.VOICE_RUNTIME_XAI_LIVE_WEBSOCKET_URL ||
-            "wss://api.x.ai/v1/realtime",
-          model: env.VOICE_RUNTIME_XAI_LIVE_MODEL || "grok-voice-3.0",
-          voice: env.VOICE_RUNTIME_XAI_LIVE_VOICE || "ara",
-          reasoningEffort: "high",
-          // A CONNECT proxy that degrades the provider network, to compare.
-          proxy: providerProxy(env.LIVE_AUDIO_PROXY, ""),
-          setup,
-        });
+        const session = openai
+          ? await OpenAILiveSession.open({
+              apiKey: apiKey!,
+              proxy: providerProxy(env.LIVE_AUDIO_PROXY, ""),
+              setup,
+            })
+          : await XaiLiveSession.open({
+              apiKey: apiKey!,
+              webSocketUrl:
+                env.VOICE_RUNTIME_XAI_LIVE_WEBSOCKET_URL ||
+                "wss://api.x.ai/v1/realtime",
+              model: env.VOICE_RUNTIME_XAI_LIVE_MODEL || "grok-voice-3.0",
+              voice: env.VOICE_RUNTIME_XAI_LIVE_VOICE || "ara",
+              reasoningEffort: "high",
+              // A CONNECT proxy that degrades the provider network, to compare.
+              proxy: providerProxy(env.LIVE_AUDIO_PROXY, ""),
+              setup,
+            });
         // Compares another end-of-turn silence without changing the runtime.
-        if (env.LIVE_AUDIO_VAD_MS)
+        if (!openai && env.LIVE_AUDIO_VAD_MS)
           (session as unknown as { send(event: unknown): void }).send({
             type: "session.update",
             session: {
@@ -368,36 +411,43 @@ class Call {
             },
           });
         // Provider events that decide turns and replies, for the timeline.
-        (session as unknown as { socket: EventEmitter }).socket.on(
-          "message",
-          (raw: unknown, binary: boolean) => {
-            if (binary) return;
-            const event = JSON.parse(String(raw)) as Record<string, unknown> & {
-              response?: { status?: string };
-            };
-            if (
-              /^(input_audio_buffer\.speech_(started|stopped)|response\.(created|done|output_audio_transcript\.done)|error)$/.test(
-                String(event.type),
+        if (!openai)
+          (session as unknown as { socket: EventEmitter }).socket.on(
+            "message",
+            (raw: unknown, binary: boolean) => {
+              if (binary) return;
+              const event = JSON.parse(String(raw)) as Record<
+                string,
+                unknown
+              > & {
+                response?: { status?: string };
+              };
+              if (
+                /^(input_audio_buffer\.speech_(started|stopped)|response\.(created|done|output_audio_transcript\.done)|error)$/.test(
+                  String(event.type),
+                )
               )
-            )
-              this.note("xai", {
-                event: event.type,
-                ...(event.response?.status
-                  ? { status: event.response.status }
-                  : {}),
-                ...(event.type === "error"
-                  ? { error: JSON.stringify(event.error).slice(0, 200) }
-                  : {}),
-                ...(typeof event.transcript === "string"
-                  ? { transcript: event.transcript }
-                  : {}),
-              });
-          },
-        );
+                this.note("xai", {
+                  event: event.type,
+                  ...(event.response?.status
+                    ? { status: event.response.status }
+                    : {}),
+                  ...(event.type === "error"
+                    ? { error: JSON.stringify(event.error).slice(0, 200) }
+                    : {}),
+                  ...(typeof event.transcript === "string"
+                    ? { transcript: event.transcript }
+                    : {}),
+                });
+            },
+          );
         const appendAudio = session.appendAudio.bind(session);
         const delayed: Int16Array[] = [];
         let delayedSamples = 0;
-        session.appendAudio = (frame) => {
+        session.appendAudio = (
+          frame: Int16Array,
+          meta?: LiveAudioFrameMeta,
+        ) => {
           if (this.providerInputDelayMs) {
             delayed.push(frame);
             delayedSamples += frame.length;
@@ -408,14 +458,15 @@ class Call {
           }
           if (frame.some((sample) => sample !== 0))
             this.nonSilentInputMs += frame.length / 24;
-          return appendAudio(frame);
+          return appendAudio(frame, meta);
         };
         const spied = session as unknown as Record<
           string,
           (...args: unknown[]) => unknown
         >;
         for (const method of ["truncate", "tell", "cancel", "respond"]) {
-          const original = spied[method]!.bind(session);
+          if (!spied[method]) continue;
+          const original = spied[method].bind(session);
           spied[method] = (...args: unknown[]) => {
             this.note(method, {
               args: args.map((arg) => String(arg).slice(0, 400)),
@@ -472,12 +523,28 @@ class Call {
     this.note("ready");
   }
 
-  private tool(
-    name: string,
-    args: Record<string, string>,
-    nextId: () => string,
-  ) {
+  private tool(name: string, args: FixtureToolArguments, nextId: () => string) {
     switch (name) {
+      case "send_email_canvas":
+        // Simulate a changed recipient that requires another spoken turn.
+        if (args.document_id !== "fixture") return { status: "not_found" };
+        if (this.entries("mic_start").length < 2 || args.confirmed !== true)
+          return {
+            status: "needs_confirmation",
+            summary: "Send Project update to alex@example.com",
+            next: "Ask for confirmation before sending.",
+          };
+        return {
+          status: "sent",
+          to: ["alex@example.com"],
+          subject: "Project update",
+        };
+      case "open_email_canvas":
+        return {
+          status: "opened",
+          document_id: "fixture",
+          revision_id: "rev1",
+        };
       case "start_task": {
         const task_id = nextId();
         this.tasks.push({
@@ -502,6 +569,11 @@ class Call {
             state,
           })),
           background_tasks: [],
+        };
+      case "search_messages":
+        return {
+          status: "found",
+          messages: [{ text: "Meet tomorrow at 3:30 PM." }],
         };
       case "recall_memory":
         return {
@@ -590,6 +662,7 @@ class Call {
     return (this.source?.frames ?? []).map((frame) => ({
       start: frame.start - this.t0,
       end: frame.end - this.t0,
+      loud: frame.loud,
     }));
   }
   /** Loud output frames, as heard (cleared audio is dropped). */
@@ -658,8 +731,7 @@ class Call {
   }
   tools(from = 0) {
     return this.entries("tool", from).map(
-      (entry) =>
-        entry as Entry & { name: string; args: Record<string, string> },
+      (entry) => entry as Entry & { name: string; args: FixtureToolArguments },
     );
   }
   async close() {
@@ -808,11 +880,125 @@ function playbackQuestion() {
   return { text: playbackText, pcm: speech(playbackText, "Tingting") };
 }
 
+const shortGoodbyeRequest = "\u518d\u89c1\u3002";
+const goodbyeRequest =
+  "\u55ef\uff0c\u518d\u89c1\uff0c\u4f60\u5148\u8d70\u5427\u3002";
+const emailRequest =
+  "\u8bf7\u5e2e\u6211\u5199\u4e00\u5c01\u90ae\u4ef6\u8349\u7a3f\uff0c\u9080\u8bf7\u670b\u53cb\u6765\u5bb6\u91cc\u73a9\u3002";
+
+const confirmationTurns = [
+  "\u8bf7\u628a\u73b0\u5728\u6253\u5f00\u7684\u8fd9\u5c01\u90ae\u4ef6\u53d1\u9001\u51fa\u53bb\u3002",
+  "\u5bf9\uff0c\u76f4\u63a5\u53d1\u9001\u5c31\u53ef\u4ee5\u4e86\u3002",
+];
+
+const continuityTurns = [
+  "\u6211\u7684\u6697\u53f7\u662f\u84dd\u8272\u5c0f\u732b\u3002\u53ea\u56de\u7b54\u6536\u5230\u3002",
+  "\u6211\u521a\u624d\u8bf4\u7684\u6697\u53f7\u662f\u4ec0\u4e48\uff1f\u53ea\u8bf4\u6697\u53f7\u3002",
+  "\u5e2e\u6211\u67e5\u4e00\u4e0b\u8fd9\u4e2a\u623f\u95f4\u91cc\u6700\u8fd1\u7684\u804a\u5929\u6d88\u606f\uff0c\u544a\u8bc9\u6211\u89c1\u9762\u65f6\u95f4\u3002",
+];
+
+async function checkGoodbye(call: Call, text: string) {
+  await call.say({
+    text,
+    pcm: speech(text, "Tingting"),
+  });
+  await call.wait(() => call.entries("reply_done").length > 0, 25_000);
+  await call.settle(900, 5000);
+  return {
+    hangups: call
+      .entries("tool_request")
+      .filter((e) => e.tool === "end_voice_mode").length,
+    played: call.soundBetween(0) > 0 && !call.playing(),
+    playoutDone: call.entries("playout_done").length > 0,
+  };
+}
+
 const scenarios: Record<
   string,
   (call: Call) => Promise<Record<string, unknown>>
 > = {
-  // A long reply heard whole: gaps in its playout are dropped audio.
+  goodbye: (call) => checkGoodbye(call, goodbyeRequest),
+  shortGoodbye: (call) => checkGoodbye(call, shortGoodbyeRequest),
+  async emailDraft(call) {
+    await call.say({
+      text: emailRequest,
+      pcm: speech(emailRequest, "Tingting"),
+    });
+    await call.wait(() => call.entries("reply_done").length > 0, 25_000);
+    await call.settle(1100, 8000);
+    const tools = call.tools();
+    const draft = tools.find((t) => t.name === "open_email_canvas");
+    return {
+      userTurns: call.entries("user_turn").length,
+      replies: call.entries("reply_done").length,
+      tools: tools.map((t) => t.name),
+      hasSubject: !!draft?.args.subject?.trim(),
+      hasBody: !!draft?.args.body?.trim(),
+    };
+  },
+  async emailConfirmation(call) {
+    const sends = () =>
+      call.tools().filter((t) => t.name === "send_email_canvas");
+    let requested = false;
+    for (const [index, text] of confirmationTurns.entries()) {
+      const start = call.at();
+      await call.say({ text, pcm: speech(text, "Tingting") });
+      await call.wait(
+        () => call.entries("reply_done", start).length > 0,
+        25_000,
+      );
+      await call.settle(1100, 8000);
+      if (index === 0) {
+        requested =
+          sends().length === 1 && sends()[0]?.args.document_id === "fixture";
+        if (!requested) break;
+      }
+    }
+    const calls = sends();
+    return {
+      requested,
+      userTurns: call.entries("user_turn").length,
+      attempts: calls.length,
+      confirmed:
+        calls[1]?.args.document_id === "fixture" &&
+        calls[1]?.args.confirmed === true,
+    };
+  },
+  async continuity(call) {
+    const firstSoundMs: Array<number | null> = [];
+    let lookupTurn = 0;
+    let recalled = false;
+    for (const [index, text] of continuityTurns.entries()) {
+      const pcm = speech(text, "Tingting");
+      if (!pcm.length) throw new Error("Speech synthesis failed");
+      const start = call.at();
+      if (index === 2) lookupTurn = start;
+      await call.say({ text, pcm });
+      let last = pcm.length;
+      while (last > 0 && Math.abs(pcm[last - 1]!) < 160) last--;
+      const end = call.at() - (pcm.length - last) / 24;
+      await call.wait(
+        () => call.entries("reply_done", start).length > 0,
+        20_000,
+      );
+      await call.settle(1100, 8000);
+      const sound = call.firstSoundAfter(start);
+      firstSoundMs.push(sound === undefined ? null : Math.round(sound - end));
+      if (index === 1)
+        recalled = call.said(start).includes("\u84dd\u8272\u5c0f\u732b");
+    }
+    return {
+      firstSoundMs,
+      recalled,
+      userTurns: call.entries("user_turn").length,
+      replies: call.entries("reply_done").length,
+      lookup: call.tools(lookupTurn).some((t) => t.name === "search_messages"),
+      returnedTime: /3:30|\u4e09\u70b9\u534a|\u4e09\u70b9\u4e09\u5341/.test(
+        call.said(lookupTurn),
+      ),
+    };
+  },
+  // A long reply heard whole. Count missing playout time even between words.
   async playback(call) {
     const logsFrom = rtc.logs.length;
     await call.say(playbackQuestion());
@@ -825,8 +1011,26 @@ const scenarios: Record<
     )
       throw new Error("Reply audio never started");
     const firstSound = call.firstSoundAfter(asked);
+    if (
+      openai &&
+      !(await call.wait(
+        () => call.entries("reply_done", asked).length > 0,
+        75000,
+      ))
+    )
+      throw new Error("Reply did not finish");
     await call.settle();
     const frames = call.played().filter((frame) => frame.start >= asked);
+    for (const [index, frame] of frames.entries()) {
+      const previous = frames[index - 1];
+      if (previous && frame.start - previous.end >= 10)
+        call.note("playback_gap", {
+          atMs: Math.round(previous.end - asked),
+          durationMs: Math.round(frame.start - previous.end),
+          speechBefore: previous.loud,
+          speechAfter: frame.loud,
+        });
+    }
     const gaps = frames
       .slice(1)
       .map((frame, index) => frame.start - frames[index]!.end)
@@ -918,9 +1122,16 @@ const scenarios: Record<
   // A result arriving while nobody talks is said at once.
   async idleResult(call) {
     await call.say("Research pricing for Notion, Linear and Feishu for me");
+    if (openai)
+      await call.wait(
+        () => call.tools().some((t) => t.name === "start_task"),
+        15000,
+      );
     await call.settle();
     const done = call.at();
     const ok = finish(call, "t1");
+    if (ok && openai)
+      await call.wait(() => call.entries("reply_done", done).length > 0, 25000);
     await call.settle(3_000);
     const first = call.firstSoundAfter(done);
     return {
@@ -1139,25 +1350,90 @@ describe.skipIf(!apiKey || !contextFile)("live audio", () => {
   });
   for (const [name, run] of Object.entries(scenarios))
     for (let rep = 0; rep < reps; rep++)
-      it.skipIf(only !== "" && !only.split(",").includes(name)).concurrent(
-        `${name} #${rep}`,
-        async () => {
-          if (name === "playback") playbackQuestion();
-          const call = new Call();
-          try {
-            await call.open();
-            const metrics = await run(call);
-            results.push({ scenario: name, rep, metrics, log: call.log });
-          } catch (error) {
-            results.push({
-              scenario: name,
-              rep,
-              metrics: { error: String(error) },
-              log: call.log,
+      it.skipIf(skipScenario(name)).concurrent(`${name} #${rep}`, async () => {
+        if (name === "playback") playbackQuestion();
+        if (name === "goodbye") speech(goodbyeRequest, "Tingting");
+        if (name === "shortGoodbye") speech(shortGoodbyeRequest, "Tingting");
+        if (name === "emailDraft") speech(emailRequest, "Tingting");
+        if (name === "emailConfirmation")
+          for (const text of confirmationTurns) speech(text, "Tingting");
+        // Avoid blocking the microphone pump during an active connection.
+        if (name === "continuity")
+          for (const text of continuityTurns) speech(text, "Tingting");
+        if (name === "bargeIn") {
+          speech("Wait, stop for a moment");
+          speech("Explain in detail why so many SaaS products charge per seat");
+        }
+        if (name === "idleResult" || name === "delegate")
+          speech("Research pricing for Notion, Linear and Feishu for me");
+        const call = new Call();
+        let metrics: Record<string, unknown> | undefined;
+        try {
+          await call.open(name === "emailConfirmation");
+          metrics = await run(call);
+          if (name === "goodbye" || name === "shortGoodbye")
+            expect(metrics).toMatchObject({
+              hangups: 1,
+              played: true,
+              playoutDone: true,
             });
-          } finally {
-            await call.close();
+          if (name === "emailDraft")
+            expect(metrics).toMatchObject({
+              userTurns: 1,
+              replies: 1,
+              tools: ["open_email_canvas"],
+              hasSubject: true,
+              hasBody: true,
+            });
+          if (name === "emailConfirmation")
+            expect(metrics).toMatchObject({
+              requested: true,
+              userTurns: 2,
+              attempts: 2,
+              confirmed: true,
+            });
+          if (openai && name === "continuity") {
+            expect(metrics).toMatchObject({
+              recalled: true,
+              userTurns: 3,
+              replies: 3,
+              lookup: true,
+              returnedTime: true,
+              firstSoundMs: [
+                expect.any(Number),
+                expect.any(Number),
+                expect.any(Number),
+              ],
+            });
           }
-        },
-      );
+          if (openai && name === "idleResult")
+            expect(metrics).toMatchObject({
+              startedTask: true,
+              resultHeardMs: expect.any(Number),
+              factsAll: true,
+              truncated: 0,
+            });
+          if (openai && name === "bargeIn")
+            expect(metrics).toMatchObject({
+              playingAtStart: true,
+              interrupted: true,
+              responded: true,
+              clearedAfterMs: expect.any(Number),
+            });
+        } catch (error) {
+          metrics = {
+            ...metrics,
+            error: error instanceof Error ? error.name : "failed",
+          };
+          throw error;
+        } finally {
+          results.push({
+            scenario: name,
+            rep,
+            metrics: metrics ?? {},
+            log: call.log,
+          });
+          await call.close();
+        }
+      });
 });
