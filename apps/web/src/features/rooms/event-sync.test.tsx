@@ -16,6 +16,7 @@ import type { TeamHubRoomEvent } from "@/features/teamhub/teamhub-types";
 import { applyTeamHubEventSignal, TeamHubEventSync } from "./event-sync";
 import { artifactPreviewCache } from "./files/artifact-preview-cache";
 import {
+  roomBackgroundTasksQueryKey,
   roomMembersQueryKey,
   roomQueryKey,
   tenantAgentAvailabilityQueryKey,
@@ -115,6 +116,14 @@ describe("TeamHub event signals", () => {
 
     await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledTimes(3));
     expect(availability.fetch).toHaveBeenCalledOnce();
+
+    await applyTeamHubEventSignal(queryClient, {
+      event: roomEvent("work_item.changed"),
+      type: "room.event",
+    });
+
+    await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledTimes(4));
+    expect(availability.fetch).toHaveBeenCalledOnce();
     activity.stop();
     availability.stop();
   });
@@ -156,17 +165,25 @@ describe("TeamHub event signals", () => {
       observer.stop();
   });
 
-  it("refreshes Tenant Room activity on room-run-status hints without refetching availability", async () => {
+  it("refreshes Tenant Room activity on room-run-status hints without refetching background tasks or availability", async () => {
     const queryClient = new QueryClient();
     const activity = observe(
       queryClient,
       tenantRoomActivityQueryKey("tenant-a"),
+    );
+    const backgroundTasks = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-a", "room-1"),
+      { items: [{ id: "task-1" }] },
     );
     const availability = observe(
       queryClient,
       tenantAgentAvailabilityQueryKey("tenant-a"),
     );
     await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(backgroundTasks.fetch).toHaveBeenCalledOnce(),
+    );
     await vi.waitFor(() => expect(availability.fetch).toHaveBeenCalledOnce());
 
     await applyTeamHubEventSignal(queryClient, {
@@ -179,9 +196,95 @@ describe("TeamHub event signals", () => {
     });
 
     await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledTimes(2));
+    expect(backgroundTasks.fetch).toHaveBeenCalledOnce();
     expect(availability.fetch).toHaveBeenCalledOnce();
     activity.stop();
+    backgroundTasks.stop();
     availability.stop();
+  });
+
+  it("refreshes only non-empty Room background-task queries on Room hints", async () => {
+    const queryClient = new QueryClient();
+    const activity = observe(
+      queryClient,
+      tenantRoomActivityQueryKey("tenant-a"),
+    );
+    const busyRoomTasks = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-a", "room-busy"),
+      { items: [{ id: "task-1" }] },
+    );
+    const idleRoomTasks = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-a", "room-idle"),
+      { items: [] },
+    );
+    const otherTenantTasks = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-b", "room-busy"),
+      { items: [{ id: "task-other" }] },
+    );
+    await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(busyRoomTasks.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(idleRoomTasks.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(otherTenantTasks.fetch).toHaveBeenCalledOnce(),
+    );
+
+    await applyTeamHubEventSignal(queryClient, {
+      hint: {
+        id: "work-room-1",
+        resource: "room",
+        tenant_id: "tenant-a",
+      },
+      type: "resource.invalidated",
+    });
+
+    await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(busyRoomTasks.fetch).toHaveBeenCalledTimes(2),
+    );
+    expect(idleRoomTasks.fetch).toHaveBeenCalledOnce();
+    expect(otherTenantTasks.fetch).toHaveBeenCalledOnce();
+    activity.stop();
+    busyRoomTasks.stop();
+    idleRoomTasks.stop();
+    otherTenantTasks.stop();
+  });
+
+  it("refreshes only the named Room's background tasks on room-background-tasks hints", async () => {
+    const queryClient = new QueryClient();
+    const room1 = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-a", "room-1"),
+    );
+    const room2 = observe(
+      queryClient,
+      roomBackgroundTasksQueryKey("tenant-a", "room-2"),
+    );
+    const activity = observe(
+      queryClient,
+      tenantRoomActivityQueryKey("tenant-a"),
+    );
+    await vi.waitFor(() => expect(room1.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(room2.fetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledOnce());
+
+    await applyTeamHubEventSignal(queryClient, {
+      hint: {
+        id: "room-1",
+        resource: "room-background-tasks",
+        tenant_id: "tenant-a",
+      },
+      type: "resource.invalidated",
+    });
+
+    await vi.waitFor(() => expect(room1.fetch).toHaveBeenCalledTimes(2));
+    expect(room2.fetch).toHaveBeenCalledOnce();
+    expect(activity.fetch).toHaveBeenCalledOnce();
+    room1.stop();
+    room2.stop();
+    activity.stop();
   });
 
   it("refreshes only the named Computer's models for a local-models hint", async () => {
@@ -330,6 +433,38 @@ describe("TeamHub event signals", () => {
     rooms.stop();
     documents.stop();
   });
+
+  it("refreshes Tenant room list, activity, and work items on room.resync", async () => {
+    const queryClient = new QueryClient();
+    const rooms = observe(queryClient, tenantRoomsQueryKey("tenant-a"));
+    const activity = observe(
+      queryClient,
+      tenantRoomActivityQueryKey("tenant-a"),
+    );
+    const workItems = observe(queryClient, [
+      "teamhub",
+      "tenant-a",
+      "work-items",
+    ]);
+    await vi.waitFor(() => expect(workItems.fetch).toHaveBeenCalledOnce());
+
+    await applyTeamHubEventSignal(queryClient, {
+      resync: {
+        reason: "replay_limit",
+        room_id: "room-1",
+        room_seq: 500,
+        tenant_id: "tenant-a",
+      },
+      type: "room.resync",
+    });
+
+    await vi.waitFor(() => expect(rooms.fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(activity.fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(workItems.fetch).toHaveBeenCalledTimes(2));
+    rooms.stop();
+    activity.stop();
+    workItems.stop();
+  });
 });
 
 describe("TeamHub event sync lifecycle", () => {
@@ -361,8 +496,12 @@ describe("TeamHub event sync lifecycle", () => {
   });
 });
 
-function observe(queryClient: QueryClient, queryKey: readonly unknown[]) {
-  const fetch = vi.fn().mockResolvedValue({ items: [] });
+function observe(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  value: unknown = { items: [] },
+) {
+  const fetch = vi.fn().mockResolvedValue(value);
   const stop = new QueryObserver(queryClient, {
     queryFn: fetch,
     queryKey,

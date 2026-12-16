@@ -631,7 +631,10 @@ export class RunnerOperations {
     // Keep only its authenticated identity; the terminal owns measurement.
     if (prepare && connection) retireOperationPreparation(connection, prepare);
     this.#operations.delete(operationId);
-    this.#releaseLease(operation, operation.outcomeType ?? "retired");
+    this.#releaseLease(
+      operation,
+      operation.yielded ? "yielded" : (operation.outcomeType ?? "retired"),
+    );
     const receipts = operation.inputReceipts();
     if (receipts) {
       this.#awaitingInputReceipts.set(operationId, operation);
@@ -662,7 +665,10 @@ export class RunnerOperations {
   async #resumeModelLease(operation: RunnerOperationState): Promise<void> {
     const operationId = operation.start.operation_id;
     try {
-      await this.#leases.get(operationId)?.resume();
+      await this.#leases.get(operationId)?.resume(undefined, (queueAhead) => {
+        operation.pushLeaseQueueStatus(queueAhead);
+      });
+      operation.clearLeaseQueueStatus();
     } catch (error) {
       if (error instanceof LocalComputerOfflineError) return;
       logAgentEvent("warn", "runner.operation.model_lease_resume_failed", {

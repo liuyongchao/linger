@@ -38,7 +38,7 @@ var profileRetry = time.Second
 // model answers that the browser is busy instead of falling silent.
 var liveProfileWait = 8 * time.Second
 
-var errBrowserBusy = errors.New("BROWSER_BUSY: the user's Chrome is in use by another task or browser call. No action was taken; retry after it finishes")
+var errBrowserBusy = codedError("BROWSER_BUSY", "the user's Chrome is in use by another task or browser call. No action was taken; retry after it finishes")
 
 // browserReadTools are Playwright MCP tools that inspect page state without
 // mutating tabs or DOM; once a browser session is already running they use
@@ -94,11 +94,24 @@ func (op *operation) nativeBrowserCall(ctx context.Context, name string, args js
 		return nil, err
 	}
 	defer release()
+	op.mu.Lock()
+	stopped := op.takeoverStopped
+	op.mu.Unlock()
+	if stopped {
+		return nil, errors.New("COMPUTER_SITE_BLOCKED: browser takeover ended without return")
+	}
+	resuming := op.pages.returnedID != ""
+	if resuming && name != "browser_snapshot" {
+		return nil, fmt.Errorf("BROWSER_OBSERVE_REQUIRED: read the returned tab with ui.page() without a URL first: %w", errNotSent)
+	}
 	chrome, err := op.resolveUserChrome(ctx)
 	if err != nil {
 		return nil, err
 	}
 	isUserChrome = chrome != nil
+	if resuming && isUserChrome {
+		return nil, op.stopTakeoverResume()
+	}
 	if requestedURL != "" {
 		if site := siteOf(requestedURL); site != "" {
 			if rec, ok := op.manager.domainRouteRecordFor(op.spec.TenantID, op.spec.OwnerActorID, requestedURL); ok && domainRouteShouldShortCircuitForChannel(rec, chrome != nil) {
@@ -127,7 +140,10 @@ func (op *operation) nativeBrowserCall(ctx context.Context, name string, args js
 		return nil, err
 	}
 	defer releaseFocus()
-	if chrome == nil {
+	if resuming && !op.originalBrowserAvailable(ctx) {
+		return nil, op.stopTakeoverResume()
+	}
+	if chrome == nil && !resuming {
 		if err := op.dropExitedBrowser(); err != nil {
 			return nil, err
 		}
@@ -139,7 +155,19 @@ func (op *operation) nativeBrowserCall(ctx context.Context, name string, args js
 	unknown := op.browserUnknown != nil
 	op.mu.Unlock()
 	if unknown {
-		return nil, fmt.Errorf("COMPUTER_ACTION_UNKNOWN: an earlier browser action of this task has no verified cleanup receipt; the browser stays blocked until the task ends: %w", errNotSent)
+		return nil, codedErrorf("COMPUTER_ACTION_UNKNOWN", "an earlier browser action of this task has no verified cleanup receipt; the browser stays blocked until the task ends: %w", errNotSent)
+	}
+	// Keep the same action budgets when the private browser hosts a
+	// site that would ordinarily run in a native window.
+	if op.manager.takeover != nil && chrome == nil && !op.live && !browserReadTools[name] {
+		targetURL := requestedURL
+		if targetURL == "" {
+			targetURL, _ = op.pages.current()
+		}
+		if _, err := op.paceAgentChromeForSite(ctx, 1, siteOf(targetURL)); err != nil {
+			return nil, err
+		}
+		defer op.finishAgentChromeInput()
 	}
 	// An Agent Chrome action is recorded for that Agent; one in the owner's
 	// Chrome for the seat this task holds, which another task may take next.
@@ -154,7 +182,7 @@ func (op *operation) nativeBrowserCall(ctx context.Context, name string, args js
 				return nil, err
 			}
 			if unknown := whole.unknownAction(); unknown != "" {
-				return nil, fmt.Errorf("COMPUTER_ACTION_UNKNOWN: an earlier action in this Chrome profile has no verified cleanup receipt; %s: %w", unknown, errNotSent)
+				return nil, codedErrorf("COMPUTER_ACTION_UNKNOWN", "an earlier action in this Chrome profile has no verified cleanup receipt; %s: %w", unknown, errNotSent)
 			}
 		}
 	}
@@ -225,8 +253,19 @@ func (op *operation) nativeBrowserCall(ctx context.Context, name string, args js
 			return nil, err
 		}
 	}
+	op.pages.targetID = ""
 	result, err := op.requestBrowserTimed(ctx, name, args, &timing)
+	if err == nil {
+		op.pages.targetID = op.nativeProxy.solePage()
+	}
 	confirmed = !errors.Is(err, errOutcomeUnknown)
+	if resuming {
+		url, _ := op.pages.current()
+		if err != nil || toolResultError(result) != nil || op.pages.targetID != op.pages.returnedID || takeoverOrigin(url) != op.pages.returnedOrigin {
+			return nil, op.stopTakeoverResume()
+		}
+		op.pages.returnedID, op.pages.returnedOrigin = "", ""
+	}
 	if err == nil {
 		result = op.annotateBotWall(result, botWallChannelAgentCDP, requestedURL)
 	}
@@ -349,13 +388,13 @@ func (op *operation) userChromeCallTimed(ctx context.Context, chrome *browserCon
 	return result, err
 }
 
-var errUserChromeFileAccess = errors.New("BROWSER_FILE_ACCESS_DISABLED: the user's Chrome does not let the Playwright Extension read local files, so no file was attached. Ask the user to open chrome://extensions/?id=" + playwrightExtensionID + " and turn on Allow access to file URLs. Chrome then reloads the extension, which closes the file chooser, and saves the setting a few seconds later. After the user confirms, wait a few seconds, click the upload control again, and call browser_file_upload")
+var errUserChromeFileAccess = codedError("BROWSER_FILE_ACCESS_DISABLED", "the user's Chrome does not let the Playwright Extension read local files, so no file was attached. Ask the user to open chrome://extensions/?id="+playwrightExtensionID+" and turn on Allow access to file URLs. Chrome then reloads the extension, which closes the file chooser, and saves the setting a few seconds later. After the user confirms, wait a few seconds, click the upload control again, and call browser_file_upload")
 
 func lingerFileAccessError(extensionID string) error {
 	if extensionID == "" {
 		extensionID = PrimaryLingerExtensionID()
 	}
-	return errors.New("BROWSER_FILE_ACCESS_DISABLED: the user's Chrome does not let the Linger Chrome extension read local files, so no file was attached. Ask the user to open chrome://extensions/?id=" + extensionID + " and turn on Allow access to file URLs. Chrome then reloads the extension, which closes the file chooser. After the user confirms, wait a few seconds, click the upload control again, and call browser_file_upload")
+	return codedError("BROWSER_FILE_ACCESS_DISABLED", "the user's Chrome does not let the Linger Chrome extension read local files, so no file was attached. Ask the user to open chrome://extensions/?id="+extensionID+" and turn on Allow access to file URLs. Chrome then reloads the extension, which closes the file chooser. After the user confirms, wait a few seconds, click the upload control again, and call browser_file_upload")
 }
 
 // uploadsFiles reports whether browser_file_upload arguments name files; a
@@ -376,7 +415,8 @@ func (op *operation) holdBrowserCalls(ctx context.Context) (func(), error) {
 	case op.browserCalls <- struct{}{}:
 		return func() { <-op.browserCalls }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("COMPUTER_BUSY: another browser call of this task was running until this call ended (%v): %w", ctx.Err(), errNotSent) //nolint:errorlint // the wait's end is detail; the call classifies as not sent only
+		// The wait's end is detail; the call classifies as not sent only.
+		return nil, codedErrorf("COMPUTER_BUSY", "another browser call of this task was running until this call ended (%v): %w", ctx.Err(), errNotSent)
 	}
 }
 
@@ -404,7 +444,7 @@ func (op *operation) holdUserChromeProfile(ctx context.Context, chrome *browserC
 	return seat, nil
 }
 
-var errUserChromeRequired = errors.New("BROWSER_CONNECTION_REQUIRED: the user has not connected their everyday Chrome. Run `teamhub browser connect` to post a connection card for them in this chat, then end your turn; the card result wakes you when they connect or decline. Do not use another browser or tool instead, and never ask for the token in a message")
+var errUserChromeRequired = codedError("BROWSER_CONNECTION_REQUIRED", "the user has not connected their everyday Chrome. Run `teamhub browser connect` to post a connection card for them in this chat, then end your turn; the card result wakes you when they connect or decline. Do not use another browser or tool instead, and never ask for the token in a message")
 
 // resolveUserChrome returns the owner's connection for this call. It rereads
 // the saved connection whenever this Operation has none, holds a rejected one,
@@ -522,9 +562,9 @@ func (op *operation) releaseChromeProfile() {
 	}
 }
 
-var errUserChromeRejected = errors.New("BROWSER_CONNECTION_INVALID: the saved connection to the user's Chrome no longer works. Run `teamhub browser connect` to ask them to reconnect through a chat card, then end your turn. Do not use another browser or tool instead, and never ask for the token in a message")
+var errUserChromeRejected = codedError("BROWSER_CONNECTION_INVALID", "the saved connection to the user's Chrome no longer works. Run `teamhub browser connect` to ask them to reconnect through a chat card, then end your turn. Do not use another browser or tool instead, and never ask for the token in a message")
 
-var errBrowserRouteHumanlike = errors.New("COMPUTER_ROUTE_HUMANLIKE")
+var errBrowserRouteHumanlike = wrapErrorCode(errors.New("COMPUTER_ROUTE_HUMANLIKE"), "COMPUTER_ROUTE_HUMANLIKE")
 
 // BrowserCallNotRun names a browser call that never ran because the owner's
 // Chrome is not connected, was disconnected, its saved connection no longer
@@ -634,7 +674,7 @@ func unavailableComputerTools() []tool {
 }
 
 func (op *operation) computerUnavailable() error {
-	return errors.New("COMPUTER_UNAVAILABLE: desktop control is unavailable on this Computer; browser and file tools still work. " + op.computerErr.Error())
+	return codedError("COMPUTER_UNAVAILABLE", "desktop control is unavailable on this Computer; browser and file tools still work. "+op.computerErr.Error())
 }
 
 // dropExitedBrowser forgets an Agent Chrome that exited, closed by the user
@@ -1165,13 +1205,14 @@ func isChallengeProviderSite(site string) bool {
 }
 
 func requestedNavigateURL(name string, args json.RawMessage) string {
-	if name != "browser_navigate" {
+	if name != "browser_navigate" && name != "browser_tabs" {
 		return ""
 	}
 	var params struct {
-		URL string `json:"url"`
+		URL    string `json:"url"`
+		Action string `json:"action"`
 	}
-	if json.Unmarshal(args, &params) != nil {
+	if json.Unmarshal(args, &params) != nil || (name == "browser_tabs" && params.Action != "new") {
 		return ""
 	}
 	return strings.TrimSpace(params.URL)

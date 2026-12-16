@@ -2062,34 +2062,37 @@ func (e RuntimeSetupPhase) Valid() bool {
 
 // Defines values for WeChatBotAgentRequestAction.
 const (
-	Archive          WeChatBotAgentRequestAction = "archive"
-	Claim            WeChatBotAgentRequestAction = "claim"
-	Preview          WeChatBotAgentRequestAction = "preview"
-	Propose          WeChatBotAgentRequestAction = "propose"
-	Publish          WeChatBotAgentRequestAction = "publish"
-	ScheduledArchive WeChatBotAgentRequestAction = "scheduled_archive"
-	ScheduledClaim   WeChatBotAgentRequestAction = "scheduled_claim"
-	ScheduledPublish WeChatBotAgentRequestAction = "scheduled_publish"
+	WeChatBotAgentRequestActionArchive          WeChatBotAgentRequestAction = "archive"
+	WeChatBotAgentRequestActionClaim            WeChatBotAgentRequestAction = "claim"
+	WeChatBotAgentRequestActionControl          WeChatBotAgentRequestAction = "control"
+	WeChatBotAgentRequestActionPreview          WeChatBotAgentRequestAction = "preview"
+	WeChatBotAgentRequestActionPropose          WeChatBotAgentRequestAction = "propose"
+	WeChatBotAgentRequestActionPublish          WeChatBotAgentRequestAction = "publish"
+	WeChatBotAgentRequestActionScheduledArchive WeChatBotAgentRequestAction = "scheduled_archive"
+	WeChatBotAgentRequestActionScheduledClaim   WeChatBotAgentRequestAction = "scheduled_claim"
+	WeChatBotAgentRequestActionScheduledPublish WeChatBotAgentRequestAction = "scheduled_publish"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotAgentRequestAction enum.
 func (e WeChatBotAgentRequestAction) Valid() bool {
 	switch e {
-	case Archive:
+	case WeChatBotAgentRequestActionArchive:
 		return true
-	case Claim:
+	case WeChatBotAgentRequestActionClaim:
 		return true
-	case Preview:
+	case WeChatBotAgentRequestActionControl:
 		return true
-	case Propose:
+	case WeChatBotAgentRequestActionPreview:
 		return true
-	case Publish:
+	case WeChatBotAgentRequestActionPropose:
 		return true
-	case ScheduledArchive:
+	case WeChatBotAgentRequestActionPublish:
 		return true
-	case ScheduledClaim:
+	case WeChatBotAgentRequestActionScheduledArchive:
 		return true
-	case ScheduledPublish:
+	case WeChatBotAgentRequestActionScheduledClaim:
+		return true
+	case WeChatBotAgentRequestActionScheduledPublish:
 		return true
 	default:
 		return false
@@ -2098,12 +2101,13 @@ func (e WeChatBotAgentRequestAction) Valid() bool {
 
 // Defines values for WeChatBotAgentResponseStatus.
 const (
-	WeChatBotAgentResponseStatusArchive   WeChatBotAgentResponseStatus = "archive"
-	WeChatBotAgentResponseStatusClaimed   WeChatBotAgentResponseStatus = "claimed"
-	WeChatBotAgentResponseStatusNone      WeChatBotAgentResponseStatus = "none"
-	WeChatBotAgentResponseStatusPreview   WeChatBotAgentResponseStatus = "preview"
-	WeChatBotAgentResponseStatusProposed  WeChatBotAgentResponseStatus = "proposed"
-	WeChatBotAgentResponseStatusPublished WeChatBotAgentResponseStatus = "published"
+	WeChatBotAgentResponseStatusArchive    WeChatBotAgentResponseStatus = "archive"
+	WeChatBotAgentResponseStatusClaimed    WeChatBotAgentResponseStatus = "claimed"
+	WeChatBotAgentResponseStatusControlled WeChatBotAgentResponseStatus = "controlled"
+	WeChatBotAgentResponseStatusNone       WeChatBotAgentResponseStatus = "none"
+	WeChatBotAgentResponseStatusPreview    WeChatBotAgentResponseStatus = "preview"
+	WeChatBotAgentResponseStatusProposed   WeChatBotAgentResponseStatus = "proposed"
+	WeChatBotAgentResponseStatusPublished  WeChatBotAgentResponseStatus = "published"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotAgentResponseStatus enum.
@@ -2112,6 +2116,8 @@ func (e WeChatBotAgentResponseStatus) Valid() bool {
 	case WeChatBotAgentResponseStatusArchive:
 		return true
 	case WeChatBotAgentResponseStatusClaimed:
+		return true
+	case WeChatBotAgentResponseStatusControlled:
 		return true
 	case WeChatBotAgentResponseStatusNone:
 		return true
@@ -2141,6 +2147,57 @@ func (e WeChatBotAuthorizationState) Valid() bool {
 	case Inactive:
 		return true
 	case Pending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotControlMode.
+const (
+	WeChatBotControlModeDigest WeChatBotControlMode = "digest"
+	WeChatBotControlModeText   WeChatBotControlMode = "text"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotControlMode enum.
+func (e WeChatBotControlMode) Valid() bool {
+	switch e {
+	case WeChatBotControlModeDigest:
+		return true
+	case WeChatBotControlModeText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotControlOperation.
+const (
+	DailyAt   WeChatBotControlOperation = "daily_at"
+	Makeup    WeChatBotControlOperation = "makeup"
+	Resend    WeChatBotControlOperation = "resend"
+	Send      WeChatBotControlOperation = "send"
+	SkipToday WeChatBotControlOperation = "skip_today"
+	Status    WeChatBotControlOperation = "status"
+	TodayAt   WeChatBotControlOperation = "today_at"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotControlOperation enum.
+func (e WeChatBotControlOperation) Valid() bool {
+	switch e {
+	case DailyAt:
+		return true
+	case Makeup:
+		return true
+	case Resend:
+		return true
+	case Send:
+		return true
+	case SkipToday:
+		return true
+	case Status:
+		return true
+	case TodayAt:
 		return true
 	default:
 		return false
@@ -2236,40 +2293,40 @@ func (e WeChatBotNodeOwnerRequestKind) Valid() bool {
 
 // Defines values for WeChatBotOwnerRequestAction.
 const (
-	Authorizations WeChatBotOwnerRequestAction = "authorizations"
-	Authorize      WeChatBotOwnerRequestAction = "authorize"
-	Avatars        WeChatBotOwnerRequestAction = "avatars"
-	Connect        WeChatBotOwnerRequestAction = "connect"
-	Control        WeChatBotOwnerRequestAction = "control"
-	Directory      WeChatBotOwnerRequestAction = "directory"
-	Dismiss        WeChatBotOwnerRequestAction = "dismiss"
-	Policy         WeChatBotOwnerRequestAction = "policy"
-	Revoke         WeChatBotOwnerRequestAction = "revoke"
-	Status         WeChatBotOwnerRequestAction = "status"
+	WeChatBotOwnerRequestActionAuthorizations WeChatBotOwnerRequestAction = "authorizations"
+	WeChatBotOwnerRequestActionAuthorize      WeChatBotOwnerRequestAction = "authorize"
+	WeChatBotOwnerRequestActionAvatars        WeChatBotOwnerRequestAction = "avatars"
+	WeChatBotOwnerRequestActionConnect        WeChatBotOwnerRequestAction = "connect"
+	WeChatBotOwnerRequestActionControl        WeChatBotOwnerRequestAction = "control"
+	WeChatBotOwnerRequestActionDirectory      WeChatBotOwnerRequestAction = "directory"
+	WeChatBotOwnerRequestActionDismiss        WeChatBotOwnerRequestAction = "dismiss"
+	WeChatBotOwnerRequestActionPolicy         WeChatBotOwnerRequestAction = "policy"
+	WeChatBotOwnerRequestActionRevoke         WeChatBotOwnerRequestAction = "revoke"
+	WeChatBotOwnerRequestActionStatus         WeChatBotOwnerRequestAction = "status"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotOwnerRequestAction enum.
 func (e WeChatBotOwnerRequestAction) Valid() bool {
 	switch e {
-	case Authorizations:
+	case WeChatBotOwnerRequestActionAuthorizations:
 		return true
-	case Authorize:
+	case WeChatBotOwnerRequestActionAuthorize:
 		return true
-	case Avatars:
+	case WeChatBotOwnerRequestActionAvatars:
 		return true
-	case Connect:
+	case WeChatBotOwnerRequestActionConnect:
 		return true
-	case Control:
+	case WeChatBotOwnerRequestActionControl:
 		return true
-	case Directory:
+	case WeChatBotOwnerRequestActionDirectory:
 		return true
-	case Dismiss:
+	case WeChatBotOwnerRequestActionDismiss:
 		return true
-	case Policy:
+	case WeChatBotOwnerRequestActionPolicy:
 		return true
-	case Revoke:
+	case WeChatBotOwnerRequestActionRevoke:
 		return true
-	case Status:
+	case WeChatBotOwnerRequestActionStatus:
 		return true
 	default:
 		return false
@@ -2278,19 +2335,19 @@ func (e WeChatBotOwnerRequestAction) Valid() bool {
 
 // Defines values for WeChatBotProposalMode.
 const (
-	Digest WeChatBotProposalMode = "digest"
-	Manage WeChatBotProposalMode = "manage"
-	Text   WeChatBotProposalMode = "text"
+	WeChatBotProposalModeDigest WeChatBotProposalMode = "digest"
+	WeChatBotProposalModeManage WeChatBotProposalMode = "manage"
+	WeChatBotProposalModeText   WeChatBotProposalMode = "text"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotProposalMode enum.
 func (e WeChatBotProposalMode) Valid() bool {
 	switch e {
-	case Digest:
+	case WeChatBotProposalModeDigest:
 		return true
-	case Manage:
+	case WeChatBotProposalModeManage:
 		return true
-	case Text:
+	case WeChatBotProposalModeText:
 		return true
 	default:
 		return false
@@ -4240,6 +4297,9 @@ type UpdateDocumentBlockSemanticOperation struct {
 type VoiceLiveLlmStreamRequest struct {
 	AgentActorId *string `json:"agent_actor_id,omitempty"`
 
+	// AllowRetry Defaults to true. Set false when recovery has already consumed the one pre-output retry for this turn.
+	AllowRetry *bool `json:"allow_retry,omitempty"`
+
 	// ExpectedSessionInstanceId Optional resident session instance ID required to continue a previously seeded session without amnesia.
 	ExpectedSessionInstanceId *string `json:"expected_session_instance_id,omitempty"`
 	Input                     string  `json:"input"`
@@ -4274,8 +4334,11 @@ type VoiceWorkersReconcileResult struct {
 type WeChatBotAgentRequest struct {
 	Action WeChatBotAgentRequestAction `json:"action"`
 	After  *string                     `json:"after,omitempty"`
-	Day    *string                     `json:"day,omitempty"`
-	Files  *[]WeChatBotFile            `json:"files,omitempty"`
+
+	// Control Single direct owner input. Names can only narrow a current grant. A repeat requires exact names.
+	Control *WeChatBotControl `json:"control,omitempty"`
+	Day     *string           `json:"day,omitempty"`
+	Files   *[]WeChatBotFile  `json:"files,omitempty"`
 
 	// Group Exact Native group ID for a read-only preview.
 	Group     *string `json:"group,omitempty"`
@@ -4292,6 +4355,8 @@ type WeChatBotAgentRequestAction string
 
 // WeChatBotAgentResponse defines model for WeChatBotAgentResponse.
 type WeChatBotAgentResponse struct {
+	// Control Local-day status for the approved targets. Only delivered means confirmed by the channel.
+	Control            *WeChatBotControlResult   `json:"control,omitempty"`
 	Event              *map[string]interface{}   `json:"event,omitempty"`
 	MessageId          *string                   `json:"message_id,omitempty"`
 	Next               *string                   `json:"next,omitempty"`
@@ -4323,6 +4388,38 @@ type WeChatBotAuthorization struct {
 
 // WeChatBotAuthorizationState defines model for WeChatBotAuthorization.State.
 type WeChatBotAuthorizationState string
+
+// WeChatBotControl Single direct owner input. Names can only narrow a current grant. A repeat requires exact names.
+type WeChatBotControl struct {
+	Mode      WeChatBotControlMode      `json:"mode"`
+	Names     *[]string                 `json:"names,omitempty"`
+	Operation WeChatBotControlOperation `json:"operation"`
+	RoutineId *string                   `json:"routine_id,omitempty"`
+	Time      *string                   `json:"time,omitempty"`
+}
+
+// WeChatBotControlMode defines model for WeChatBotControl.Mode.
+type WeChatBotControlMode string
+
+// WeChatBotControlOperation defines model for WeChatBotControl.Operation.
+type WeChatBotControlOperation string
+
+// WeChatBotControlOutcome defines model for WeChatBotControlOutcome.
+type WeChatBotControlOutcome struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
+// WeChatBotControlResult Local-day status for the approved targets. Only delivered means confirmed by the channel.
+type WeChatBotControlResult struct {
+	Flexible  bool                      `json:"flexible"`
+	NextRunAt *string                   `json:"next_run_at,omitempty"`
+	Operation string                    `json:"operation"`
+	Outcomes  []WeChatBotControlOutcome `json:"outcomes"`
+	RoutineId string                    `json:"routine_id"`
+	Time      string                    `json:"time"`
+	Timezone  string                    `json:"timezone"`
+}
 
 // WeChatBotDirectoryItem defines model for WeChatBotDirectoryItem.
 type WeChatBotDirectoryItem struct {
@@ -4451,6 +4548,8 @@ type WeChatBotOwnerResponse struct {
 
 // WeChatBotProposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
 type WeChatBotProposal struct {
+	// Flexible Only an explicit owner confirmation can allow manual dispatch and schedule changes. Missing means scheduled only.
+	Flexible  *bool                 `json:"flexible,omitempty"`
 	Mode      WeChatBotProposalMode `json:"mode"`
 	Names     *[]string             `json:"names,omitempty"`
 	RoutineId *string               `json:"routine_id,omitempty"`

@@ -41,6 +41,9 @@ components:
       required: [mode]
       properties:
         mode: { type: string, enum: [digest, text, manage] }
+        flexible:
+          description: Only an explicit owner confirmation can allow manual dispatch and schedule changes. Missing means scheduled only.
+          type: boolean
         time: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
         timezone: { type: string, maxLength: 96 }
         text: { type: string, maxLength: 2000 }
@@ -162,6 +165,45 @@ components:
         name: { type: string }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         delivery: { type: string, enum: [file, auto] }
+    WeChatBotControl:
+      description: Single direct owner input. Names can only narrow a current grant. A repeat requires exact names.
+      type: object
+      additionalProperties: false
+      required: [operation, mode]
+      properties:
+        operation:
+          type: string
+          enum: [status, send, makeup, resend, skip_today, today_at, daily_at]
+        mode: { type: string, enum: [digest, text] }
+        routine_id: { type: string }
+        time: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" }
+        names:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: { type: string, maxLength: 256 }
+    WeChatBotControlOutcome:
+      type: object
+      additionalProperties: false
+      required: [name, state]
+      properties:
+        name: { type: string }
+        state: { type: string }
+    WeChatBotControlResult:
+      description: Local-day status for the approved targets. Only delivered means confirmed by the channel.
+      type: object
+      additionalProperties: false
+      required: [routine_id, flexible, operation, time, timezone, outcomes]
+      properties:
+        routine_id: { type: string }
+        flexible: { type: boolean }
+        operation: { type: string }
+        time: { type: string }
+        timezone: { type: string }
+        next_run_at: { type: string }
+        outcomes:
+          type: array
+          items: { $ref: "#/components/schemas/WeChatBotControlOutcome" }
     WeChatBotAgentRequest:
       description: Claim the current Run's source. Archive needs source_key and day. Preview needs an owner mention, an authorized group and day. Publish needs source_key, message_id, text and files.
       type: object
@@ -178,12 +220,14 @@ components:
                 preview,
                 publish,
                 propose,
+                control,
                 scheduled_claim,
                 scheduled_archive,
                 scheduled_publish,
               ],
           }
         proposal: { $ref: "#/components/schemas/WeChatBotProposal" }
+        control: { $ref: "#/components/schemas/WeChatBotControl" }
         group:
           description: Exact Native group ID for a read-only preview.
           type: string
@@ -214,8 +258,18 @@ components:
         status:
           {
             type: string,
-            enum: [none, claimed, published, archive, preview, proposed],
+            enum:
+              [
+                none,
+                claimed,
+                published,
+                archive,
+                preview,
+                proposed,
+                controlled,
+              ],
           }
+        control: { $ref: "#/components/schemas/WeChatBotControlResult" }
         scheduled: { $ref: "#/components/schemas/WeChatBotScheduledSource" }
         source_key: { type: string }
         message_id: { type: string }

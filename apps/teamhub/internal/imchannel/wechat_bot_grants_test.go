@@ -18,6 +18,9 @@ func TestWeChatBotProposalBoundaries(t *testing.T) {
 	}{
 		{`{"mode":"manage"}`, true, false},
 		{`{"mode":"manage","time":"14:00"}`, false, false},
+		{`{"mode":"manage","flexible":true}`, false, false},
+		{`{"mode":"digest","time":"09:00","timezone":"UTC","flexible":true}`, false, true},
+		{`{"mode":"text","text":"fixed","time":"09:00","timezone":"UTC","flexible":true}`, false, true},
 		{`{"mode":"text"}`, false, false},
 		{`{"mode":"text","text":"   "}`, false, false},
 		{`{"mode":"text","text":"exact"}`, true, false},

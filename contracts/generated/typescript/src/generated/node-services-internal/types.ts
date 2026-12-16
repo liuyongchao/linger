@@ -1753,6 +1753,8 @@ export interface components {
       input: string;
       tools?: components["schemas"]["VoiceLiveLlmToolDefinition"][];
       timeout_ms?: number;
+      /** @description Defaults to true. Set false when recovery has already consumed the one pre-output retry for this turn. */
+      allow_retry?: boolean;
       /** @description True when pre-warming a resident Live session without expecting user-facing speech or tool calls. */
       warmup?: boolean;
     };
@@ -2916,6 +2918,8 @@ export interface components {
     WeChatBotProposal: {
       /** @enum {string} */
       mode: "digest" | "text" | "manage";
+      /** @description Only an explicit owner confirmation can allow manual dispatch and schedule changes. Missing means scheduled only. */
+      flexible?: boolean;
       time?: string;
       timezone?: string;
       text?: string;
@@ -2988,6 +2992,23 @@ export interface components {
       human_id: string;
       request: components["schemas"]["WeChatBotOwnerRequest"];
     };
+    /** @description Single direct owner input. Names can only narrow a current grant. A repeat requires exact names. */
+    WeChatBotControl: {
+      /** @enum {string} */
+      operation:
+        | "status"
+        | "send"
+        | "makeup"
+        | "resend"
+        | "skip_today"
+        | "today_at"
+        | "daily_at";
+      /** @enum {string} */
+      mode: "digest" | "text";
+      routine_id?: string;
+      time?: string;
+      names?: string[];
+    };
     WeChatBotFile: {
       name: string;
       sha256: string;
@@ -3003,10 +3024,12 @@ export interface components {
         | "preview"
         | "publish"
         | "propose"
+        | "control"
         | "scheduled_claim"
         | "scheduled_archive"
         | "scheduled_publish";
       proposal?: components["schemas"]["WeChatBotProposal"];
+      control?: components["schemas"]["WeChatBotControl"];
       /** @description Exact Native group ID for a read-only preview. */
       group?: string;
       source_key?: string;
@@ -3059,6 +3082,20 @@ export interface components {
         [key: string]: string;
       };
     };
+    WeChatBotControlOutcome: {
+      name: string;
+      state: string;
+    };
+    /** @description Local-day status for the approved targets. Only delivered means confirmed by the channel. */
+    WeChatBotControlResult: {
+      routine_id: string;
+      flexible: boolean;
+      operation: string;
+      time: string;
+      timezone: string;
+      next_run_at?: string;
+      outcomes: components["schemas"]["WeChatBotControlOutcome"][];
+    };
     /** @description One bound group on a real scheduled fire. Never an incoming message. */
     WeChatBotScheduledSource: {
       group: string;
@@ -3076,7 +3113,9 @@ export interface components {
         | "published"
         | "archive"
         | "preview"
-        | "proposed";
+        | "proposed"
+        | "controlled";
+      control?: components["schemas"]["WeChatBotControlResult"];
       scheduled?: components["schemas"]["WeChatBotScheduledSource"];
       source_key?: string;
       message_id?: string;

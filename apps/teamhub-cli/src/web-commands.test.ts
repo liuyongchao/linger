@@ -33,6 +33,7 @@ async function fixture(respond: (url: string, body: unknown) => Response) {
         TEAMHUB_TOKEN: "th_agent_fixture",
       },
       fetch: fetcher,
+      lookupHost: async () => ["93.184.216.34"],
       stdout: (s: string) => void output.push(s),
       stderr: (s: string) => void errors.push(s),
     });
@@ -108,6 +109,8 @@ describe("teamhub web search", () => {
     [["web", "search"]],
     [["web", "search", "q", "--limit", "21"]],
     [["web", "search", "q", "--backend", "direct"]],
+    [["web", "search", "q", "--backend", "duckduckgo"]],
+    [["web", "search", "q", "--backend", "you"]],
     [["web", "search", "q", "--recency", "hour"]],
   ])("rejects %j before any request", async (args) => {
     const f = await fixture(() => Response.json({}));
@@ -171,15 +174,42 @@ describe("teamhub web search", () => {
     const f = await fixture(() =>
       teamHubError(402, "SEARCH_QUOTA_EXHAUSTED", {
         backend: "tavily",
-        ready_backends: ["brave", "you"],
+        ready_backends: ["brave", "exa"],
       }),
     );
     expect(await f.run(["web", "search", "q"])).toBe(1);
     const text = f.errors.join("");
     expect(text).toContain(
-      "The Tavily account has no credit or quota left. Run again with --backend set to a ready backend (brave, you), or tell the user.",
+      "The Tavily account has no credit or quota left. Run again with --backend set to a ready backend (brave, exa), or tell the user.",
     );
-    expect(text).toContain("Ready backends: brave, you");
+    expect(text).toContain("Ready backends: brave, exa");
+  });
+  it("reports missing default search fallback and backend filter errors clearly", async () => {
+    const noKey = await fixture(() =>
+      teamHubError(503, "DEPENDENCY_UNAVAILABLE", {
+        next: ["browser_search"],
+        tip_posted: true,
+      }),
+    );
+    expect(await noKey.run(["web", "search", "q"])).toBe(1);
+    const noKeyText = noKey.errors.join("");
+    expect(noKeyText).toContain("local browser search fallback is unavailable");
+    expect(noKeyText).toContain("Tip posted: yes");
+
+    const unsupported = await fixture(() =>
+      teamHubError(400, "INVALID_INPUT", {
+        backend: "firecrawl",
+        next: ["browser_search"],
+      }),
+    );
+    expect(
+      await unsupported.run(["web", "search", "q", "--backend", "firecrawl"]),
+    ).toBe(2);
+    const unsupText = unsupported.errors.join("");
+    expect(unsupText).toContain(
+      "Firecrawl cannot run this command with these filters. Run teamhub web list to see what each backend supports.",
+    );
+    expect(unsupText).not.toContain("has been removed");
   });
 });
 
@@ -190,12 +220,22 @@ describe("teamhub web open", () => {
         ? page(
             `<!doctype html><html><head><title>Launch  notes</title><style>p{}</style></head><body><nav>Home</nav><main><h1>Launch</h1><p>Read <a href="/b">more</a>.</p><script>x()</script><ul><li>One</li></ul></main><footer>Footer</footer></body></html>`,
           )
-        : Response.json({}, { status: 500 }),
+        : url.endsWith("/api/agent/v1/web/backends/query")
+          ? Response.json({
+              default_open: "direct",
+              allow_provider_open: false,
+              can_save_keys: true,
+              backends: [],
+            })
+          : Response.json({}, { status: 500 }),
     );
     expect(
       await f.run(["web", "open", "https://news.example/a", "--json"]),
     ).toBe(0);
-    expect(f.calls.map((call) => call.url)).toEqual(["https://news.example/a"]);
+    expect(f.calls.map((call) => call.url)).toEqual([
+      "https://news.example/a",
+      "https://teamhub.example/api/agent/v1/web/backends/query",
+    ]);
     expect(JSON.parse(f.output.join(""))).toEqual({
       url: "https://news.example/a",
       title: "Launch notes",
@@ -250,12 +290,18 @@ describe("teamhub web open", () => {
       }),
     );
     expect(
-      await f.run(["web", "open", "https://spa.example/", "--backend", "you"]),
+      await f.run([
+        "web",
+        "open",
+        "https://spa.example/",
+        "--backend",
+        "firecrawl",
+      ]),
     ).toBe(0);
     expect(f.calls).toEqual([
       {
         url: "https://teamhub.example/api/agent/v1/web/open",
-        body: { url: "https://spa.example/", backend: "you" },
+        body: { url: "https://spa.example/", backend: "firecrawl" },
       },
     ]);
     expect(f.output.join("")).toBe(
@@ -263,7 +309,16 @@ describe("teamhub web open", () => {
     );
   });
   it("explains a page this computer cannot read", async () => {
-    const f = await fixture(() => new Response("no", { status: 403 }));
+    const f = await fixture((url) =>
+      url.endsWith("/api/agent/v1/web/backends/query")
+        ? Response.json({
+            default_open: "direct",
+            allow_provider_open: false,
+            can_save_keys: true,
+            backends: [],
+          })
+        : new Response("no", { status: 403 }),
+    );
     expect(await f.run(["web", "open", "https://blocked.example/"])).toBe(1);
     expect(f.errors.join("")).toContain(
       "page_unreadable: The site answered HTTP 403. Try a provider backend with --backend",
@@ -282,7 +337,7 @@ describe("teamhub web open", () => {
       await jsOnly.run(["web", "open", "https://spa.example/", "--json"]),
     ).toBe(1);
     expect(JSON.parse(jsOnly.errors.join("")).error.details).toEqual({
-      reason: "javascript_required",
+      reason: "short_body",
     });
 
     const pdf = await fixture(
@@ -293,7 +348,7 @@ describe("teamhub web open", () => {
         }),
     );
     expect(await pdf.run(["web", "open", "https://doc.example/a.pdf"])).toBe(1);
-    expect(pdf.errors.join("")).toContain("Reason: unsupported_media_type");
+    expect(pdf.errors.join("")).toContain("Reason: binary_content");
     expect(pdf.errors.join("")).toContain("Media type: application/pdf");
   });
 });
@@ -371,6 +426,36 @@ describe("teamhub web list and connect", () => {
     expect(text).toContain("free: Free without a key: limited, lower quality.");
     expect(text).toContain("free tier: Free monthly credits.");
     expect(text).toContain("run teamhub web connect <backend>");
+  });
+  it("renders local browser fallback when no default_search is configured", async () => {
+    const f = await fixture(() =>
+      Response.json({
+        default_open: "direct",
+        can_save_keys: true,
+        allow_provider_open: false,
+        backends: [],
+      }),
+    );
+    expect(await f.run(["web", "list"])).toBe(0);
+    expect(f.output.join("")).toContain(
+      "Default search: local browser fallback. Default open: direct. Provider open fallback: disabled.",
+    );
+
+    const fallback = await fixture(() =>
+      Response.json({
+        default_search: "brave",
+        chosen_default_search: "firecrawl",
+        default_open: "direct",
+        can_save_keys: true,
+        allow_provider_open: false,
+        backends: [],
+      }),
+    );
+    expect(await fallback.run(["web", "list"])).toBe(0);
+    expect(fallback.output.join("")).toContain(
+      "Default search: brave. Default open: direct.",
+    );
+    expect(fallback.output.join("")).not.toContain("(chosen by the user)");
   });
   it("posts the key card and tells the Agent to end its turn", async () => {
     const f = await fixture(() =>

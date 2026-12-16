@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
@@ -14,9 +15,9 @@ import (
 const gatewayHealthTimeout = 2 * time.Second
 
 // byokBackfillTimeout bounds one asynchronous legacy BYOK metadata backfill
-// sequence (/props thinking control + streaming json_schema probe) off the
+// sequence (server metadata and streaming json_schema probes) off the
 // active turn critical path.
-const byokBackfillTimeout = byokLlamaPropsTimeout + 2*byokNativeSchemaProbeTimeout + 2*time.Second
+const byokBackfillTimeout = 2*byokPolyStrataStatusTimeout + byokLlamaPropsTimeout + 2*byokNativeSchemaProbeTimeout + 2*time.Second
 
 const (
 	// byokBackfillInitialBackoff and byokBackfillMaxBackoff bound per-endpoint
@@ -129,6 +130,228 @@ func (m *ModelSource) ReconcileOnStartup(ctx context.Context) bool {
 		before.RuntimeModel != after.RuntimeModel ||
 		before.GatewayURL != after.GatewayURL ||
 		before.Environment["PI_CODING_AGENT_DIR"] != after.Environment["PI_CODING_AGENT_DIR"]
+}
+
+// StartStartupByokMetadataRefresh refreshes the active private BYOK model in
+// the background and requests runtime discovery only when its metadata changes.
+func (m *ModelSource) StartStartupByokMetadataRefresh(ctx context.Context, onUpdated func()) {
+	if m == nil || m.stateDir == "" || m.oneShot || ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	if m.closed || m.bgCtx == nil {
+		m.mu.Unlock()
+		return
+	}
+	gen, bgCtx := m.byokGeneration, m.bgCtx
+	m.bgWG.Add(1)
+	m.mu.Unlock()
+
+	go func() {
+		defer m.bgWG.Done()
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(bgCtx, cancel)
+		defer stop()
+		if m.refreshByokMetadataWithGen(runCtx, gen, true) && onUpdated != nil {
+			onUpdated()
+		}
+	}()
+}
+
+// RefreshAutomaticByokWindow lets the next idle discovery recover a missing
+// or stale automatic window without changing a manual or legacy pin.
+func (m *ModelSource) RefreshAutomaticByokWindow(ctx context.Context) {
+	if m == nil || m.stateDir == "" || m.oneShot || ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	gen := m.byokGeneration
+	m.mu.Unlock()
+	m.refreshByokMetadataWithGen(ctx, gen, false)
+}
+
+func (m *ModelSource) refreshByokMetadataWithGen(ctx context.Context, expectedGen uint64, startup bool) bool {
+	if overlay := ReadOverlay(m.stateDir); overlay == nil || overlay.Mode != "byok" {
+		return false
+	}
+	creds, err := LoadByokCredentials(m.stateDir)
+	if err != nil || creds == nil {
+		return false
+	}
+	endpoint, err := creds.probeEndpoint()
+	if err != nil || (startup && !endpoint.Private) || (!startup && endpoint.ExplicitContextWindow) {
+		return false
+	}
+	m.mu.Lock()
+	stale := m.closed || m.byokGeneration != expectedGen
+	m.mu.Unlock()
+	if stale || ctx.Err() != nil {
+		return false
+	}
+
+	client := m.httpClient
+	if client == nil && endpoint.Private {
+		// Private hostnames must also resolve to private addresses over HTTPS.
+		client = byokHTTPClient(nil, true, true)
+		defer client.CloseIdleConnections()
+	}
+	// Each GET has its own deadline so a missing or slow model list cannot
+	// prevent a capability refresh.
+	listCtx, cancel := context.WithTimeout(ctx, byokModelListTimeout)
+	defer cancel()
+	if !startup {
+		ctx = listCtx
+	}
+	rows, _ := fetchByokListedModels(listCtx, client, endpoint)
+	foundWindow, foundEfforts, _ := byokListedModelMetadata(rows, endpoint.ModelID)
+	var foundSlots uint64
+	var foundEngine, foundNativeJSONSchema, foundThinkingControl string
+	var foundThinkingFromStatus bool
+	if startup {
+		baseURL := endpoint.BaseURL + endpoint.Path
+		wantSlots := endpoint.Concurrency < minByokConcurrency
+		if info, ok := fetchPolyStrataStatus(ctx, client, baseURL, endpoint.APIKey, endpoint.Private); ok {
+			foundEngine = info.Engine
+			if wantSlots {
+				foundSlots = info.ServingSlots
+			}
+			if endpoint.Protocol == "openai-chat" {
+				foundNativeJSONSchema = info.nativeJSONSchemaSupport()
+				foundThinkingControl = info.ThinkingControl
+				foundThinkingFromStatus = foundThinkingControl != ""
+			}
+		}
+		wantLlamaThinking := endpoint.Protocol == "openai-chat" && creds.ThinkingControl == "" && !foundThinkingFromStatus
+		if (wantSlots && foundSlots == 0) || wantLlamaThinking {
+			doc, definitiveNonLlama := fetchLlamaPropsDoc(ctx, client, baseURL, endpoint.APIKey, endpoint.Private)
+			if wantSlots && foundSlots == 0 {
+				foundSlots = extractLlamaPropsSlots(doc, maxByokConcurrency)
+			}
+			if wantLlamaThinking {
+				foundThinkingControl = llamaPropsThinkingControl(doc, definitiveNonLlama)
+			}
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.byokGeneration != expectedGen || ctx.Err() != nil {
+		return false
+	}
+	// Merge into the latest saved credentials so concurrent capability probes
+	// and a newly pinned window survive the network round trip.
+	updated, err := LoadByokCredentials(m.stateDir)
+	if err != nil || !endpoint.matches(updated) {
+		return false
+	}
+	if overlay := ReadOverlay(m.stateDir); overlay == nil || overlay.Mode != "byok" {
+		return false
+	}
+	previousSchemaThinking := updated.schemaThinking()
+	previousControl := updated.ThinkingControl
+	windowChanged := !updated.ExplicitContextWindow && foundWindow > 0 && foundWindow != updated.ContextWindow
+	effortsChanged := startup && len(foundEfforts) > 0 && !slices.Equal(updated.SupportedEfforts, foundEfforts)
+	changed := windowChanged || effortsChanged
+	if windowChanged {
+		updated.ContextWindow = foundWindow
+	}
+	if startup {
+		if effortsChanged {
+			updated.SupportedEfforts = foundEfforts
+		}
+		if updated.Concurrency < minByokConcurrency && foundSlots > 0 && updated.ProbedSlots != foundSlots {
+			updated.ProbedSlots = foundSlots
+			changed = true
+		}
+		if foundEngine != "" && updated.Engine != foundEngine {
+			updated.Engine = foundEngine
+			changed = true
+		}
+		if foundThinkingControl != "" && updated.ThinkingControl != foundThinkingControl &&
+			(foundThinkingFromStatus || updated.ThinkingControl == "") {
+			updated.ThinkingControl = foundThinkingControl
+			changed = true
+		}
+	}
+
+	nextSchemaThinking := updated.schemaThinking()
+	resetProbeState := false
+	if startup && updated.Protocol == "openai-chat" {
+		switch foundNativeJSONSchema {
+		case piNativeJSONSchemaSupportedStreaming:
+			// Status proves streaming, but a newly applicable budget needs a completion.
+			controlChanged := previousControl != updated.ThinkingControl && !updated.StreamingLowSupported
+			if updated.NativeJSONSchema != foundNativeJSONSchema || (nextSchemaThinking.budget && (!previousSchemaThinking.budget || controlChanged)) {
+				updated.NativeJSONSchema = foundNativeJSONSchema
+				updated.ReasoningBudgetSupported = false
+				updated.StreamingLowSupported = false
+				if nextSchemaThinking.budget {
+					updated.NativeJSONSchemaProbeVersion = byokStreamingSchemaProbeVersion
+				} else {
+					updated.NativeJSONSchemaProbeVersion = byokNativeJSONSchemaProbeVersion
+				}
+				resetProbeState = true
+				changed = true
+			} else if nextSchemaThinking.budget {
+				if updated.NativeJSONSchemaProbeVersion < byokStreamingSchemaProbeVersion {
+					updated.NativeJSONSchemaProbeVersion = byokStreamingSchemaProbeVersion
+					resetProbeState = true
+					changed = true
+				}
+			} else if updated.StreamingLowSupported || updated.NativeJSONSchemaProbeVersion != byokNativeJSONSchemaProbeVersion {
+				updated.ReasoningBudgetSupported = false
+				updated.StreamingLowSupported = false
+				updated.NativeJSONSchemaProbeVersion = byokNativeJSONSchemaProbeVersion
+				changed = true
+			}
+		case piNativeJSONSchemaUnsupported, piNativeJSONSchemaSupportedBuffered:
+			if updated.NativeJSONSchema != foundNativeJSONSchema ||
+				updated.NativeJSONSchemaProbeVersion != byokNativeJSONSchemaProbeVersion || updated.ReasoningBudgetSupported {
+				updated.NativeJSONSchema = foundNativeJSONSchema
+				updated.NativeJSONSchemaProbeVersion = byokNativeJSONSchemaProbeVersion
+				updated.ReasoningBudgetSupported = false
+				updated.StreamingLowSupported = false
+				resetProbeState = true
+				changed = true
+			}
+		case "":
+			if previousSchemaThinking != nextSchemaThinking {
+				updated.NativeJSONSchema = ""
+				updated.NativeJSONSchemaProbeVersion = 0
+				updated.ReasoningBudgetSupported = false
+				updated.StreamingLowSupported = false
+				resetProbeState = true
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return false
+	}
+	_, err = m.withSettingsSyncWriteLocked(func() (wire.ModelSourceStatus, error) {
+		if err := ctx.Err(); err != nil {
+			return wire.ModelSourceStatus{}, err
+		}
+		if err := SaveByokCredentials(m.stateDir, *updated); err != nil {
+			return wire.ModelSourceStatus{}, err
+		}
+		if resetProbeState {
+			// An older probe can no longer publish results for this configuration.
+			m.resetByokProbeStateLocked()
+		}
+		return m.materializeByokLocked(*updated, m.readExecutableRuntimePaths())
+	})
+	if err != nil {
+		slog.Warn("model_source.byok_metadata_refresh_failed", "error", err)
+		return false
+	}
+	if resetProbeState && updated.NativeJSONSchema == "" {
+		// ReconcileOnStartup may already have run with the old efforts.
+		// Replace the invalidated probe without waiting for a user turn.
+		m.scheduleByokBackfillLocked(*updated)
+	}
+	return true
 }
 
 // EnsureGateway ensures the saved BYOK provider is materialized inside Pi's
@@ -269,14 +492,16 @@ func (m *ModelSource) EnsureGatewayForModel(ctx context.Context, runtimeType, mo
 }
 
 func (m *ModelSource) scheduleByokBackfill(snapshot ByokCredentials, expectedGen uint64) {
-	endpointKey := byokNativeSchemaProbeKey(snapshot)
 	m.mu.Lock()
-	if m.closed || m.byokGeneration != expectedGen {
-		m.mu.Unlock()
-		return
+	defer m.mu.Unlock()
+	if !m.closed && m.byokGeneration == expectedGen {
+		m.scheduleByokBackfillLocked(snapshot)
 	}
+}
+
+func (m *ModelSource) scheduleByokBackfillLocked(snapshot ByokCredentials) {
+	endpointKey := byokNativeSchemaProbeKey(snapshot)
 	if backoff, ok := m.byokBackfillCooldown[endpointKey]; ok && m.currentTime().Before(backoff.nextRetry) {
-		m.mu.Unlock()
 		return
 	}
 	if m.bgCtx == nil {
@@ -285,15 +510,13 @@ func (m *ModelSource) scheduleByokBackfill(snapshot ByokCredentials, expectedGen
 	if m.byokBackfillActive == nil {
 		m.byokBackfillActive = make(map[string]uint64)
 	}
-	gen := expectedGen
+	gen := m.byokGeneration
 	if activeGen, active := m.byokBackfillActive[endpointKey]; active && activeGen == gen {
-		m.mu.Unlock()
 		return
 	}
 	m.byokBackfillActive[endpointKey] = gen
 	bgCtx := m.bgCtx
 	m.bgWG.Add(1)
-	m.mu.Unlock()
 
 	go func() {
 		defer m.bgWG.Done()
@@ -408,7 +631,7 @@ func (m *ModelSource) needsByokThinkingBackfill(creds ByokCredentials) bool {
 }
 
 // backfillByokThinkingControl performs a singleflight-coordinated one-time-per-
-// endpoint /props probe for legacy private BYOK credentials saved before
+// endpoint metadata probe for legacy private BYOK credentials saved before
 // thinking_control existed, persisting a definitive result to byok.json so
 // future runs stay off-network while leaving transient empty failures uncached.
 func (m *ModelSource) backfillByokThinkingControl(ctx context.Context, snapshot ByokCredentials) (updated, transientFailure bool) {
@@ -454,7 +677,12 @@ func (m *ModelSource) backfillByokThinkingControlWithGen(ctx context.Context, sn
 		close(done)
 	}()
 
-	detected := probeLlamaThinkingControl(ctx, m.httpClient, snapshot.BaseURL+snapshot.Path, snapshot.APIKey, private)
+	baseURL := snapshot.BaseURL + snapshot.Path
+	info, _ := fetchPolyStrataStatus(ctx, m.httpClient, baseURL, snapshot.APIKey, private)
+	detected := info.ThinkingControl
+	if detected == "" {
+		detected = probeLlamaThinkingControl(ctx, m.httpClient, baseURL, snapshot.APIKey, private)
+	}
 	if detected == "" {
 		m.mu.Lock()
 		if m.byokGeneration == expectedGen && m.byokThinkingProbedKey == probeKey {
@@ -478,6 +706,15 @@ func (m *ModelSource) backfillByokThinkingControlWithGen(ctx context.Context, sn
 		return false, false
 	}
 	current.ThinkingControl = detected
+	// A pending control may have produced a schema result without any
+	// effort or template parameters. Recheck with the resolved wire format.
+	if len(current.SupportedEfforts) > 0 && current.schemaThinking() != snapshot.schemaThinking() {
+		current.NativeJSONSchema = ""
+		current.NativeJSONSchemaProbeVersion = 0
+		current.ReasoningBudgetSupported = false
+		current.StreamingLowSupported = false
+		m.byokNativeSchemaProbedKey = ""
+	}
 	if err := SaveByokCredentials(m.stateDir, *current); err != nil {
 		slog.Warn("local_models.byok_thinking_control_save_failed", "error", err)
 		return false, false
@@ -516,8 +753,8 @@ func (m *ModelSource) backfillByokNativeJSONSchema(ctx context.Context, snapshot
 
 func (m *ModelSource) backfillByokNativeJSONSchemaWithGen(ctx context.Context, snapshot ByokCredentials, expectedGen uint64) (updated, transientFailure bool) {
 	probeKey := byokNativeSchemaProbeKey(snapshot)
-	_, private, urlErr := ValidateByokURL(snapshot.BaseURL)
-	if urlErr != nil || !private {
+	endpoint, urlErr := snapshot.probeEndpoint()
+	if urlErr != nil || !endpoint.Private {
 		return false, false
 	}
 
@@ -550,17 +787,8 @@ func (m *ModelSource) backfillByokNativeJSONSchemaWithGen(ctx context.Context, s
 		close(done)
 	}()
 
-	endpoint := ByokEndpoint{
-		BaseURL:       snapshot.BaseURL,
-		Path:          snapshot.Path,
-		Endpoint:      snapshot.Endpoint,
-		Protocol:      snapshot.Protocol,
-		APIKey:        snapshot.APIKey,
-		ModelID:       snapshot.ModelID,
-		ContextWindow: snapshot.ContextWindow,
-		Private:       private,
-	}
-	detected, version, budget := probeByokNativeJSONSchema(ctx, m.httpClient, endpoint, snapshot.ThinkingControl)
+	info, _ := fetchPolyStrataStatus(ctx, m.httpClient, endpoint.BaseURL+endpoint.Path, endpoint.APIKey, endpoint.Private)
+	detected, version, streaming := probeByokSchemaWithStatus(ctx, m.httpClient, endpoint, snapshot.ThinkingControl, info.nativeJSONSchemaSupport())
 	if detected == "" {
 		m.mu.Lock()
 		if m.byokGeneration == expectedGen && m.byokNativeSchemaProbedKey == probeKey {
@@ -579,12 +807,22 @@ func (m *ModelSource) backfillByokNativeJSONSchemaWithGen(ctx context.Context, s
 	if err != nil || current == nil || byokNativeSchemaProbeKey(*current) != probeKey {
 		return false, false
 	}
+	if len(current.SupportedEfforts) > 0 && current.schemaThinking() != snapshot.schemaThinking() {
+		return false, false
+	}
 	if !needsByokNativeJSONSchemaReprobe(*current) {
 		return false, false
 	}
 	current.NativeJSONSchema = detected
 	current.NativeJSONSchemaProbeVersion = version
-	current.ReasoningBudgetSupported = budget
+	current.ReasoningBudgetSupported = streaming.budget
+	current.StreamingLowSupported = streaming.low
+	if current.Engine == "" && info.Engine != "" {
+		current.Engine = info.Engine
+	}
+	if current.Concurrency < minByokConcurrency && current.ProbedSlots == 0 && info.ServingSlots > 0 {
+		current.ProbedSlots = info.ServingSlots
+	}
 	if err := SaveByokCredentials(m.stateDir, *current); err != nil {
 		slog.Warn("local_models.byok_native_json_schema_save_failed", "error", err)
 		return false, true

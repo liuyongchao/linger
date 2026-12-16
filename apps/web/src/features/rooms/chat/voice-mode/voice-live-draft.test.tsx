@@ -443,6 +443,49 @@ describe("buildVoiceLiveTimelineEntries", () => {
     expect(settledBeforeQueue.hasLeadingReplies).toBe(false);
   });
 
+  it("keeps the same question row above its reply while a timed partial becomes final", () => {
+    const question = { id: "lt_1", text: "Draft an email" };
+    const reply = {
+      actor: agentActor,
+      id: "lt_1:reply",
+      text: "Sure.",
+      pending: true,
+    };
+    const draft = {
+      actor,
+      live: true,
+      text: question.text,
+      statusLabel: "Listening",
+      turns: [],
+      speakingTurnId: question.id,
+      speakingText: question.text,
+    };
+    const snapshots = [
+      buildVoiceLiveTimelineEntries({ draft, replies: [reply] }),
+      buildVoiceLiveTimelineEntries({
+        draft,
+        replies: [{ ...reply, pending: false }],
+      }),
+      buildVoiceLiveTimelineEntries({
+        draft: {
+          actor,
+          live: true,
+          text: question.text,
+          statusLabel: "Listening",
+          turns: [question],
+        },
+        replies: [{ ...reply, pending: false }],
+      }),
+    ];
+    for (const snapshot of snapshots) {
+      expect(snapshot.entries.map((entry) => entry.key)).toEqual([
+        "voice-live-turn:lt_1",
+        "lt_1:reply",
+      ]);
+      expect(snapshot.hasLeadingReplies).toBe(false);
+    }
+  });
+
   it("keeps a new spoken turn in its own bubble below the active turn and reply instead of merging them", () => {
     const result = buildVoiceLiveTimelineEntries({
       draft: {
@@ -673,6 +716,57 @@ describe("buildVoiceLiveTimelineEntries", () => {
 });
 
 describe("resolveRoomLiveReplies", () => {
+  it("keeps interrupted captions before the next turn through outbox and history handoff", () => {
+    const startedAt = "2026-11-30T15:00:00.000Z";
+    const question = {
+      ...agentMessage("question", "Next", startedAt),
+      author: actor,
+    };
+    const answer = agentMessage("answer", "Later answer", startedAt);
+    const options = {
+      actor: agentActor,
+      startedAt,
+      transcript: [
+        { id: "first:reply", speaker: "live", text: "Early fragment" },
+        { id: "next", speaker: "you", text: "Next", messageId: question.id },
+        { id: "next:reply", speaker: "live", text: "Later answer" },
+      ] as const,
+    };
+    const outgoing = resolveRoomLiveReplies({
+      ...options,
+      messages: [],
+      pendingMessages: [{ clientId: "voice-mode:next" }],
+    });
+    expect(outgoing.replies[0]).toMatchObject({
+      beforeMessageId: "voice-mode:next",
+    });
+    const saved = resolveRoomLiveReplies({
+      ...options,
+      messages: [question, answer],
+    });
+    expect(saved.replies).toEqual([
+      expect.objectContaining({
+        id: "first:reply",
+        beforeMessageId: question.id,
+      }),
+    ]);
+    const onlyAnswer = resolveRoomLiveReplies({
+      ...options,
+      messages: [answer],
+    });
+    expect(onlyAnswer.replies[0]).toMatchObject({ beforeMessageId: answer.id });
+    const settled = resolveRoomLiveReplies({
+      ...options,
+      messages: [
+        agentMessage("first", "Early fragment", startedAt),
+        question,
+        answer,
+      ],
+    });
+    expect(settled.replies).toEqual([]);
+    expect([...settled.settledMessageIds]).toEqual(["first", "answer"]);
+  });
+
   it("matches settled replies to persisted messages and keeps generating replies visible", () => {
     const startedAt = "2026-11-30T15:00:00.000Z";
     const messages = [

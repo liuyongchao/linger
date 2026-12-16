@@ -4,30 +4,22 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/uiruntime"
 )
 
-// agentChromeWait bounds how long the Computer's own browser may take to start or
-// to show an opened page in its address bar.
+// agentChromeWait bounds how long a shared everyday browser may take to start
+// or expose its window.
 var agentChromeWait = 10 * time.Second
-
-func (c *cuaSession) agentBrowserDirectory(b agentBrowser) string {
-	return filepath.Join(c.op.manager.options.StateDirectory, "computer-tools", b.Directory)
-}
 
 // agentChromeOpen runs macOS open with args to start the browser or open a
 // window of it.
@@ -35,7 +27,7 @@ var agentChromeOpen = func(ctx context.Context, args []string) ([]byte, error) {
 	return exec.CommandContext(ctx, "/usr/bin/open", args...).CombinedOutput()
 }
 
-// agentChromePID finds the main process of the browser whose profile is
+// agentChromePID finds the main process of a browser whose profile is
 // directory and returns its pid and command line, or 0 when none runs. Its
 // helper and content processes name the profile too, with a process type.
 var agentChromePID = func(ctx context.Context, directory string) (int, string, error) {
@@ -55,11 +47,13 @@ var agentChromePID = func(ctx context.Context, directory string) (int, string, e
 	return 0, "", nil
 }
 
-// launchAgentChrome opens urls in the Computer's own browser b. Starting it
-// brings its first window forward once, where the user is. Later URLs open
-// in a new tab through the window's accessibility tree and one Return key to
-// that browser alone, so the user's apps, focus and Space stay as they are.
+// launchAgentChrome opens urls in a dedicated window of the user's everyday
+// browser b without remote debugging.
 func (c *cuaSession) launchAgentChrome(ctx context.Context, b agentBrowser, urls []string) (json.RawMessage, error) {
+	return c.launchAgentChromeOpts(ctx, b, urls, false)
+}
+
+func (c *cuaSession) launchAgentChromeOpts(ctx context.Context, b agentBrowser, urls []string, reopen bool) (json.RawMessage, error) {
 	var sites []string
 	for _, address := range urls {
 		if site := siteOf(address); site != "" {
@@ -79,174 +73,10 @@ func (c *cuaSession) launchAgentChrome(ctx context.Context, b agentBrowser, urls
 	if _, err := c.paceAgentChrome(ctx, 0); err != nil {
 		return nil, err
 	}
-	isolated, err := b.launchesIsolated(ctx)
-	if err != nil {
-		return nil, err
+	if b.Kind == browserKindSafari {
+		return c.launchAgentSafari(ctx, b, urls)
 	}
-	if !isolated {
-		if b.Everyday {
-			return c.launchEverydayChrome(ctx, b, urls)
-		}
-		if b.Shared {
-			return c.launchAgentSafari(ctx, b, urls)
-		}
-	}
-	// Either b is always isolated (Edge/Firefox) or everyday Chrome is already
-	// running without the occluded-window flag: use the isolated zero-CDP
-	// profile so background updates and keyboard input work cleanly.
-	directory := c.agentBrowserDirectory(b)
-	if err := privatefs.EnsureDir(directory); err != nil {
-		return nil, err
-	}
-	if b.Prepare != nil {
-		if err := b.Prepare(directory); err != nil {
-			return nil, err
-		}
-	}
-	pid, command, err := agentChromePID(ctx, directory)
-	if err != nil {
-		return nil, err
-	}
-	if pid > 0 && !b.startedWith(command) {
-		// An instance on this profile started without every setting the
-		// tools rely on, such as the English interface. It is the Computer's
-		// own and leased to this task, so quit it once and start it again.
-		if pid, err = stopAgentChrome(ctx, directory, pid); err != nil {
-			return nil, err
-		}
-	}
-	var windows []listedWindow
-	if pid > 0 {
-		if windows, err = c.appWindows(ctx, pid); err != nil {
-			return nil, err
-		}
-	}
-	// A running instance without a window opens one for the same command.
-	// The command opens no URL: the browser would put its first tab in front,
-	// so each URL opens below as a new tab, the last one in front.
-	openWindow := func() error {
-		args := append([]string{"-g", "-n", "-b", b.Bundle, "--args"}, b.Args(directory)...)
-		if output, err := agentChromeOpen(ctx, args); err != nil {
-			return fmt.Errorf("launch_app: %s: %w", strings.TrimSpace(string(output)), err)
-		}
-		return nil
-	}
-	started := pid == 0 || len(windows) == 0
-	if started {
-		if err := openWindow(); err != nil {
-			return nil, err
-		}
-		deadline := time.Now().Add(agentChromeWait)
-		for len(windows) == 0 {
-			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("launch_app: the Computer's %s did not open a window", b.Name)
-			}
-			if err := sleepContext(ctx, 200*time.Millisecond); err != nil {
-				return nil, err
-			}
-			if pid, _, err = agentChromePID(ctx, directory); err != nil {
-				return nil, err
-			}
-			if pid > 0 {
-				if windows, err = c.appWindows(ctx, pid); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	window, tabs := c.agentChromeWindow(ctx, pid, windows)
-	if !started && len(urls) > 0 && tabs == 0 && !offSpace(window) {
-		// A window macOS has not shown for a while first reads as empty. One
-		// that stays empty has left the accessibility tree while its frame is
-		// still listed, so the browser opens a fresh window for the URLs.
-		if tabs = c.agentChromeTabsUntil(ctx, pid, window.WindowID, agentChromeWait, func(n int) bool { return n > 0 }); tabs == 0 {
-			if err := openWindow(); err != nil {
-				return nil, err
-			}
-			started = true
-		}
-	}
-	// A just-started browser shows its tab strip a moment after its window
-	// appears, and may first list a window that is not the browser window.
-	for deadline := time.Now().Add(agentChromeWait); started && len(urls) > 0 && tabs == 0; {
-		if time.Now().After(deadline) {
-			if offSpace(window) {
-				return nil, errAgentChromeOffSpace
-			}
-			return nil, fmt.Errorf("launch_app: the Computer's %s window shows no tab", b.Name)
-		}
-		if err := sleepContext(ctx, 200*time.Millisecond); err != nil {
-			return nil, err
-		}
-		if listed, err := c.appWindows(ctx, pid); err != nil {
-			return nil, err
-		} else if len(listed) > 0 {
-			windows = listed
-			window, tabs = c.agentChromeWindow(ctx, pid, listed)
-		}
-	}
-	for i, url := range urls {
-		// A browser this call started shows only its start page, which for
-		// Chromium is the "(en-US)" of -AppleLanguages read as a URL, so the
-		// first URL replaces it instead of leaving a stray tab behind.
-		open := c.agentChromeOpenTab
-		if started && i == 0 {
-			open = c.agentChromeLoad
-		}
-		if err := open(ctx, b, pid, window.WindowID, offSpace(window), url); err != nil {
-			return nil, err
-		}
-	}
-	note := "This is the Computer's own " + b.Name + ", separate from the user's everyday browser and with its own sign-ins. It works while other windows cover it, but only on the desktop (Space) the user is on. Keys without an element, such as escape, go to it in the background; the Computer never brings it forward for them. Only a click with delivery_mode foreground brings it forward: use one only where a control takes only a real pointer, and tell the user first. Type into a page field with type_text and the field's element_token: pressing an element does not move the keyboard focus, so keys without one can land in the address bar. Move between pages as a person does: through the page's search box, menus and links, back with cmd+[; never type an address into the address bar. Close a tab with the Close button of its tab, not cmd+w. If a site asks to sign in, ask the user to sign in once in this window."
-	if started {
-		note = "Started the Computer's own " + b.Name + "; its window came forward once. " + note
-	}
-	m := c.op.manager
-	for _, u := range urls {
-		c.op.recordLaunchDomainRoute(u)
-	}
-	m.mu.Lock()
-	m.agentChromePID, m.agentChromeChecked = pid, time.Now()
-	m.mu.Unlock()
-	tabs, title, _ := c.agentChromeTabsAndTitle(ctx, pid, window.WindowID, 0)
-	c.holdAgentChromeWindow(pid, window.WindowID, tabs, title)
-	baseline := append([]listedWindow(nil), windows...)
-	if window.WindowID > 0 && !slices.ContainsFunc(baseline, func(item listedWindow) bool { return item.WindowID == window.WindowID }) {
-		baseline = append(baseline, window)
-	}
-	c.recordWindowsList(pid, baseline)
-	if runtime.GOOS == "darwin" {
-		if panels, panelErr := modalPanels(ctx, pid); panelErr == nil {
-			c.recordPanelsKnown(pid, panels)
-		}
-		c.trackActiveWindow(ctx, map[string]any{"pid": float64(pid), "window_id": window.WindowID})
-	}
-	opened := "No URL was opened, so no tab is this task's."
-	if len(urls) > 0 {
-		opened = "The last one is this task's and in front; pass tabs to a Skill script that checks it."
-	}
-	text := fmt.Sprintf("Opened %d URL(s) in the Computer's own %s (pid %d), window %q [window_id: %v]. The window has %d tab(s). %s\n%s", len(urls), b.Name, pid, window.Title, window.WindowID, tabs, opened, note)
-	return json.Marshal(map[string]any{"content": []any{map[string]string{"type": "text", "text": text}},
-		"structuredContent": map[string]any{"browser": b.Name, "pid": pid, "windows": []map[string]any{{"window_id": window.WindowID, "title": window.Title, "on_screen": window.IsOnScreen}}, "tabs": tabs, "note": note, "isolated_profile": true, "channel": "isolated_antibot"}})
-}
-
-// agentChromeWindow picks the browser window among windows and reads its
-// tab count. Bubbles such as the translate or permission prompts are small
-// extra windows of the same pid, so the browser window is the largest one
-// whose tab strip reads. A starting Chrome can list a larger surface that has
-// no accessibility window; it is skipped. With no readable tab strip, the
-// largest window is returned with 0 tabs.
-func (c *cuaSession) agentChromeWindow(ctx context.Context, pid int, windows []listedWindow) (listedWindow, int) {
-	bySize := slices.Clone(windows)
-	slices.SortStableFunc(bySize, func(a, b listedWindow) int {
-		return cmp.Compare(b.Bounds.Width*b.Bounds.Height, a.Bounds.Width*a.Bounds.Height)
-	})
-	for _, window := range bySize {
-		if tabs := c.agentChromeTabs(ctx, pid, window.WindowID); tabs > 0 {
-			return window, tabs
-		}
-	}
-	return bySize[0], 0
+	return c.launchEverydayBrowserOpts(ctx, b, urls, reopen)
 }
 
 // agentChromeOpenTab opens url in a new tab of window: cmd+t and Return go
@@ -264,11 +94,11 @@ func (c *cuaSession) agentChromeOpenTab(ctx context.Context, b agentBrowser, pid
 		return errAgentChromeOffSpace
 	}
 	if before == 0 {
-		return fmt.Errorf("COMPUTER_INPUT_NOT_SENT: the Computer's own browser tab strip could not be read, so no tab was opened: %w", errNotSent)
+		return codedErrorf("COMPUTER_INPUT_NOT_SENT", "the Computer's own browser tab strip could not be read, so no tab was opened: %w", errNotSent)
 	}
 	step := func(result json.RawMessage, err error) error {
 		if err == nil && failed(result) {
-			err = fmt.Errorf("COMPUTER_INPUT_NOT_SENT: the Computer's own browser refused a step of opening a tab: %s: %w", strings.TrimSpace(string(result)), errNotSent)
+			err = codedErrorf("COMPUTER_INPUT_NOT_SENT", "the Computer's own browser refused a step of opening a tab: %s: %w", strings.TrimSpace(string(result)), errNotSent)
 		}
 		return err
 	}
@@ -276,7 +106,7 @@ func (c *cuaSession) agentChromeOpenTab(ctx context.Context, b agentBrowser, pid
 		return err
 	}
 	if after := c.agentChromeTabsUntil(ctx, pid, window, 4*time.Second, func(n int) bool { return n == before+1 }); after != before+1 {
-		return fmt.Errorf("COMPUTER_INPUT_NOT_SENT: no new tab opened in the Computer's own browser (%d tab(s) before, %d after), so no URL was opened: %w", before, after, errNotSent)
+		return codedErrorf("COMPUTER_INPUT_NOT_SENT", "no new tab opened in the Computer's own browser (%d tab(s) before, %d after), so no URL was opened: %w", before, after, errNotSent)
 	}
 	return c.agentChromeLoad(ctx, b, pid, window, elsewhere, url)
 }
@@ -285,7 +115,7 @@ func (c *cuaSession) agentChromeOpenTab(ctx context.Context, b agentBrowser, pid
 func (c *cuaSession) agentChromeLoad(ctx context.Context, b agentBrowser, pid int, window float64, _ bool, url string) error {
 	step := func(result json.RawMessage, err error) error {
 		if err == nil && failed(result) {
-			err = fmt.Errorf("COMPUTER_INPUT_NOT_SENT: the Computer's own browser refused a step of opening a URL: %s: %w", strings.TrimSpace(string(result)), errNotSent)
+			err = codedErrorf("COMPUTER_INPUT_NOT_SENT", "the Computer's own browser refused a step of opening a URL: %s: %w", strings.TrimSpace(string(result)), errNotSent)
 		}
 		return err
 	}
@@ -307,17 +137,15 @@ func (c *cuaSession) agentChromeLoad(ctx context.Context, b agentBrowser, pid in
 // while the user saw it stays readable from another Space; one that never was
 // reads as empty there, and Cua refuses keys to it. Covered by other windows
 // on the user's Space is fine.
-var errAgentChromeOffSpace = fmt.Errorf("COMPUTER_WINDOW_OFF_SPACE: the Computer's own browser window is on another desktop (Space) than the one the user is on, and macOS gives the tools no view of it there; nothing was sent. Ask the user to move that window to the desktop they are on, for example by dragging it in Mission Control; it may stay behind other windows, and Chrome keeps it on that desktop after a restart: %w", errNotSent)
+var errAgentChromeOffSpace = codedErrorf("COMPUTER_WINDOW_OFF_SPACE", "the Computer's own browser window is on another desktop (Space) than the one the user is on, and macOS gives the tools no view of it there; nothing was sent. Ask the user to move that window to the desktop they are on, for example by dragging it in Mission Control; it may stay behind other windows, and Chrome keeps it on that desktop after a restart: %w", errNotSent)
 
 func offSpace(window listedWindow) bool {
 	return window.OnCurrentSpace != nil && !*window.OnCurrentSpace
 }
 
-// wakeAgentChrome readies the window a Skill script names, when it is the
-// Computer's own Chrome and macOS does not show it: such a window can answer
-// its first reads with an empty tree, which the script would take for a page
-// that changed, so it is read until the tab strip shows, for a few seconds at
-// most. A window on another Space that still reads as empty refuses the script.
+// wakeAgentChrome readies the shared everyday browser window a Skill script
+// names and blocks early with COMPUTER_WINDOW_OCCLUDED when it is invisible or
+// completely covered.
 func (c *cuaSession) wakeAgentChrome(ctx context.Context, pid, window any) error {
 	number, ok := pid.(float64)
 	id, hasWindow := window.(float64)
@@ -326,6 +154,9 @@ func (c *cuaSession) wakeAgentChrome(ctx context.Context, pid, window any) error
 	}
 	if own, err := c.isAgentChrome(ctx, number, id); err != nil || !own {
 		return err
+	}
+	if info, _, blocked := c.checkSharedBrowserOcclusion(ctx, number, id, true, false); blocked {
+		return &windowOcclusionError{info: info}
 	}
 	windows, err := c.appWindows(ctx, number)
 	if err != nil {
@@ -336,7 +167,13 @@ func (c *cuaSession) wakeAgentChrome(ctx context.Context, pid, window any) error
 		return nil
 	}
 	if c.agentChromeTabsUntil(ctx, int(number), id, 5*time.Second, func(n int) bool { return n > 0 }) == 0 && offSpace(windows[index]) {
-		return errAgentChromeOffSpace
+		_, _, browser, sensitive, _ := c.sharedBrowserWindowMeta(number, id)
+		return &windowOcclusionError{info: windowOcclusionInfo{
+			State:              windowStateOtherSpace,
+			Browser:            browser,
+			WindowID:           int64(id),
+			OcclusionSensitive: sensitive,
+		}}
 	}
 	return nil
 }
@@ -434,61 +271,20 @@ func (c *cuaSession) agentChromePress(ctx context.Context, b agentBrowser, pid i
 	return nil, fmt.Errorf("launch_app: the Computer's %s shows no %s %q", b.Name, role, label)
 }
 
-// agentChromeRecheck bounds how long the Computer trusts its record of the
-// pid of its own Chrome, which a restart of that Chrome changes.
-var agentChromeRecheck = 30 * time.Second
-
-// isAgentChrome reports whether pid is the Computer's own browser. Only a
-// recent match is taken from the cache: any other pid is looked up again,
-// because the Computer's own browser gets a new pid when it restarts. A failed
-// lookup refuses the input instead of treating the app as another one.
-//
-// In the user's own browser, such as their everyday Chrome or Safari, only
-// the window the Computer opened is its own; an input that names no window
-// goes to that window.
-func (c *cuaSession) isAgentChrome(ctx context.Context, pid, window any) (bool, error) {
+// isAgentChrome reports whether (pid, window) is a Computer-owned window inside
+// the user's everyday browser. Only windows the Computer opened are owned; an
+// input that names no window targets that browser's latest owned window.
+func (c *cuaSession) isAgentChrome(_ context.Context, pid, window any) (bool, error) {
 	number, ok := pid.(float64)
 	if !ok || (runtime.GOOS != "darwin" && runtime.GOOS != "windows") {
 		return false, nil
 	}
 	m := c.op.manager
-	m.mu.Lock()
-	known, checked := m.agentChromePID, m.agentChromeChecked
-	m.mu.Unlock()
 	if shared, ok := m.sharedWindowOf(int(number)); ok {
 		id, named := window.(float64)
 		return !named || slices.Contains(shared.Windows, id), nil
 	}
-	if runtime.GOOS != "darwin" {
-		return false, nil
-	}
-	if known > 0 && known == int(number) && time.Since(checked) < agentChromeRecheck {
-		return true, nil
-	}
-	own, err := c.ownBrowserPIDs(ctx)
-	if err != nil {
-		return false, err
-	}
-	return slices.Contains(own, int(number)), nil
-}
-
-// ownBrowserPIDs returns the pids of the Computer's own browsers that run on
-// their own profiles.
-func (c *cuaSession) ownBrowserPIDs(ctx context.Context) ([]int, error) {
-	var own []int
-	for _, b := range agentBrowsers {
-		if b.Directory == "" {
-			continue
-		}
-		pid, _, err := agentChromePID(ctx, c.agentBrowserDirectory(b))
-		if err != nil {
-			return nil, fmt.Errorf("COMPUTER_INPUT_NOT_SENT: could not tell whether the Computer's own browser runs: %w: %w", err, errNotSent)
-		}
-		if pid > 0 {
-			own = append(own, pid)
-		}
-	}
-	return own, nil
+	return false, nil
 }
 
 // agentChromeTarget names the browser window this task opened with
@@ -503,59 +299,19 @@ func (c *cuaSession) agentChromeTarget() map[string]any {
 	return map[string]any{"pid": float64(c.op.chromePID), "window_id": c.op.chromeWindow}
 }
 
-// agentChromeRunning returns the pid of a running own browser of the
-// Computer, or 0. One task at a time holds them all, so any one will do.
+// agentChromeRunning returns the pid of a running everyday browser holding a
+// Computer-opened window, or 0.
 func (c *cuaSession) agentChromeRunning(ctx context.Context) (int, error) {
-	pids, err := c.ownBrowserPIDs(ctx)
-	if err != nil {
-		return 0, err
-	}
-	own := 0
-	if len(pids) > 0 {
-		own = pids[0]
-	}
 	m := c.op.manager
 	m.mu.Lock()
 	shared := maps.Clone(m.sharedWindows)
 	m.mu.Unlock()
-	if own == 0 {
-		// The user's own browsers are checked in a fixed order, so one
-		// call names the same browser each time.
-		for _, bundle := range slices.Sorted(maps.Keys(shared)) {
-			if running, _ := sharedBrowserRunning(ctx, bundle); running > 0 && running == shared[bundle].PID {
-				return running, nil
-			}
+	for _, bundle := range slices.Sorted(maps.Keys(shared)) {
+		if running, _ := sharedBrowserRunning(ctx, bundle); running > 0 && running == shared[bundle].PID {
+			return running, nil
 		}
 	}
-	m.mu.Lock()
-	m.agentChromePID, m.agentChromeChecked = own, time.Now()
-	m.mu.Unlock()
-	return own, nil
-}
-
-// stopAgentChrome quits the Computer's own browser and waits until it is
-// gone, so it can start again with the current arguments.
-func stopAgentChrome(ctx context.Context, directory string, pid int) (int, error) {
-	process, err := os.FindProcess(pid)
-	if err == nil {
-		err = process.Signal(syscall.SIGTERM)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("launch_app: quit the Computer's own browser: %w", err)
-	}
-	deadline := time.Now().Add(agentChromeWait)
-	for {
-		running, _, err := agentChromePID(ctx, directory)
-		if err != nil || running == 0 {
-			return 0, err
-		}
-		if time.Now().After(deadline) {
-			return 0, errors.New("launch_app: the Computer's own browser did not quit to restart muted")
-		}
-		if err := sleepContext(ctx, 200*time.Millisecond); err != nil {
-			return 0, err
-		}
-	}
+	return 0, nil
 }
 
 // claimAgentChrome gives the Computer's own browser to one Operation at a
@@ -585,7 +341,7 @@ func (c *cuaSession) agentChromeKeys(ctx context.Context, arguments map[string]a
 		return err
 	}
 	if len(windows) == 0 {
-		return fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: the Computer's own browser with pid %v shows no window: %w", arguments["pid"], errNotSent)
+		return uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_WINDOW_NOT_FOUND: the Computer's own browser with pid %v shows no window: %w", arguments["pid"], errNotSent), "COMPUTER_WINDOW_NOT_FOUND")
 	}
 	arguments["window_id"] = slices.MaxFunc(windows, func(a, b listedWindow) int {
 		return cmp.Compare(a.Bounds.Width*a.Bounds.Height, b.Bounds.Width*b.Bounds.Height)
@@ -800,7 +556,7 @@ func (c *cuaSession) checkAgentChromeTabs(ctx context.Context, pid, window any) 
 		return nil
 	}
 	if held.unread {
-		return fmt.Errorf("COMPUTER_TAB_CHANGED: the tabs of the Computer's own browser changed and this task has not read the window since, so the tab in front may not be this task's. Nothing was sent. Read the window with get_window_state: go on only if the tab in front is this task's page, otherwise report what was done and end the task: %w", errNotSent)
+		return codedErrorf("COMPUTER_TAB_CHANGED", "the tabs of the Computer's own browser changed and this task has not read the window since, so the tab in front may not be this task's. Nothing was sent. Read the window with get_window_state: go on only if the tab in front is this task's page, otherwise report what was done and end the task: %w", errNotSent)
 	}
 	if title != "" && c.agentChromeWindowTitle(ctx, number, id) == title {
 		// The front tab still shows what this task's last input left. A
@@ -811,7 +567,7 @@ func (c *cuaSession) checkAgentChromeTabs(ctx context.Context, pid, window any) 
 	got, front, _, raw := c.agentChromeTabsAndTitleRaw(ctx, number, id, 0)
 	if len(raw) > 0 {
 		if sig, hint := c.inspectAgentBrowserBotWall(pid, window, raw, false); sig != nil {
-			return fmt.Errorf("%s: %w", hint, errNotSent)
+			return uiruntime.WithErrorCode(fmt.Errorf("%s: %w", hint, errNotSent), "COMPUTER_BOT_WALL")
 		}
 	} else {
 		c.setAgentChromeAddrIdx(pid, window, "")
@@ -833,7 +589,7 @@ func (c *cuaSession) checkAgentChromeTabs(ctx context.Context, pid, window any) 
 	prev := c.op.chromeHeld[id]
 	c.op.chromeHeld[id] = heldTabs{count: got, title: front, unread: true, addrIdx: prev.addrIdx}
 	c.op.mu.Unlock()
-	return fmt.Errorf("COMPUTER_TAB_CHANGED: the Computer's own browser had %d tab(s) after this task's last input and has %d now, with %q in front; a tab may have opened late after that input, or someone else changed the tabs. Nothing was sent. Read the window with get_window_state: go on only if the tab in front is this task's page, otherwise report what was done and end the task: %w", want, got, front, errNotSent)
+	return codedErrorf("COMPUTER_TAB_CHANGED", "the Computer's own browser had %d tab(s) after this task's last input and has %d now, with %q in front; a tab may have opened late after that input, or someone else changed the tabs. Nothing was sent. Read the window with get_window_state: go on only if the tab in front is this task's page, otherwise report what was done and end the task: %w", want, got, front, errNotSent)
 }
 
 // readAgentChromeWindow takes the Agent's own read of a window it opened

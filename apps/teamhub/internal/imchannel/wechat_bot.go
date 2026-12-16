@@ -80,6 +80,12 @@ func (b *WeChatBot) Manage(ctx context.Context, tenantID, accountID, humanID str
 // Messages. A Run selector or source key supplied by a Skill grants no access.
 func (b *WeChatBot) Use(ctx context.Context, principal agentcredential.Principal, roomID, runID string, request node.WeChatBotAgentRequest) (teamhubagentapi.WeChatBotAgentResponse, error) {
 	var out teamhubagentapi.WeChatBotAgentResponse
+	if request.Action == "control" {
+		return b.control(ctx, principal, roomID, runID, request)
+	}
+	if request.Control != nil {
+		return out, ErrInvalid
+	}
 	if request.Action == "propose" {
 		return b.propose(ctx, principal, roomID, runID, request)
 	}

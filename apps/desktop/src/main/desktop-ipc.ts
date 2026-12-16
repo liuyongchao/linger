@@ -38,6 +38,7 @@ import {
 } from "./system-permissions.js";
 import { DEFAULT_FEED_URL } from "./update-manifest.js";
 import {
+  checkDesktopUpdates,
   installDesktopUpdate,
   mergeDesktopUpdateState,
   shellUpdateView,
@@ -427,6 +428,11 @@ export class DesktopIpcModule implements Module {
       const cfg = ctx.config.get();
       const current = await bundleStore?.readCurrent();
       const notice = orchestrator?.rollbackNotice();
+      const completed = orchestrator?.completedUpdate?.();
+      const showCompleted =
+        completed && cfg.lastSeenChangelogVersion !== completed.version
+          ? completed
+          : undefined;
       const shellVersion = this.#shellVersion ?? app.getVersion();
       return {
         shellVersion,
@@ -435,6 +441,7 @@ export class DesktopIpcModule implements Module {
         ...(cfg.lastSeenChangelogVersion
           ? { lastSeenChangelogVersion: cfg.lastSeenChangelogVersion }
           : {}),
+        ...(showCompleted ? { completedUpdate: showCompleted } : {}),
         ...(notice ? { rollbackNotice: notice } : {}),
       };
     };
@@ -444,7 +451,8 @@ export class DesktopIpcModule implements Module {
       await installDesktopUpdate({ updater, orchestrator, bundleUpdater });
     });
     handle(IPC.updateCheck, async () => {
-      await Promise.all([updater.check(), bundleUpdater?.check()]);
+      await checkDesktopUpdates({ updater, bundleUpdater });
+      await orchestrator?.waitForStaging?.();
     });
     handle(IPC.updateInfo, () => versionInfo());
     handle(IPC.updateSetChannel, async (channel) => {
@@ -470,6 +478,7 @@ export class DesktopIpcModule implements Module {
     handle(IPC.updateMarkChangelogSeen, async (version) => {
       const parsed = changelogVersionInput.parse(version);
       ctx.config.update({ lastSeenChangelogVersion: parsed });
+      orchestrator?.dismissCompletedUpdate?.(parsed);
       return versionInfo();
     });
 

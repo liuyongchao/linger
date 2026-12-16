@@ -288,8 +288,14 @@ func (s *Service) RunNow(ctx context.Context, caller Caller, routineID, key stri
 		if err := requireTemplateAgentActive(ctx, queries, record); err != nil {
 			return Result{}, err
 		}
-		if _, _, _, err := deliverReminder(ctx, tx, queries, record, false); err != nil {
+		handled, err := runWeChatNow(ctx, queries, record, authority, caller, s.currentTime())
+		if err != nil {
 			return Result{}, err
+		}
+		if !handled {
+			if _, _, _, err := deliverReminder(ctx, tx, queries, record, false); err != nil {
+				return Result{}, err
+			}
 		}
 		return Result{Value: reminderFromRecord(record), Status: http.StatusOK}, nil
 	})
@@ -373,6 +379,15 @@ func (s *Service) routineWrite(ctx context.Context, caller Caller, operation, ro
 		})
 		if err != nil {
 			return Result{}, notFound(err)
+		}
+		// A channel wake runs under the same Agent as the Direct Room.
+		// Only the scoped owner path may change a bound delivery routine.
+		if caller.isAgent() && current.CadenceKind.String == "daily" && operation != "runRoutine:"+routineID {
+			if _, err := weChatGrant(ctx, queries, current.ID, s.currentTime()); err == nil {
+				return Result{}, ErrNotFound
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return Result{}, err
+			}
 		}
 		return apply(ctx, tx, queries, authority, current)
 	})

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -30,13 +29,14 @@ import (
 // Options contains locally resolved installation paths. No wire request can
 // supply a tool executable or persistent profile path.
 type Options struct {
-	StateDirectory       string
-	NodePath             string
-	PlaywrightEntry      string
-	CuaPath              string
-	ComputerID           string
-	DisplayName          string
-	NativeHostExecutable string
+	TakeoverPath, TakeoverSecret string
+	StateDirectory               string
+	NodePath                     string
+	PlaywrightEntry              string
+	CuaPath                      string
+	ComputerID                   string
+	DisplayName                  string
+	NativeHostExecutable         string
 	// CuaEmbedded requires an already-running Cua child owned by the trusted
 	// embedding host. Its real OS grants must be attributed to that host.
 	// The ordinary signed-app installation never enables this option.
@@ -51,6 +51,7 @@ type Options struct {
 }
 
 type Manager struct {
+	takeover *takeoverBridge
 	// liveSlot admits one Live browser call at a time; see lockLive.
 	liveSlot     chan struct{}
 	liveSessions map[string]*liveBrowserSession
@@ -114,16 +115,14 @@ type Manager struct {
 	catalogMu sync.Mutex
 	cachedKey catalogKey
 	cached    *toolCatalog
-	// agentChromeOwner is the Operation that holds the Computer's own browser,
-	// and agentChromePID that Chrome's pid as last checked; see
-	// claimAgentChrome and isAgentChrome. Guarded by mu.
-	agentChromeOwner   *operation
-	agentChromePID     int
-	agentChromeChecked time.Time
+	// agentChromeOwner is the Operation that holds the Computer's shared
+	// everyday browser lease; see claimAgentChrome and isAgentChrome.
+	// Guarded by mu.
+	agentChromeOwner *operation
 	// sharedWindows holds, by bundle id, the user's own browser the Computer
-	// works in, such as their everyday Chrome or Safari, and the window in it
-	// that the Computer opened as its own; see launchEverydayChrome and
-	// launchAgentSafari.
+	// works in, such as their everyday Chrome, Edge, Firefox, or Safari, and
+	// the windows in it that the Computer opened; see launchEverydayBrowser
+	// and launchAgentSafari.
 	sharedWindows map[string]sharedWindow
 	// paceMu guards the persisted pace record of the Computer's own browser,
 	// paceLast (when that browser last finished an input), and paceWindow
@@ -175,6 +174,11 @@ func New(options Options) (*Manager, error) {
 			slog.Warn("agent_browser.retire_quit_record_failed", "error", err)
 		}
 	}
+	bridge, err := startTakeover(options.TakeoverPath, options.TakeoverSecret)
+	if err != nil {
+		return nil, err
+	}
+	m.takeover = bridge
 	return m, nil
 }
 
@@ -300,6 +304,8 @@ type operation struct {
 	// mode. Guarded by mu.
 	chromeInputs      int
 	chromeBlocked     string
+	takeoverStopped   bool
+	phoneReports      bool
 	chromeSites       map[string]bool
 	linuxAgentBrowser bool
 	// chromeHeld holds each window this task opened with launch_app to
@@ -353,7 +359,9 @@ func (m *Manager) Bind(ctx context.Context, spec provider.OperationSpec, identit
 	if op.userChrome != nil && op.userChrome.State == browserTokenInvalid {
 		op.userChromeRejected.Store(true)
 	}
-	op.chromeRequired = op.userChrome == nil && m.everydayChromeForOwner(spec.TenantID, spec.OwnerActorID)
+	// An opt-in handoff host starts unconnected owners in the isolated Agent
+	// profile. Never substitute that profile for an existing connection.
+	op.chromeRequired = m.takeover == nil && op.userChrome == nil && m.everydayChromeForOwner(spec.TenantID, spec.OwnerActorID)
 	catalog, err := m.toolCatalog(ctx, op)
 	if err != nil {
 		return errors.Join(err, op.close())
@@ -743,7 +751,7 @@ func (m *Manager) namedJournal(name string) (*actionJournal, error) {
 
 // holdLane takes a lane unless ctx already holds it, so a run_actions call
 // keeps the screen and the clipboard until it ends. A cancelled call stops
-// waiting. No call holds two lanes. Browser calls take their lane only after
+// waiting. Only a browser handoff holds both, desktop first. Browser calls take their lane only after
 // their Chrome profile, so a call never waits for a profile while it holds a
 // lane.
 func (m *Manager) holdLane(ctx context.Context, name string) (context.Context, func(), error) {
@@ -755,10 +763,11 @@ func (m *Manager) holdLane(ctx context.Context, name string) (context.Context, f
 	case slot <- struct{}{}:
 		return context.WithValue(ctx, laneHeld{name}, true), func() { <-slot }, nil
 	case <-ctx.Done():
+		// The wait's end is detail; the call classifies as not sent only.
 		if name == desktopLane {
-			return ctx, nil, fmt.Errorf("COMPUTER_BUSY: another task was using the screen until this call ended (%v): %w", ctx.Err(), errNotSent) //nolint:errorlint // the wait's end is detail; the call classifies as not sent only
+			return ctx, nil, codedErrorf("COMPUTER_BUSY", "another task was using the screen until this call ended (%v): %w", ctx.Err(), errNotSent)
 		}
-		return ctx, nil, fmt.Errorf("COMPUTER_BUSY: another task of this Agent was using its browser until this call ended (%v): %w", ctx.Err(), errNotSent) //nolint:errorlint // the wait's end is detail; the call classifies as not sent only
+		return ctx, nil, codedErrorf("COMPUTER_BUSY", "another task of this Agent was using its browser until this call ended (%v): %w", ctx.Err(), errNotSent)
 	}
 }
 
@@ -980,6 +989,10 @@ func (op *operation) releaseSocketsDir() {
 }
 
 func (m *Manager) Close() error {
+	if m.takeover != nil {
+		m.takeover.revoke()
+		_ = m.takeover.server.Close()
+	}
 	m.mu.Lock()
 	ops := make([]*operation, 0, len(m.operations))
 	for op := range m.operations {

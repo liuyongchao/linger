@@ -368,12 +368,15 @@ func (e AgentRuntimeStoppedStatusChangedEventOutcome) Valid() bool {
 // Defines values for AgentRuntimeWorkingStatusChangedEventStage.
 const (
 	LoadingLocalModel AgentRuntimeWorkingStatusChangedEventStage = "loading_local_model"
+	Yielded           AgentRuntimeWorkingStatusChangedEventStage = "yielded"
 )
 
 // Valid indicates whether the value is a known member of the AgentRuntimeWorkingStatusChangedEventStage enum.
 func (e AgentRuntimeWorkingStatusChangedEventStage) Valid() bool {
 	switch e {
 	case LoadingLocalModel:
+		return true
+	case Yielded:
 		return true
 	default:
 		return false
@@ -665,6 +668,102 @@ func (e BrowserPairingStateState) Valid() bool {
 	case BrowserPairingStatePending:
 		return true
 	case BrowserPairingStateVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserTakeoverKind.
+const (
+	BrowserTakeoverCaptcha       BrowserTakeoverKind = "captcha"
+	BrowserTakeoverLoginRequired BrowserTakeoverKind = "login_required"
+	BrowserTakeoverVerification  BrowserTakeoverKind = "verification"
+)
+
+// Valid indicates whether the value is a known member of the BrowserTakeoverKind enum.
+func (e BrowserTakeoverKind) Valid() bool {
+	switch e {
+	case BrowserTakeoverCaptcha:
+		return true
+	case BrowserTakeoverLoginRequired:
+		return true
+	case BrowserTakeoverVerification:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserTakeoverStatus.
+const (
+	BrowserTakeoverCancelled  BrowserTakeoverStatus = "cancelled"
+	BrowserTakeoverControlled BrowserTakeoverStatus = "controlled"
+	BrowserTakeoverExpired    BrowserTakeoverStatus = "expired"
+	BrowserTakeoverLost       BrowserTakeoverStatus = "lost"
+	BrowserTakeoverPending    BrowserTakeoverStatus = "pending"
+	BrowserTakeoverReturned   BrowserTakeoverStatus = "returned"
+)
+
+// Valid indicates whether the value is a known member of the BrowserTakeoverStatus enum.
+func (e BrowserTakeoverStatus) Valid() bool {
+	switch e {
+	case BrowserTakeoverCancelled:
+		return true
+	case BrowserTakeoverControlled:
+		return true
+	case BrowserTakeoverExpired:
+		return true
+	case BrowserTakeoverLost:
+		return true
+	case BrowserTakeoverPending:
+		return true
+	case BrowserTakeoverReturned:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserTakeoverCommandAction.
+const (
+	BrowserTakeoverBackspace BrowserTakeoverCommandAction = "backspace"
+	BrowserTakeoverCancel    BrowserTakeoverCommandAction = "cancel"
+	BrowserTakeoverClaim     BrowserTakeoverCommandAction = "claim"
+	BrowserTakeoverDrag      BrowserTakeoverCommandAction = "drag"
+	BrowserTakeoverEnter     BrowserTakeoverCommandAction = "enter"
+	BrowserTakeoverFrame     BrowserTakeoverCommandAction = "frame"
+	BrowserTakeoverRelease   BrowserTakeoverCommandAction = "release"
+	BrowserTakeoverReturn    BrowserTakeoverCommandAction = "return"
+	BrowserTakeoverScroll    BrowserTakeoverCommandAction = "scroll"
+	BrowserTakeoverTap       BrowserTakeoverCommandAction = "tap"
+	BrowserTakeoverText      BrowserTakeoverCommandAction = "text"
+)
+
+// Valid indicates whether the value is a known member of the BrowserTakeoverCommandAction enum.
+func (e BrowserTakeoverCommandAction) Valid() bool {
+	switch e {
+	case BrowserTakeoverBackspace:
+		return true
+	case BrowserTakeoverCancel:
+		return true
+	case BrowserTakeoverClaim:
+		return true
+	case BrowserTakeoverDrag:
+		return true
+	case BrowserTakeoverEnter:
+		return true
+	case BrowserTakeoverFrame:
+		return true
+	case BrowserTakeoverRelease:
+		return true
+	case BrowserTakeoverReturn:
+		return true
+	case BrowserTakeoverScroll:
+		return true
+	case BrowserTakeoverTap:
+		return true
+	case BrowserTakeoverText:
 		return true
 	default:
 		return false
@@ -982,18 +1081,19 @@ func (e DecisionApprovalScope) Valid() bool {
 
 // Defines values for DecisionKind.
 const (
-	DecisionKindAgentChange         DecisionKind = "agent_change"
-	DecisionKindBrowserConnection   DecisionKind = "browser_connection"
-	DecisionKindComputerPermission  DecisionKind = "computer_permission"
-	DecisionKindConnectionAuth      DecisionKind = "connection_auth"
-	DecisionKindConnectorWrite      DecisionKind = "connector_write"
-	DecisionKindProfileSetupApps    DecisionKind = "profile_setup_apps"
-	DecisionKindProfileSetupSources DecisionKind = "profile_setup_sources"
-	DecisionKindProviderKey         DecisionKind = "provider_key"
-	DecisionKindQuestion            DecisionKind = "question"
-	DecisionKindRoomCreation        DecisionKind = "room_creation"
-	DecisionKindRuntimePermission   DecisionKind = "runtime_permission"
-	DecisionKindSearchKey           DecisionKind = "search_key"
+	DecisionKindAgentChange           DecisionKind = "agent_change"
+	DecisionKindBrowserConnection     DecisionKind = "browser_connection"
+	DecisionKindComputerPermission    DecisionKind = "computer_permission"
+	DecisionKindConnectionAuth        DecisionKind = "connection_auth"
+	DecisionKindConnectorWrite        DecisionKind = "connector_write"
+	DecisionKindProfileSetupApps      DecisionKind = "profile_setup_apps"
+	DecisionKindProfileSetupSources   DecisionKind = "profile_setup_sources"
+	DecisionKindProfileSetupWebSearch DecisionKind = "profile_setup_web_search"
+	DecisionKindProviderKey           DecisionKind = "provider_key"
+	DecisionKindQuestion              DecisionKind = "question"
+	DecisionKindRoomCreation          DecisionKind = "room_creation"
+	DecisionKindRuntimePermission     DecisionKind = "runtime_permission"
+	DecisionKindSearchKey             DecisionKind = "search_key"
 )
 
 // Valid indicates whether the value is a known member of the DecisionKind enum.
@@ -1012,6 +1112,8 @@ func (e DecisionKind) Valid() bool {
 	case DecisionKindProfileSetupApps:
 		return true
 	case DecisionKindProfileSetupSources:
+		return true
+	case DecisionKindProfileSetupWebSearch:
 		return true
 	case DecisionKindProviderKey:
 		return true
@@ -4478,6 +4580,60 @@ func (e ReferenceSegmentTargetType) Valid() bool {
 	}
 }
 
+// Defines values for RoomBackgroundTaskActivityPhase.
+const (
+	RoomBackgroundTaskActivityPhaseAwaitingModel     RoomBackgroundTaskActivityPhase = "awaiting_model"
+	RoomBackgroundTaskActivityPhaseComposeCommand    RoomBackgroundTaskActivityPhase = "compose_command"
+	RoomBackgroundTaskActivityPhaseComposeFileChange RoomBackgroundTaskActivityPhase = "compose_file_change"
+	RoomBackgroundTaskActivityPhaseComposeRead       RoomBackgroundTaskActivityPhase = "compose_read"
+	RoomBackgroundTaskActivityPhaseComposeSearch     RoomBackgroundTaskActivityPhase = "compose_search"
+	RoomBackgroundTaskActivityPhaseComposeTool       RoomBackgroundTaskActivityPhase = "compose_tool"
+	RoomBackgroundTaskActivityPhaseContextCompaction RoomBackgroundTaskActivityPhase = "context_compaction"
+	RoomBackgroundTaskActivityPhaseModelRetry        RoomBackgroundTaskActivityPhase = "model_retry"
+	RoomBackgroundTaskActivityPhasePermissionReview  RoomBackgroundTaskActivityPhase = "permission_review"
+	RoomBackgroundTaskActivityPhasePrefillingContext RoomBackgroundTaskActivityPhase = "prefilling_context"
+	RoomBackgroundTaskActivityPhaseResponding        RoomBackgroundTaskActivityPhase = "responding"
+	RoomBackgroundTaskActivityPhaseStopReview        RoomBackgroundTaskActivityPhase = "stop_review"
+	RoomBackgroundTaskActivityPhaseThinking          RoomBackgroundTaskActivityPhase = "thinking"
+	RoomBackgroundTaskActivityPhaseWorking           RoomBackgroundTaskActivityPhase = "working"
+)
+
+// Valid indicates whether the value is a known member of the RoomBackgroundTaskActivityPhase enum.
+func (e RoomBackgroundTaskActivityPhase) Valid() bool {
+	switch e {
+	case RoomBackgroundTaskActivityPhaseAwaitingModel:
+		return true
+	case RoomBackgroundTaskActivityPhaseComposeCommand:
+		return true
+	case RoomBackgroundTaskActivityPhaseComposeFileChange:
+		return true
+	case RoomBackgroundTaskActivityPhaseComposeRead:
+		return true
+	case RoomBackgroundTaskActivityPhaseComposeSearch:
+		return true
+	case RoomBackgroundTaskActivityPhaseComposeTool:
+		return true
+	case RoomBackgroundTaskActivityPhaseContextCompaction:
+		return true
+	case RoomBackgroundTaskActivityPhaseModelRetry:
+		return true
+	case RoomBackgroundTaskActivityPhasePermissionReview:
+		return true
+	case RoomBackgroundTaskActivityPhasePrefillingContext:
+		return true
+	case RoomBackgroundTaskActivityPhaseResponding:
+		return true
+	case RoomBackgroundTaskActivityPhaseStopReview:
+		return true
+	case RoomBackgroundTaskActivityPhaseThinking:
+		return true
+	case RoomBackgroundTaskActivityPhaseWorking:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoomBackgroundTaskCancelResultStatus.
 const (
 	RoomBackgroundTaskCancelResultStatusCanceled   RoomBackgroundTaskCancelResultStatus = "canceled"
@@ -4490,6 +4646,39 @@ func (e RoomBackgroundTaskCancelResultStatus) Valid() bool {
 	case RoomBackgroundTaskCancelResultStatusCanceled:
 		return true
 	case RoomBackgroundTaskCancelResultStatusNotRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoomBackgroundTaskStatus.
+const (
+	RoomBackgroundTaskStatusLoadingLocalModel  RoomBackgroundTaskStatus = "loading_local_model"
+	RoomBackgroundTaskStatusPending            RoomBackgroundTaskStatus = "pending"
+	RoomBackgroundTaskStatusQueued             RoomBackgroundTaskStatus = "queued"
+	RoomBackgroundTaskStatusRunning            RoomBackgroundTaskStatus = "running"
+	RoomBackgroundTaskStatusWaitingBackground  RoomBackgroundTaskStatus = "waiting_background"
+	RoomBackgroundTaskStatusWaitingForApproval RoomBackgroundTaskStatus = "waiting_for_approval"
+	RoomBackgroundTaskStatusYielded            RoomBackgroundTaskStatus = "yielded"
+)
+
+// Valid indicates whether the value is a known member of the RoomBackgroundTaskStatus enum.
+func (e RoomBackgroundTaskStatus) Valid() bool {
+	switch e {
+	case RoomBackgroundTaskStatusLoadingLocalModel:
+		return true
+	case RoomBackgroundTaskStatusPending:
+		return true
+	case RoomBackgroundTaskStatusQueued:
+		return true
+	case RoomBackgroundTaskStatusRunning:
+		return true
+	case RoomBackgroundTaskStatusWaitingBackground:
+		return true
+	case RoomBackgroundTaskStatusWaitingForApproval:
+		return true
+	case RoomBackgroundTaskStatusYielded:
 		return true
 	default:
 		return false
@@ -5049,7 +5238,9 @@ func (e SearchKeyDecisionViewOrigin) Valid() bool {
 const (
 	SearchKeyDecisionViewReasonFreeLimit SearchKeyDecisionViewReason = "free_limit"
 	SearchKeyDecisionViewReasonMissing   SearchKeyDecisionViewReason = "missing"
+	SearchKeyDecisionViewReasonQuotaTip  SearchKeyDecisionViewReason = "quota_tip"
 	SearchKeyDecisionViewReasonRejected  SearchKeyDecisionViewReason = "rejected"
+	SearchKeyDecisionViewReasonSetupTip  SearchKeyDecisionViewReason = "setup_tip"
 )
 
 // Valid indicates whether the value is a known member of the SearchKeyDecisionViewReason enum.
@@ -5059,7 +5250,11 @@ func (e SearchKeyDecisionViewReason) Valid() bool {
 		return true
 	case SearchKeyDecisionViewReasonMissing:
 		return true
+	case SearchKeyDecisionViewReasonQuotaTip:
+		return true
 	case SearchKeyDecisionViewReasonRejected:
+		return true
+	case SearchKeyDecisionViewReasonSetupTip:
 		return true
 	default:
 		return false
@@ -5486,6 +5681,7 @@ func (e VoiceEventKind) Valid() bool {
 // Defines values for VoiceLiveEngine.
 const (
 	VoiceLiveEngineCascaded VoiceLiveEngine = "cascaded"
+	VoiceLiveEngineOpenAI   VoiceLiveEngine = "openai"
 	VoiceLiveEngineXai      VoiceLiveEngine = "xai"
 )
 
@@ -5493,6 +5689,8 @@ const (
 func (e VoiceLiveEngine) Valid() bool {
 	switch e {
 	case VoiceLiveEngineCascaded:
+		return true
+	case VoiceLiveEngineOpenAI:
 		return true
 	case VoiceLiveEngineXai:
 		return true
@@ -5524,6 +5722,7 @@ func (e VoiceMediaPolicyActiveSpeechProvider) Valid() bool {
 
 // Defines values for VoiceProvider.
 const (
+	Openai VoiceProvider = "openai"
 	Soniox VoiceProvider = "soniox"
 	Xai    VoiceProvider = "xai"
 )
@@ -5531,6 +5730,8 @@ const (
 // Valid indicates whether the value is a known member of the VoiceProvider enum.
 func (e VoiceProvider) Valid() bool {
 	switch e {
+	case Openai:
+		return true
 	case Soniox:
 		return true
 	case Xai:
@@ -5549,6 +5750,7 @@ const (
 	VoiceProviderKeyErrorCodeVoiceKeyRejected             VoiceProviderKeyErrorCode = "VOICE_KEY_REJECTED"
 	VoiceProviderKeyErrorCodeVoiceKeyStorageUnavailable   VoiceProviderKeyErrorCode = "VOICE_KEY_STORAGE_UNAVAILABLE"
 	VoiceProviderKeyErrorCodeVoiceMediaOff                VoiceProviderKeyErrorCode = "VOICE_MEDIA_OFF"
+	VoiceProviderKeyErrorCodeVoiceProviderRateLimited     VoiceProviderKeyErrorCode = "VOICE_PROVIDER_RATE_LIMITED"
 	VoiceProviderKeyErrorCodeVoiceProviderUnavailable     VoiceProviderKeyErrorCode = "VOICE_PROVIDER_UNAVAILABLE"
 )
 
@@ -5568,6 +5770,8 @@ func (e VoiceProviderKeyErrorCode) Valid() bool {
 	case VoiceProviderKeyErrorCodeVoiceKeyStorageUnavailable:
 		return true
 	case VoiceProviderKeyErrorCodeVoiceMediaOff:
+		return true
+	case VoiceProviderKeyErrorCodeVoiceProviderRateLimited:
 		return true
 	case VoiceProviderKeyErrorCodeVoiceProviderUnavailable:
 		return true
@@ -6704,10 +6908,10 @@ type AgentRuntimeStoppedStatusChangedEventOutcome string
 
 // AgentRuntimeWorkingStatusChangedEvent defines model for AgentRuntimeWorkingStatusChangedEvent.
 type AgentRuntimeWorkingStatusChangedEvent struct {
-	// QueueAhead Optional count of active or queued runs ahead when status is queued.
+	// QueueAhead Optional 1-indexed position in the model or capacity wait queue when status is queued (0 when admitted).
 	QueueAhead *int32 `json:"queue_ahead,omitempty"`
 
-	// Stage Optional structured stage for queued status (for example loading_local_model while a standby local model loads before the Runtime starts). Clients branch on stage, never title prose.
+	// Stage Optional structured stage for queued status (loading_local_model while a standby local model loads before the Runtime starts, or yielded after a background Task yielded its model slot to higher- priority work and is waiting to resume). Clients branch on stage, never title prose.
 	Stage  *AgentRuntimeWorkingStatusChangedEventStage `json:"stage,omitempty"`
 	Status AgentRuntimeWorkingStatusChangedEventStatus `json:"status"`
 
@@ -6716,7 +6920,7 @@ type AgentRuntimeWorkingStatusChangedEvent struct {
 	Type  string  `json:"type"`
 }
 
-// AgentRuntimeWorkingStatusChangedEventStage Optional structured stage for queued status (for example loading_local_model while a standby local model loads before the Runtime starts). Clients branch on stage, never title prose.
+// AgentRuntimeWorkingStatusChangedEventStage Optional structured stage for queued status (loading_local_model while a standby local model loads before the Runtime starts, or yielded after a background Task yielded its model slot to higher- priority work and is waiting to resume). Clients branch on stage, never title prose.
 type AgentRuntimeWorkingStatusChangedEventStage string
 
 // AgentRuntimeWorkingStatusChangedEventStatus defines model for AgentRuntimeWorkingStatusChangedEvent.Status.
@@ -6990,6 +7194,64 @@ type BrowserPairingStateState string
 
 // BrowserProfile A Chrome profile directory name inside the user's Chrome data directory.
 type BrowserProfile = string
+
+// BrowserTakeover defines model for BrowserTakeover.
+type BrowserTakeover struct {
+	// ExpiresAt UTC timestamp in RFC 3339 format with an explicit offset.
+	ExpiresAt Timestamp `json:"expiresAt"`
+
+	// Id Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	Id   Id                  `json:"id"`
+	Kind BrowserTakeoverKind `json:"kind"`
+
+	// Origin The pinned page's HTTP(S) origin, without path or credentials.
+	Origin string                `json:"origin"`
+	Status BrowserTakeoverStatus `json:"status"`
+
+	// TaskId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	TaskId *Id `json:"taskId,omitempty"`
+}
+
+// BrowserTakeoverKind defines model for BrowserTakeover.Kind.
+type BrowserTakeoverKind string
+
+// BrowserTakeoverStatus defines model for BrowserTakeover.Status.
+type BrowserTakeoverStatus string
+
+// BrowserTakeoverCommand Claim before interacting. All subsequent commands carry the lease on the same paired connection. Input consumes a frame version. Coordinates are fractions of the viewport, with scroll following finger motion. Never queue, persist or replay a command on a missing receipt.
+type BrowserTakeoverCommand struct {
+	Action BrowserTakeoverCommandAction `json:"action"`
+	Lease  *string                      `json:"lease,omitempty"`
+
+	// Text Up to 1024 UTF-8 bytes for a single insertion.
+	Text    *string  `json:"text,omitempty"`
+	ToX     *float64 `json:"toX,omitempty"`
+	ToY     *float64 `json:"toY,omitempty"`
+	Version *int     `json:"version,omitempty"`
+	X       *float64 `json:"x,omitempty"`
+	Y       *float64 `json:"y,omitempty"`
+}
+
+// BrowserTakeoverCommandAction defines model for BrowserTakeoverCommand.Action.
+type BrowserTakeoverCommandAction string
+
+// BrowserTakeoverResult A claim returns a lease. A frame returns a base64 JPEG with dimensions, version and optional focus.
+// Other successful commands return an empty object.
+type BrowserTakeoverResult struct {
+	// Focus An opaque, transient identifier for the focused editable control.
+	// An empty string means no editable control has focus. Older computers omit this field.
+	Focus   *string `json:"focus,omitempty"`
+	Height  *int    `json:"height,omitempty"`
+	Image   *string `json:"image,omitempty"`
+	Lease   *string `json:"lease,omitempty"`
+	Version *int    `json:"version,omitempty"`
+	Width   *int    `json:"width,omitempty"`
+}
+
+// BrowserTakeoverState defines model for BrowserTakeoverState.
+type BrowserTakeoverState struct {
+	Takeover *BrowserTakeover `json:"takeover"`
+}
 
 // ByokEndpointInput A BYOK endpoint address and key, enough to list its models at base_url + path + /models with protocol's key header. The API key is never persisted in TeamHub or Agent Service.
 type ByokEndpointInput struct {
@@ -7317,7 +7579,7 @@ type DecisionAnswer struct {
 	// AttachmentUploadIds Message attachment uploads a profile_setup_sources "done" answer attaches to the Human's message; same rules as message creation.
 	AttachmentUploadIds *[]AttachmentUploadToken `json:"attachment_upload_ids,omitempty"`
 
-	// Backend A backend that takes an API key saved in the product.
+	// Backend A backend that takes an API key saved in the product. you is deprecated and removed; naming it fails with 400 invalid_input.
 	Backend *WebSearchKeyBackend `json:"backend,omitempty"`
 
 	// Comment The reason given with a denial, or a note with a question's answers.
@@ -7326,7 +7588,7 @@ type DecisionAnswer struct {
 	// ConnectionId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	ConnectionId *Id `json:"connection_id,omitempty"`
 
-	// Decision approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps; done or skipped for profile_setup_sources.
+	// Decision approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps and profile_setup_web_search; done or skipped for profile_setup_sources.
 	Decision DecisionAnswerDecision `json:"decision"`
 
 	// Links Absolute http(s) URLs a profile_setup_sources "done" answer shares; trimmed and deduplicated by TeamHub.
@@ -7336,7 +7598,7 @@ type DecisionAnswer struct {
 	Remember *bool `json:"remember,omitempty"`
 }
 
-// DecisionAnswerDecision approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps; done or skipped for profile_setup_sources.
+// DecisionAnswerDecision approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps and profile_setup_web_search; done or skipped for profile_setup_sources.
 type DecisionAnswerDecision string
 
 // DecisionAnswerValue A radio or checkbox answer names option ids. Any other value is the Human's own written answer, which every option question accepts, so a checkbox answer holds up to 20 options and one written answer.
@@ -7353,7 +7615,7 @@ type DecisionAnswerValue1 = []string
 // DecisionApprovalScope Scope of a runtime_permission approval: once (single retry), task (for the current Context lifetime), or always (persistent per-app grant on the Local Computer).
 type DecisionApprovalScope string
 
-// DecisionKind profile_setup_apps and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
+// DecisionKind profile_setup_apps, profile_setup_web_search, and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
 type DecisionKind string
 
 // DecisionQuestion defines model for DecisionQuestion.
@@ -7397,7 +7659,7 @@ type DecisionRequest struct {
 // DecisionRequestDecision defines model for DecisionRequest.Decision.
 type DecisionRequestDecision string
 
-// DecisionRequestedMessageCard A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; both AnotherMe setup kinds use profile_setup.
+// DecisionRequestedMessageCard A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; all AnotherMe setup kinds use profile_setup.
 type DecisionRequestedMessageCard struct {
 	// AgentChange The view of an agent_change decision: an Agent asked to create an Agent or to change an Agent's name, description, or prompt, which requires the Sponsor to approve it.
 	AgentChange *AgentChangeDecisionView `json:"agent_change,omitempty"`
@@ -7432,13 +7694,13 @@ type DecisionRequestedMessageCard struct {
 	ExpiresAt *Timestamp `json:"expires_at,omitempty"`
 	Intent    string     `json:"intent"`
 
-	// Kind profile_setup_apps and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
+	// Kind profile_setup_apps, profile_setup_web_search, and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
 	Kind DecisionKind `json:"kind"`
 
 	// Outcome What the run returned or why it did not run, after it finished.
 	Outcome *string `json:"outcome,omitempty"`
 
-	// ProfileSetup The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_sources card has no fields.
+	// ProfileSetup The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_web_search card lists the recommended web search backends; a profile_setup_sources card has no fields.
 	ProfileSetup *ProfileSetupDecisionView `json:"profile_setup,omitempty"`
 
 	// ProviderKey The view of a provider_key decision: the deployment has no Composio API key, which every Connected App needs. app_key names the app the Agent wanted, when its command said. Saving a key answers it configured.
@@ -7456,7 +7718,7 @@ type DecisionRequestedMessageCard struct {
 	// RuntimePermission The view of a runtime_permission decision: a tool call that needs the sponsor's approval. title is built by rules from the call and host evidence, never by the judge model; tool and input are the full call.
 	RuntimePermission *RuntimePermissionDecisionView `json:"runtime_permission,omitempty"`
 
-	// SearchKey The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing), the provider refused the saved one (rejected), or the keyless You.com searches are used up (free_limit). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend.
+	// SearchKey The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing) or the provider refused the saved one (rejected) for blocking key requests; setup_tip or quota_tip for non-blocking tip cards (free_limit is deprecated and kept for historical cards). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend.
 	SearchKey *SearchKeyDecisionView `json:"search_key,omitempty"`
 
 	// Status For connector_write and agent_change, approved and executing mean TeamHub is running the approved request, and unknown means a run stopped midway and may have taken effect; TeamHub does not run it again. A question or AnotherMe setup card ends answered. An approved runtime_permission lets the Agent retry that one call until expires_at, and ends consumed once it does. An approved connection_auth is authorizing until the OAuth it started completes (succeeded), fails, or expires. A provider_key ends answered when someone saves a Composio key, denied when its Human declines. A browser_connection ends answered when its owner connects or skips to the built-in browser, denied when they decline. A room_creation ends succeeded with its Room created, or denied. A computer_permission ends answered once every permission it asks for is granted, denied when its owner declines. A search_key ends answered when someone saves any web search key, denied when its Human declines.
@@ -7998,6 +8260,13 @@ type DocumentHistoryTrigger string
 // DocumentLinkScopeV2 defines model for DocumentLinkScopeV2.
 type DocumentLinkScopeV2 string
 
+// DocumentMarkdownReplaceRequest defines model for DocumentMarkdownReplaceRequest.
+type DocumentMarkdownReplaceRequest struct {
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
+	Markdown          string     `json:"markdown"`
+	Title             *string    `json:"title,omitempty"`
+}
+
 // DocumentMetadataUpdateRequest defines model for DocumentMetadataUpdateRequest.
 type DocumentMetadataUpdateRequest struct {
 	Title string `json:"title"`
@@ -8074,7 +8343,7 @@ type DocumentPreviewSession struct {
 	// ExpiresAt UTC timestamp in RFC 3339 format with an explicit offset.
 	ExpiresAt Timestamp `json:"expires_at"`
 
-	// PreviewUrl Service-signed short-lived capability URL. Its path begins with /v0/document-previews/ and the bearer capability is returned only in this URL; clients must not construct it. The entry serves the selected Document Version; relative paths resolve at request time against the entry's current parent folder and serve each Document's current Version. It cannot be revoked before expires_at, except by the caller losing read access to the previewed Document.
+	// PreviewUrl Service-signed capability URL. Its path begins with /v0/document-previews/ and the bearer capability is returned only in this URL; clients must not construct it. The entry serves the selected Document Version; relative paths resolve at request time against the entry's current parent folder and serve each Document's current Version. It is bound to the issuing login session and stops working when it expires, when that session ends or is revoked, or when the caller loses read access to the previewed Document.
 	PreviewUrl string `json:"preview_url"`
 }
 
@@ -10077,7 +10346,7 @@ type Message struct {
 	Attachments []MessageAttachment `json:"attachments"`
 	Author      ActorRef            `json:"author"`
 
-	// Card A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; both AnotherMe setup kinds use profile_setup.
+	// Card A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; all AnotherMe setup kinds use profile_setup.
 	Card *DecisionRequestedMessageCard `json:"card,omitempty"`
 
 	// CardContextMessageId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
@@ -10919,13 +11188,16 @@ type PocketNoteUpdateRequest struct {
 	Text PocketNoteText `json:"text"`
 }
 
-// ProfileSetupDecisionView The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_sources card has no fields.
+// ProfileSetupDecisionView The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_web_search card lists the recommended web search backends; a profile_setup_sources card has no fields.
 type ProfileSetupDecisionView struct {
 	// Apps Connected App keys a profile_setup_apps card offers first.
 	Apps *[]string `json:"apps,omitempty"`
 
 	// MoreApps Connected App keys a profile_setup_apps card offers behind "more".
 	MoreApps *[]string `json:"more_apps,omitempty"`
+
+	// WebSearchBackends Recommended web search providers a profile_setup_web_search card offers.
+	WebSearchBackends *[]WebSearchKeyBackend `json:"web_search_backends,omitempty"`
 }
 
 // ProviderKeyDecisionView The view of a provider_key decision: the deployment has no Composio API key, which every Connected App needs. app_key names the app the Agent wanted, when its command said. Saving a key answers it configured.
@@ -10998,15 +11270,33 @@ type Room struct {
 
 // RoomBackgroundTask defines model for RoomBackgroundTask.
 type RoomBackgroundTask struct {
-	CreatedAt time.Time `json:"created_at"`
+	// ActiveRunId Optional ID of the primary active Local Run whose state this summary reflects.
+	ActiveRunId *string `json:"active_run_id,omitempty"`
+
+	// ActivityKind Runtime-neutral kind of an activity. Each Runtime adapter classifies its own tools; a single shell command gets the kind its program shows. Clients present an activity by kind, not by tool name.
+	ActivityKind *AgentRuntimeActivityKind `json:"activity_kind,omitempty"`
+
+	// ActivityPhase Structured live execution phase when a background Task is running.
+	ActivityPhase *RoomBackgroundTaskActivityPhase `json:"activity_phase,omitempty"`
+	CreatedAt     time.Time                        `json:"created_at"`
+	EventOrdinal  *AgentRuntimeInt64               `json:"event_ordinal,omitempty"`
 
 	// Id Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	Id Id `json:"id"`
 
+	// QueueAhead Optional 1-indexed position in the model or capacity wait queue when status is queued or yielded (0 when admitted).
+	QueueAhead *int32 `json:"queue_ahead,omitempty"`
+
 	// Requirement What the Room's Meta asked its AlterEgo to do.
 	Requirement string `json:"requirement"`
-	Title       string `json:"title"`
+
+	// Status Real-time scheduling or execution state of a background Task. pending means the Task has not been claimed or started yet. queued means the Task is waiting in a model or execution queue. loading_local_model means the Task is waiting for its standby local model to load. yielded means the Task yielded its model slot to higher-priority work and is waiting to resume. waiting_for_approval means the Task is paused waiting for a Human decision card. waiting_background means the Task is waiting for an open background tool. running means the Task is actively executing.
+	Status *RoomBackgroundTaskStatus `json:"status,omitempty"`
+	Title  string                    `json:"title"`
 }
+
+// RoomBackgroundTaskActivityPhase Structured live execution phase when a background Task is running.
+type RoomBackgroundTaskActivityPhase string
 
 // RoomBackgroundTaskCancelResult defines model for RoomBackgroundTaskCancelResult.
 type RoomBackgroundTaskCancelResult struct {
@@ -11023,6 +11313,9 @@ type RoomBackgroundTaskList struct {
 	// Items Oldest first. Waiting for an approval counts as running; a Task leaves the list once it is idle, failed or canceled.
 	Items []RoomBackgroundTask `json:"items"`
 }
+
+// RoomBackgroundTaskStatus Real-time scheduling or execution state of a background Task. pending means the Task has not been claimed or started yet. queued means the Task is waiting in a model or execution queue. loading_local_model means the Task is waiting for its standby local model to load. yielded means the Task yielded its model slot to higher-priority work and is waiting to resume. waiting_for_approval means the Task is paused waiting for a Human decision card. waiting_background means the Task is waiting for an open background tool. running means the Task is actively executing.
+type RoomBackgroundTaskStatus string
 
 // RoomChannel External messaging channel bridged to this Room.
 type RoomChannel string
@@ -11724,18 +12017,20 @@ type SaveWebSearchKeyRequest struct {
 	DecisionId *string `json:"decision_id,omitempty"`
 }
 
-// SearchKeyDecisionView The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing), the provider refused the saved one (rejected), or the keyless You.com searches are used up (free_limit). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend.
+// SearchKeyDecisionView The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing) or the provider refused the saved one (rejected) for blocking key requests; setup_tip or quota_tip for non-blocking tip cards (free_limit is deprecated and kept for historical cards). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend.
 type SearchKeyDecisionView struct {
-	// Backend A backend that takes an API key saved in the product.
+	// Backend A backend that takes an API key saved in the product. you is deprecated and removed; naming it fails with 400 invalid_input.
 	Backend WebSearchKeyBackend         `json:"backend"`
 	Origin  SearchKeyDecisionViewOrigin `json:"origin"`
-	Reason  SearchKeyDecisionViewReason `json:"reason"`
+
+	// Reason missing or rejected for a blocking key request; setup_tip (no key configured) or quota_tip (API quota exhausted) for a non-blocking tip card (at most once per Human every 24 hours, never wakes an Agent); free_limit is deprecated and kept for historical cards.
+	Reason SearchKeyDecisionViewReason `json:"reason"`
 }
 
 // SearchKeyDecisionViewOrigin defines model for SearchKeyDecisionView.Origin.
 type SearchKeyDecisionViewOrigin string
 
-// SearchKeyDecisionViewReason defines model for SearchKeyDecisionView.Reason.
+// SearchKeyDecisionViewReason missing or rejected for a blocking key request; setup_tip (no key configured) or quota_tip (API quota exhausted) for a non-blocking tip card (at most once per Human every 24 hours, never wakes an Agent); free_limit is deprecated and kept for historical cards.
 type SearchKeyDecisionViewReason string
 
 // SendMailCanvasRequest defines model for SendMailCanvasRequest.
@@ -11783,7 +12078,7 @@ type SetExternalConnectionAutoRemindersRequest struct {
 
 // SetWebSearchDefaultRequest defines model for SetWebSearchDefaultRequest.
 type SetWebSearchDefaultRequest struct {
-	// Backend A backend that runs searches.
+	// Backend A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 	Backend WebSearchSearchBackend `json:"backend"`
 }
 
@@ -12325,6 +12620,12 @@ type UpdateVoiceSettingsRequest struct {
 	UseGpu            *bool            `json:"use_gpu,omitempty"`
 }
 
+// UpdateWebSearchSettingsRequest defines model for UpdateWebSearchSettingsRequest.
+type UpdateWebSearchSettingsRequest struct {
+	// AllowProviderOpen Whether automatic fallback during default web open may hand public web pages that cannot be read locally to a connected search provider (Firecrawl, Tavily, or Exa). Explicit provider web/open calls name a backend directly.
+	AllowProviderOpen bool `json:"allow_provider_open"`
+}
+
 // UrlPreviewFraming defines model for UrlPreviewFraming.
 type UrlPreviewFraming struct {
 	// Framing refused: the final response forbids framing by another site (X-Frame-Options DENY or SAMEORIGIN, or a CSP frame-ancestors that allows no page of the Linger page's scheme), so the panel offers a new tab instead of a frame. allowed: it does not. unknown: TeamHub did not read the page, because it was unreachable, slow or redirected too often, TeamHub was busy with other probes, or it is on a non-public address or a port other than 80 and 443, which TeamHub never requests; the panel frames it and lets the browser decide.
@@ -12502,7 +12803,7 @@ type VoiceEventPage struct {
 	NextCursor string       `json:"next_cursor"`
 }
 
-// VoiceLiveEngine Live voice backend engine; xai uses native xAI Realtime and cascaded uses streaming ASR + low-reasoning LLM + streaming TTS.
+// VoiceLiveEngine Cloud Live uses xAI Realtime or GPT-Live. The cascaded engine uses streaming ASR, an LLM and streaming TTS.
 type VoiceLiveEngine string
 
 // VoiceLiveTurnMarker Marks a Human Message as a turn the caller's own active chat_live VoiceSession answers. TeamHub records it once for that turn. A turn the live model handed to a live task (start_task or reply_to_task) is routed to Room Agents as usual; any other turn does not wake them. The marker never grants authority.
@@ -12528,7 +12829,7 @@ type VoiceMediaPolicy struct {
 	// LiveEnabled Whether this tenant may enter live voice mode.
 	LiveEnabled *bool `json:"live_enabled,omitempty"`
 
-	// LiveSupported Whether the xAI live voice provider is configured and permitted by the caller's voice source choice; Live does not need Soniox.
+	// LiveSupported Whether a cloud Live provider is configured and permitted by the caller's voice source choice. Live does not need Soniox.
 	LiveSupported *bool `json:"live_supported,omitempty"`
 
 	// LocalSpeechAvailable At least one owned online Local Computer reports local speech support.
@@ -12539,6 +12840,7 @@ type VoiceMediaPolicy struct {
 
 	// LocalSpeechReady The selected or default owned online Local Computer has a downloaded local speech model ready for transcription.
 	LocalSpeechReady *bool                   `json:"local_speech_ready,omitempty"`
+	OpenaiKey        *VoiceProviderKeyStatus `json:"openai_key,omitempty"`
 	SonioxKey        *VoiceProviderKeyStatus `json:"soniox_key,omitempty"`
 	SpeechProvider   *VoiceSpeechProvider    `json:"speech_provider,omitempty"`
 
@@ -12558,7 +12860,7 @@ type VoiceProvider string
 
 // VoiceProviderKeyError The common error body with error.code narrowed to VoiceProviderKeyErrorCode.
 type VoiceProviderKeyError struct {
-	// Code error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
+	// Code error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 429: VOICE_PROVIDER_RATE_LIMITED (retry later). 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
 	Code    VoiceProviderKeyErrorCode `json:"code"`
 	Details *[]ErrorDetail            `json:"details,omitempty"`
 
@@ -12568,7 +12870,7 @@ type VoiceProviderKeyError struct {
 	Retryable *bool  `json:"retryable,omitempty"`
 }
 
-// VoiceProviderKeyErrorCode error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
+// VoiceProviderKeyErrorCode error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 429: VOICE_PROVIDER_RATE_LIMITED (retry later). 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
 type VoiceProviderKeyErrorCode string
 
 // VoiceProviderKeyErrorResponse defines model for VoiceProviderKeyErrorResponse.
@@ -12645,7 +12947,7 @@ type VoiceSessionCreateRequest struct {
 	// Client The client that publishes the microphone. A mobile Live session has no page, so the live voice offers no page tools.
 	Client *VoiceSessionClient `json:"client,omitempty"`
 
-	// LiveEngine Live voice backend engine; xai uses native xAI Realtime and cascaded uses streaming ASR + low-reasoning LLM + streaming TTS.
+	// LiveEngine Cloud Live uses xAI Realtime or GPT-Live. The cascaded engine uses streaming ASR, an LLM and streaming TTS.
 	LiveEngine *VoiceLiveEngine    `json:"live_engine,omitempty"`
 	Purpose    VoiceSessionPurpose `json:"purpose"`
 }
@@ -12841,6 +13143,8 @@ type WeChatBotOwnerResponse struct {
 
 // WeChatBotProposal A suggestion for the owner to review in the bound Direct Room. Never a grant.
 type WeChatBotProposal struct {
+	// Flexible Only an explicit owner confirmation can allow manual dispatch and schedule changes. Missing means scheduled only.
+	Flexible  *bool                 `json:"flexible,omitempty"`
 	Mode      WeChatBotProposalMode `json:"mode"`
 	Names     *[]string             `json:"names,omitempty"`
 	RoutineId *string               `json:"routine_id,omitempty"`
@@ -12861,7 +13165,7 @@ type WeChatBotWakePolicy struct {
 	Groups         map[string]WeChatBotGroupPolicy `json:"groups"`
 }
 
-// WebSearchBackend One backend with the static text a client shows for it and its live state. status is ready when a call would run now: DuckDuckGo and direct always, You.com also without a key, the others with a key that is not rejected.
+// WebSearchBackend One backend with the static text a client shows for it and its live state. status is ready when a call would run now: direct always, and the keyed search backends (tavily, brave, firecrawl, exa) with a saved key that is not rejected.
 type WebSearchBackend struct {
 	Commands []WebSearchCommand `json:"commands"`
 
@@ -12874,7 +13178,7 @@ type WebSearchBackend struct {
 	// FreeTier The provider's free allowance, for display.
 	FreeTier *string `json:"free_tier,omitempty"`
 
-	// Id A web search backend. duckduckgo searches without a key. direct opens pages only and is fetched by the Agent CLI on the Agent's computer; TeamHub never fetches a page itself.
+	// Id A web search backend. tavily, brave, firecrawl and exa take an API key saved in the product; direct opens pages on the Agent's computer. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 	Id       WebSearchBackendId       `json:"id"`
 	KeyState WebSearchBackendKeyState `json:"key_state"`
 
@@ -12898,7 +13202,7 @@ type WebSearchBackend struct {
 	Quota  *WebSearchQuota        `json:"quota,omitempty"`
 	Status WebSearchBackendStatus `json:"status"`
 
-	// Tier How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: without a key, on a free service with limits that TeamHub does not count (DuckDuckGo, and You.com without a key); none: direct, which needs no account.
+	// Tier How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: retained in the enum for backward compatibility with older clients; none: direct, which needs no account.
 	Tier WebSearchBackendTier `json:"tier"`
 
 	// TierText A short display line for the tier, set for free.
@@ -12911,25 +13215,27 @@ type WebSearchBackendKeyState string
 // WebSearchBackendStatus defines model for WebSearchBackend.Status.
 type WebSearchBackendStatus string
 
-// WebSearchBackendTier How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: without a key, on a free service with limits that TeamHub does not count (DuckDuckGo, and You.com without a key); none: direct, which needs no account.
+// WebSearchBackendTier How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: retained in the enum for backward compatibility with older clients; none: direct, which needs no account.
 type WebSearchBackendTier string
 
-// WebSearchBackendId A web search backend. duckduckgo searches without a key. direct opens pages only and is fetched by the Agent CLI on the Agent's computer; TeamHub never fetches a page itself.
+// WebSearchBackendId A web search backend. tavily, brave, firecrawl and exa take an API key saved in the product; direct opens pages on the Agent's computer. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 type WebSearchBackendId string
 
-// WebSearchBackendList Every backend in TeamHub's default order. default_search is the backend a search without one uses now: the default a Human saved (chosen_default_search) even when its key stopped working, else the first backend with a usable key in that order, else duckduckgo.
+// WebSearchBackendList Every active backend in TeamHub's default order. default_search is the backend a search without one uses now: the default a Human saved (chosen_default_search) when usable, else the first backend with a usable key in order (tavily, brave, firecrawl, exa). Absent when no usable key is saved.
 type WebSearchBackendList struct {
-	Backends []WebSearchBackend `json:"backends"`
+	// AllowProviderOpen When true, automatic fallback during default web open may send public web pages that cannot be read locally to a connected provider extractor (Firecrawl, Tavily, or Exa). Explicit provider calls to POST /api/agent/v1/web/open specify a backend directly. Private and intranet addresses are never sent. Defaults to false.
+	AllowProviderOpen *bool              `json:"allow_provider_open,omitempty"`
+	Backends          []WebSearchBackend `json:"backends"`
 
 	// CanSaveKeys False when the deployment has no TEAMHUB_SECRET_ENCRYPTION_KEY to seal keys with.
 	CanSaveKeys bool `json:"can_save_keys"`
 
-	// ChosenDefaultSearch A backend that runs searches.
+	// ChosenDefaultSearch A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 	ChosenDefaultSearch *WebSearchSearchBackend `json:"chosen_default_search,omitempty"`
 	DefaultOpen         string                  `json:"default_open"`
 
-	// DefaultSearch A backend that runs searches.
-	DefaultSearch WebSearchSearchBackend `json:"default_search"`
+	// DefaultSearch A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
+	DefaultSearch *WebSearchSearchBackend `json:"default_search,omitempty"`
 }
 
 // WebSearchCommand defines model for WebSearchCommand.
@@ -12937,17 +13243,17 @@ type WebSearchCommand string
 
 // WebSearchDefault defines model for WebSearchDefault.
 type WebSearchDefault struct {
-	// ChosenDefaultSearch A backend that runs searches.
+	// ChosenDefaultSearch A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 	ChosenDefaultSearch *WebSearchSearchBackend `json:"chosen_default_search,omitempty"`
 
-	// DefaultSearch A backend that runs searches.
-	DefaultSearch WebSearchSearchBackend `json:"default_search"`
+	// DefaultSearch A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
+	DefaultSearch *WebSearchSearchBackend `json:"default_search,omitempty"`
 }
 
 // WebSearchFilter defines model for WebSearchFilter.
 type WebSearchFilter string
 
-// WebSearchKeyBackend A backend that takes an API key saved in the product.
+// WebSearchKeyBackend A backend that takes an API key saved in the product. you is deprecated and removed; naming it fails with 400 invalid_input.
 type WebSearchKeyBackend string
 
 // WebSearchQuota What is left on the backend's account. from says where the numbers came from: provider is the provider's official usage endpoint read for this response; last_response is the rate-limit headers of the last call (Brave), as of observed_at; unavailable carries no numbers and reason says why.
@@ -12961,7 +13267,7 @@ type WebSearchQuota struct {
 	ObservedAt *Timestamp `json:"observed_at,omitempty"`
 	Plan       *string    `json:"plan,omitempty"`
 
-	// Reason no_key: no key is saved; not_reported: there is no usage endpoint to read (keyless You.com, DuckDuckGo, Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
+	// Reason no_key: no key is saved; not_reported: there is no usage endpoint to read (Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
 	Reason    *WebSearchQuotaReason `json:"reason,omitempty"`
 	Remaining *float32              `json:"remaining,omitempty"`
 
@@ -12973,14 +13279,19 @@ type WebSearchQuota struct {
 // WebSearchQuotaFrom defines model for WebSearchQuota.From.
 type WebSearchQuotaFrom string
 
-// WebSearchQuotaReason no_key: no key is saved; not_reported: there is no usage endpoint to read (keyless You.com, DuckDuckGo, Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
+// WebSearchQuotaReason no_key: no key is saved; not_reported: there is no usage endpoint to read (Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
 type WebSearchQuotaReason string
 
 // WebSearchQuotaUnit defines model for WebSearchQuota.Unit.
 type WebSearchQuotaUnit string
 
-// WebSearchSearchBackend A backend that runs searches.
+// WebSearchSearchBackend A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
 type WebSearchSearchBackend string
+
+// WebSearchSettings defines model for WebSearchSettings.
+type WebSearchSettings struct {
+	AllowProviderOpen bool `json:"allow_provider_open"`
+}
 
 // WorkItem defines model for WorkItem.
 type WorkItem struct {
@@ -13443,6 +13754,9 @@ type UploadDocumentVersionParams struct {
 type StreamEventsParams struct {
 	// Room Room cursor roomId:room_seq, the highest room_seq the client applied.
 	Room *[]string `form:"room,omitempty" json:"room,omitempty"`
+
+	// RoomResync When true, a cursor Room farther behind the committed watermark than the server replay cap skips historical room.event replay, advances the stream cursor to the watermark, and emits room.resync instead. Omit or pass false for legacy full replay.
+	RoomResync *bool `form:"room_resync,omitempty" json:"room_resync,omitempty"`
 }
 
 // ListGitHubRepositoriesParams defines parameters for ListGitHubRepositories.
@@ -13488,6 +13802,12 @@ type SearchLibraryDocumentsParams struct {
 	TenantId *Id     `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
 	Cursor   *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit    *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ControlBrowserTakeoverParams defines parameters for ControlBrowserTakeover.
+type ControlBrowserTakeoverParams struct {
+	// IdempotencyKey Reusing the same key with the same canonical request returns the original result. Reusing it with different input returns 409 IDEMPOTENCY_KEY_REUSED.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ListRoomDocumentsParams defines parameters for ListRoomDocuments.
@@ -13871,6 +14191,9 @@ type DuplicateDocumentJSONRequestBody = DocumentDuplicateRequest
 // SendMailCanvasJSONRequestBody defines body for SendMailCanvas for application/json ContentType.
 type SendMailCanvasJSONRequestBody = SendMailCanvasRequest
 
+// ReplaceDocumentMarkdownJSONRequestBody defines body for ReplaceDocumentMarkdown for application/json ContentType.
+type ReplaceDocumentMarkdownJSONRequestBody = DocumentMarkdownReplaceRequest
+
 // RemoveDocumentFromRoomJSONRequestBody defines body for RemoveDocumentFromRoom for application/json ContentType.
 type RemoveDocumentFromRoomJSONRequestBody = DocumentRoomBindingRemoveRequest
 
@@ -13927,6 +14250,9 @@ type UpdateMobileRelayNodeJSONRequestBody = UpdateMobileRelayNodeRequest
 
 // UpdateRoomJSONRequestBody defines body for UpdateRoom for application/json ContentType.
 type UpdateRoomJSONRequestBody = RoomUpdateRequest
+
+// ControlBrowserTakeoverJSONRequestBody defines body for ControlBrowserTakeover for application/json ContentType.
+type ControlBrowserTakeoverJSONRequestBody = BrowserTakeoverCommand
 
 // CreateRoomDocumentJSONRequestBody defines body for CreateRoomDocument for application/json ContentType.
 type CreateRoomDocumentJSONRequestBody = ContextDocumentCreateRequest
@@ -14101,6 +14427,9 @@ type SaveWebSearchKeyJSONRequestBody = SaveWebSearchKeyRequest
 
 // SetWebSearchDefaultJSONRequestBody defines body for SetWebSearchDefault for application/json ContentType.
 type SetWebSearchDefaultJSONRequestBody = SetWebSearchDefaultRequest
+
+// UpdateWebSearchSettingsJSONRequestBody defines body for UpdateWebSearchSettings for application/json ContentType.
+type UpdateWebSearchSettingsJSONRequestBody = UpdateWebSearchSettingsRequest
 
 // ManageWeChatBotJSONRequestBody defines body for ManageWeChatBot for application/json ContentType.
 type ManageWeChatBotJSONRequestBody = WeChatBotOwnerRequest

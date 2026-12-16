@@ -57,16 +57,6 @@ func (s *Service) fireOccurrence(ctx context.Context, reminderID string, dueAt t
 			return ScheduleResult{}, false, tx.Commit(ctx)
 		}
 	}
-	// Skip overlapping fires while the previous wake or Agent Run is still unfinished.
-	occurrenceState, err := queries.GetRoutineLatestOccurrenceState(ctx, store.GetRoutineLatestOccurrenceStateParams{
-		RoomID: record.RoomID, RoutineID: record.ID,
-	})
-	if err != nil {
-		return ScheduleResult{}, false, err
-	}
-	if isPreviousOccurrenceUnfinished(occurrenceState, now) {
-		return ScheduleResult{}, false, tx.Commit(ctx)
-	}
 	handled, err := enqueueWeChatOccurrence(ctx, queries, record, dueAt, now)
 	if err != nil {
 		return ScheduleResult{}, false, err
@@ -77,6 +67,17 @@ func (s *Service) fireOccurrence(ctx context.Context, reminderID string, dueAt t
 	if handled {
 		seq, err = appendFired(ctx, queries, record)
 	} else {
+		// A channel dispatch has its own queue. Only ordinary wakes should
+		// be skipped when an earlier conversation is still running.
+		occurrenceState, lookupErr := queries.GetRoutineLatestOccurrenceState(ctx, store.GetRoutineLatestOccurrenceStateParams{
+			RoomID: record.RoomID, RoutineID: record.ID,
+		})
+		if lookupErr != nil {
+			return ScheduleResult{}, false, lookupErr
+		}
+		if isPreviousOccurrenceUnfinished(occurrenceState, now) {
+			return ScheduleResult{}, false, tx.Commit(ctx)
+		}
 		seq, messageID, dropped, err = deliverReminder(ctx, tx, queries, record, true)
 	}
 	if err != nil {
@@ -139,7 +140,7 @@ func advanceOccurrenceTx(ctx context.Context, tx pgx.Tx, queries *store.Queries,
 		})
 		return time.Time{}, err
 	}
-	next, err := nextOccurrenceAt(cadenceFromRecord(record), dueAt, now)
+	next, err := nextReminderOccurrence(ctx, queries, record, dueAt, now)
 	if err != nil {
 		return time.Time{}, err
 	}

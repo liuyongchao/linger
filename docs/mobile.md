@@ -73,6 +73,16 @@ Decision records: `docs/adr/0001`, `docs/adr/0003`, `docs/adr/0004`, and
 The Gateway accepts at most 10 pairing hellos per minute, independently of
 password login.
 
+For a dedicated App Store or Google Play review demo computer, setting all three
+of `TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN` (32 random bytes in unpadded base64url),
+`TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL`, and
+`TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT` (RFC 3339 deadline) enables a
+time-bounded, reusable, auto-approving invite for that Account only. Opening
+Settings › Phones › Pair a phone as that Account returns a pairing QR code and
+link carrying that token and deadline; phones that pair with it before the
+deadline receive `{"type":"welcome",...}` immediately without desktop approval.
+When unset or expired, TeamHub uses only standard 10-minute single-use invites.
+
 ## Session protocol
 
 - Handshake: `Noise_XK_25519_ChaChaPoly_SHA256`. The phone is the initiator
@@ -157,6 +167,18 @@ A paired phone can disconnect a work account through
 `POST /v0/external-connections/:id/disconnects`. This stops access to the
 same Connection on the computer.
 
+The allowlist also covers the phone's single-user editing and workspace parity
+workflows: Mail Canvas confirmation and decline (`GET`/`POST`
+`/v0/documents/{documentId}/mail`, `/mail/decline`), single-user native Markdown
+editing (`PUT /v0/documents/{documentId}/markdown`), file version uploads and
+title updates (`POST /v0/documents/{documentId}/versions`, `PATCH` document and
+draft title), Routines creation/deletion/manual runs, Feishu Mail setup checks
+and mail auto-reminders, Library document search, chat reactions, threads,
+forwarding and unconfirmed-input redelivery, Room management (rename, member
+removal, participation, Room Documents, `team-md`, tenant actors), meeting
+follow-up Q&A/deletion/transcript retry, and Personal Profile reading and
+editing (`GET /v0/tenants/{tenantId}/personal-profile`, `POST .../revisions`).
+
 A phone answers every decision card kind. Two can only be declined there,
 because what they ask happens on the computer itself: `browser_connection`
 (connecting that computer's Chrome) and `computer_permission` (granting a
@@ -166,6 +188,10 @@ When `WEB_PUBLIC_ORIGIN` is a loopback address, TeamHub omits `callback_url`
 for phone sessions so Composio renders its own completion page instead of
 redirecting the phone to an unreachable `localhost` URL; TeamHub's own checks
 of the pending Connection finish the card once the phone closes the browser.
+When an already-granted Connection becomes active again (or a Human grants an
+active Connection to the requesting Agent), TeamHub also settles pending
+`connection_auth` decisions automatically while keeping the consent boundary for
+ungranted Agents.
 
 One operation narrows further for a phone. `POST /v0/mobile/relays` refuses a host that is, or resolves to, a
 loopback, private or link-local address with 403
@@ -173,6 +199,91 @@ loopback, private or link-local address with 403
 must name the Push Service the computer trusts,
 `TEAMHUB_MOBILE_PUSH_SERVICE_URL` (by default `https://relay.heylinger.com`),
 or it answers 400 `PUSH_SERVICE_NOT_ALLOWED`.
+
+### Browser takeover
+
+A paired phone can control a waiting task tab on a Mac running both TeamHub
+and the Computer Daemon. This feature is off by default. Set
+`LINGER_BROWSER_TAKEOVER_SOCKET` to the same absolute Unix socket path in both
+processes. The socket (0600) and its parent directory (0700) must belong to
+the current user. Supply an independent random `LINGER_BROWSER_TAKEOVER_SECRET`
+of at least 32 bytes to both processes. Keep it out of the phone and Agent
+environment.
+
+The phone polls `GET /v0/rooms/{roomId}/browser-takeover` inside its Noise
+session. The response has a nullable `takeover` with the opaque request ID,
+origin, reason, expiry, status and optional Task ID. The Computer owner must
+be an active member and participate in the Room. A Thread checks the
+parent Room membership and retains the Thread as the destination. A Task
+accepts its work Room or its origin Room. The owner must also be an active
+participant in the work Room in either case. The query
+excludes cancelled, retired and finished Runs. The request is transient and
+does not create a Message or persistent Decision.
+
+The Mobile Gateway keeps one authenticated long poll on the private socket,
+even without a job queue. `GET /browser-takeover/wait` includes the previous
+opaque request ID in `X-Previous-Takeover` when available. A new or released
+request wakes the listener immediately. After one minute it receives a
+fresh snapshot even without a change. A delivery deadline can interrupt
+the wait. `GET /browser-takeover/pending` returns the pending request and
+Run IDs or an empty object without waiting. Older Daemons support only
+this snapshot. Before each send, TeamHub
+verifies that the same request is pending and that this phone can assist
+the active Run. A late push grant can still receive the alert. The decision
+preference covers approvals and web verification. Unless the phone opts
+into alerts while active, a recent visit from that phone defers delivery
+while it keeps viewing the chat. A desktop left open can defer the alert
+for at most 30 seconds.
+
+The Gateway tracks delivery per phone and request in memory. Leaving and
+reopening the same request does not alert again. Explicit failures and dial
+failures retry with backoff while pending. An unknown delivery is not replayed.
+A Gateway restart loses this record. A Relay that rejects `verification` with
+400 receives the generic `decision` kind with the same handle instead.
+The handle names the Host ID, the original chat Room ID (the work Room when
+no origin exists), and a fresh random event ID prefixed with `verification_`.
+No request ID, Run ID or website information leaves the computer in the alert.
+Tapping opens the Room and reads the live request. It never claims the page.
+The phone clears matching verification alerts on hand-back, cancellation
+or a successful Room check that finds no outstanding request.
+
+`POST /v0/rooms/{roomId}/browser-takeover/{id}` takes a
+`BrowserTakeoverCommand` and a fresh Idempotency-Key. The Computer grants
+one `claim` lease bound to the phone and current Noise connection.
+
+A `frame` response contains a base64 JPEG, width, height and version.
+The optional `focus` string identifies the focused editable control.
+A nonempty value is an opaque, transient marker. An empty string means
+no editable control has focus. Older computers omit the field, leaving
+focus unknown. The marker contains no field contents or labels. The
+phone can use it to show the keyboard. It never sends it in commands.
+
+Each input consumes the frame version once. Coordinates are normalized
+to the page viewport. The phone reads a new frame after input, including
+after a missing receipt. It never replays input. A route change cancels
+undispatched work. A command already sent to the tab can finish within
+eight seconds or the remaining request lifetime, whichever is shorter. The request can wait up
+to 12 hours while the original operation remains active. A `release`,
+five minutes without page input or 15 seconds without contact allows
+a new claim. Frame reads count as contact but never extend
+the input deadline. A reconnect requires a new claim too. A `return`
+hands the page back for verification. A `cancel` ends the request.
+
+For every read and command TeamHub derives the approved phone identity,
+connection and authorized running contexts. It sends one private HTTP
+`POST /browser-takeover` on the socket using Bearer authentication. Its
+JSON body contains `phoneId`, `sessionId` (random per Noise handshake),
+`roomId`, and `runs`. Each Run carries `runId`, `contextKey`, `tenantId`,
+`ownerActorId`, `computerId`, `agentId` (management ID) and `taskId`
+(empty for a chat). Commands also carry the request `id` and `command`.
+The Daemon matches its current Operation before returning the Product API
+response. The phone cannot supply these Run identities or a browser target.
+
+HTTP 403 requires a valid lease, 409 requires a fresh frame or another
+claim after the current holder releases, and 410 means the request is
+gone. An unavailable Daemon returns 503. TeamHub discards upstream error
+bodies, follows no redirects and stores no frame, lease, input or command
+receipt. The only at-most-once input guard is the consumed frame version.
 
 ## Relay protocol
 
@@ -396,12 +507,17 @@ does not need it: every phone uses the official Push Service.
    `RELAY_PUSH_SEAL_KEY` and `RELAY_PUSH_EXPO_ACCESS_TOKEN`
    (`apps/relay/README.md`).
 
-| Kind       | When                                                                                                             | Alert text (English)         |
-| ---------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `message`  | An Agent's turn ends with a reply in the Human's direct chat with it, or a group message that mentions the Human | "You have a new reply"       |
-| `decision` | A decision card for the Human is created                                                                         | "Linger needs your decision" |
+| Kind           | When                                                                                                             | Alert text (English)                              |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `message`      | An Agent's turn ends with a reply in the Human's direct chat with it, or a group message that mentions the Human | "You have a new reply"                            |
+| `decision`     | A decision card for the Human is created                                                                         | "Linger needs your decision"                      |
+| `verification` | A task is waiting for its owner to verify a web page                                                             | "Your task is paused. Tap to return to the chat." |
 
-The Push Service also holds the same two texts in Simplified Chinese
+Verification alerts use the title "Take over the web page to verify" instead
+of the generic app name. Both title and body follow the grant language.
+Verification alerts request time-sensitive delivery and set a maximum provider
+queue lifetime of 12 hours. A stopped task can still have a delivered alert.
+The Push Service also holds the same texts in Simplified Chinese
 (`zh-CN`) and picks by the grant's language.
 
 Android alerts travel through Firebase Cloud Messaging, so a phone without

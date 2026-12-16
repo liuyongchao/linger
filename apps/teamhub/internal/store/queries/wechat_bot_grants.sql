@@ -124,7 +124,7 @@ WHERE native_message_id IS NULL AND event->>'grant_id'=sqlc.arg(grant_id)::text
   AND NOT (sqlc.arg(remaining)::jsonb @> jsonb_build_array(jsonb_build_object('id',chat_id)));
 
 -- name: GetWeChatBotOccurrence :one
-SELECT g.id,g.proposal,g.targets,(a.id IS NOT NULL AND a.authorized_at<=sqlc.arg(due_at)::timestamptz)::boolean AS admitted
+SELECT g.id,g.human_id,g.account_id,g.proposal,g.targets,(a.id IS NOT NULL AND a.authorized_at<=sqlc.arg(due_at)::timestamptz)::boolean AS admitted
 FROM wechat_bot_grants g
 LEFT JOIN wechat_bot_active_grants a ON a.id=g.id
 WHERE g.routine_id=sqlc.arg(routine_id)::text AND g.state='active';

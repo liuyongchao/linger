@@ -85,9 +85,17 @@ export interface BackgroundWaitTool {
 
 export type RunnerOperationPhase = "running" | "waiting_background";
 
+export type RunnerOperationEvent =
+  | RunEvent
+  | {
+      readonly type: "status.changed";
+      readonly status: "queued";
+      readonly queue_ahead: number;
+    };
+
 export interface RunnerOperation {
   readonly operationId: string;
-  readonly events: AsyncIterable<RunEvent>;
+  readonly events: AsyncIterable<RunnerOperationEvent>;
   readonly result: Promise<OperationResult>;
   input(options: RunnerOperationInput): Promise<ProviderSteerAck>;
   cancel(reason: string): Promise<void>;
@@ -263,7 +271,7 @@ export const DEFAULT_STOPPED_TASK_GRACE_MS = 45_000;
  */
 export class RunnerOperationState {
   start: OperationStart;
-  readonly #events = new AsyncValueQueue<RunEvent>();
+  readonly #events = new AsyncValueQueue<RunnerOperationEvent>();
   readonly #outcome = deferred<OperationResult>();
   readonly #pendingInputs = new Map<string, PendingInput>();
   readonly #createId: () => string;
@@ -293,6 +301,7 @@ export class RunnerOperationState {
   readonly #priority: RunPriority;
   #yieldSessionId?: string;
   #yieldRequested = false;
+  #yielded = false;
   #yieldOverdue = false;
   #yieldTimer: ReturnType<typeof setTimeout> | undefined;
   #stopTimer: ReturnType<typeof setTimeout> | undefined;
@@ -314,6 +323,7 @@ export class RunnerOperationState {
   #inputReceipts: Deferred<void> | undefined;
   #turnId: string | undefined;
   #phase: RunnerOperationPhase = "running";
+  #leaseQueued = false;
   #backgroundTools: readonly BackgroundWaitTool[] = [];
 
   // Called after the operation.start frame is written to the Computer peer.
@@ -418,6 +428,11 @@ export class RunnerOperationState {
   /** The terminal envelope type, once the Operation ended. */
   get outcomeType(): string | undefined {
     return this.#outcomeEnvelope?.type;
+  }
+
+  /** Whether the Operation ended via an accepted scheduler yield. */
+  get yielded(): boolean {
+    return this.#yielded;
   }
 
   /** The Runtime's failure code, when the Operation failed with one. */
@@ -587,6 +602,40 @@ export class RunnerOperationState {
       input: (options) => this.#input(options),
       cancel: (reason) => this.#cancel(reason),
     };
+  }
+
+  /** Surfaces model-queue admission waits after a suspended lease resumes. */
+  pushLeaseQueueStatus(queueAhead: number): void {
+    if (this.#terminal || this.#phase !== "running") return;
+    if (queueAhead > 0) {
+      this.#leaseQueued = true;
+      void this.#events
+        .push({
+          type: "status.changed",
+          status: "queued",
+          queue_ahead: queueAhead,
+        })
+        .catch(() => undefined);
+      return;
+    }
+    this.#leaseQueued = false;
+    void this.#events
+      .push({ type: "status.changed", status: "working" })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Clears an outstanding lease-queue status after a resume completes without
+   * emitting an admission callback (for example, reconnecting after the slot
+   * became free).
+   */
+  clearLeaseQueueStatus(): void {
+    if (!this.#leaseQueued || this.#terminal || this.#phase !== "running")
+      return;
+    this.#leaseQueued = false;
+    void this.#events
+      .push({ type: "status.changed", status: "working" })
+      .catch(() => undefined);
   }
 
   reconnectCommands(options?: {
@@ -1000,6 +1049,7 @@ export class RunnerOperationState {
         }
         if (envelope.event.type === "run.background_waiting") {
           this.#phase = "waiting_background";
+          this.#leaseQueued = false;
           this.#backgroundTools = envelope.event.tools.map((tool) => ({
             callId: tool.call_id,
             toolName: tool.tool_name,
@@ -1010,13 +1060,22 @@ export class RunnerOperationState {
           this.#phase = "running";
           this.#backgroundTools = [];
         }
+        // Pi can stream a tool call before any thinking or working status.
+        // Clearing a prestart stage can also emit working before run.started,
+        // and Claude can emit it during session initialization.
         if (
           envelope.event.type === "tool.called" ||
           envelope.event.type === "tool.returned" ||
           envelope.event.type === "model.responded" ||
           envelope.event.type === "message.delta" ||
           (envelope.event.type === "status.changed" &&
-            envelope.event.status === "thinking")
+            envelope.event.status === "thinking") ||
+          (this.start.runtime_type === "pi" &&
+            ((envelope.event.type === "activity.started" &&
+              envelope.event.kind === "tool") ||
+              (envelope.event.type === "status.changed" &&
+                envelope.event.status === "working" &&
+                this.#yieldSessionId !== undefined)))
         )
           this.#observedNativeWork = true;
         if (envelope.event.type === "human_interaction.requested") {
@@ -1095,18 +1154,21 @@ export class RunnerOperationState {
       case "operation.cancelled": {
         const id = this.#yieldSessionId;
         const runtime = this.start.runtime_type;
-        const error =
-          this.#yieldRequested && id && envelope.reason === "scheduler_yield"
-            ? new ProviderRunYieldedError(
-                namesOwnSession(runtime)
-                  ? { threadId: id }
-                  : {
-                      provider: runtime,
-                      sessionId: id,
-                      lingerMaterialized: true,
-                    },
-              )
-            : new RunnerOperationError("cancelled", envelope.reason, false);
+        const yielded = Boolean(
+          this.#yieldRequested && id && envelope.reason === "scheduler_yield",
+        );
+        if (yielded) this.#yielded = true;
+        const error = yielded
+          ? new ProviderRunYieldedError(
+              namesOwnSession(runtime)
+                ? { threadId: id! }
+                : {
+                    provider: runtime,
+                    sessionId: id!,
+                    lingerMaterialized: true,
+                  },
+            )
+          : new RunnerOperationError("cancelled", envelope.reason, false);
         this.#complete(() => this.#outcome.reject(error), true);
         break;
       }

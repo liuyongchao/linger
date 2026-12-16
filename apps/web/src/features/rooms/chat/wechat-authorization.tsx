@@ -285,6 +285,9 @@ function GrantRow({
           })}
         </span>
       </div>
+      <p className="text-xs text-muted-foreground">
+        {t(proposal.flexible ? m.flexibleMode : m.fixedMode)}
+      </p>
       {grant.state === "inactive" ? (
         <FormFeedback tone="warning">{t(m.inactive)}</FormFeedback>
       ) : null}

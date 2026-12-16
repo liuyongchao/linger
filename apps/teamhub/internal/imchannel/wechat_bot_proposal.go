@@ -19,7 +19,11 @@ import (
 // A proposal needs one direct conversation input. A scheduled tool call
 // instead needs one server-created Routine input linked to a live dispatch.
 func (b *WeChatBot) singleInput(ctx context.Context, principal agentcredential.Principal, roomID, runID string, scheduled bool) (string, error) {
-	source, err := b.queries.GetWeChatBotSingleInput(ctx, store.GetWeChatBotSingleInputParams{
+	return weChatInput(ctx, b.queries, principal, roomID, runID, scheduled)
+}
+
+func weChatInput(ctx context.Context, q *store.Queries, principal agentcredential.Principal, roomID, runID string, scheduled bool) (string, error) {
+	source, err := q.GetWeChatBotSingleInput(ctx, store.GetWeChatBotSingleInputParams{
 		TenantID: principal.TenantID, RoomID: roomID, AgentID: principal.AgentActorID, RuntimeAgentID: principal.AgentID,
 		RunID: runID, RequireRunning: true, Scheduled: scheduled,
 	})
@@ -69,6 +73,9 @@ func validWeChatField(text string, limit int) bool {
 // timezone and content the owner saw. Recipient hints cannot confer access.
 func validateWeChatProposal(p *node.WeChatBotProposal, confirming bool) (reminder.Cadence, error) {
 	var empty reminder.Cadence
+	if !confirming && p.Flexible != nil {
+		return empty, ErrInvalid
+	}
 	if p.Mode == "manage" && !confirming && p.Names == nil && p.Time == nil && p.Timezone == nil && p.Text == nil && p.RoutineId == nil {
 		return empty, nil
 	}

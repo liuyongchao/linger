@@ -127,6 +127,15 @@ function click(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 const approve = "Confirm authorization";
+const flexible = /Allow changes on my request/;
+const activeDigest: BotAuthorization = {
+  id: "grant",
+  state: "active",
+  routine_id: routine.id,
+  routine_revision: "10",
+  targets: [group, second],
+  proposal: { mode: "digest", time: "15:00", timezone: "Asia/Shanghai" },
+};
 
 describe("Private WeChat consent", () => {
   it("does not query chats, poll or open a dialog for an unrelated room", async () => {
@@ -230,6 +239,108 @@ describe("Private WeChat consent", () => {
       targets: [{ id: friend.id, kind: friend.kind, name: friend.name }, group],
     });
   });
+  it("upgrades the selected daily Routine only after the owner reviews the recipients and opts in", async () => {
+    const { calls } = setup((body) =>
+      body.action === "authorizations"
+        ? available(
+            {
+              ...proposal,
+              proposal: {
+                mode: "digest",
+                routine_id: routine.id,
+                time: "17:30",
+              },
+            },
+            activeDigest,
+          )
+        : available(),
+    );
+    const restore = await screen.findByRole("button", {
+      name: "Use current recipients",
+    });
+    expect(screen.getByText(/Reuse/)).toHaveTextContent(routine.name);
+    expect(screen.getByText(/Every day at 17:30/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: approve })).toBeDisabled();
+    fireEvent.click(restore);
+    expect(screen.getByRole("checkbox", { name: /Book club/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Hiking/ })).toBeChecked();
+    const option = screen.getByRole("checkbox", { name: flexible });
+    expect(option).not.toBeChecked();
+    fireEvent.click(option);
+    expect(calls.some((row) => row.action === "authorize")).toBe(false);
+    click(approve);
+    await screen.findByText(/authorization saved/);
+    expect(calls.find((row) => row.action === "authorize")).toEqual({
+      action: "authorize",
+      room_id: "room",
+      authorization_id: proposal.id,
+      routine_id: routine.id,
+      routine_revision: "10",
+      targets: [second, group],
+      proposal: {
+        mode: "digest",
+        time: "17:30",
+        timezone: "Asia/Shanghai",
+        flexible: true,
+      },
+    });
+  });
+  it("never restores a different chat with the same name or inherits an earlier opt-in", async () => {
+    const { calls } = setup(
+      () =>
+        available(proposal, {
+          ...activeDigest,
+          proposal: { ...activeDigest.proposal, flexible: true },
+        }),
+      [group, { ...second, id: "new@chatroom" }],
+    );
+    const option = await screen.findByRole("checkbox", { name: flexible });
+    expect(option).not.toBeChecked();
+    expect(
+      screen.queryByRole("button", { name: "Use current recipients" }),
+    ).toBeNull();
+    expect(document.body.textContent).not.toMatch(/@chatroom|wxid_/);
+    fireEvent.click(option);
+    click("Change chats");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Hiking/ }));
+    expect(option).not.toBeChecked();
+    click(approve);
+    await waitFor(() =>
+      expect(calls.find((row) => row.action === "authorize")?.proposal).toEqual(
+        activeDigest.proposal,
+      ),
+    );
+  });
+  it("preserves exact text and ignores any proposal hint that requests flexible delivery", async () => {
+    const { calls } = setup(() =>
+      available({
+        ...proposal,
+        proposal: {
+          mode: "text",
+          time: "07:30",
+          names: ["CJ"],
+          text: "Hello!",
+          flexible: true,
+        },
+      }),
+    );
+    const option = await screen.findByRole("checkbox", { name: flexible });
+    expect(option).not.toBeChecked();
+    fireEvent.click(option);
+    click(approve);
+    await waitFor(() =>
+      expect(calls.find((row) => row.action === "authorize")).toMatchObject({
+        targets: [{ id: friend.id, name: friend.name, kind: friend.kind }],
+        proposal: {
+          mode: "text",
+          time: "07:30",
+          timezone: "Asia/Shanghai",
+          text: "Hello!",
+          flexible: true,
+        },
+      }),
+    );
+  });
   it("offers recent chats inline without waiting for a name or selecting on the owner's behalf", async () => {
     const { calls } = setup(() =>
       available({
@@ -315,10 +426,8 @@ describe("Private WeChat consent", () => {
       proposal: { mode: "manage" },
     };
     const active: BotAuthorization = {
-      ...proposal,
-      id: "grant",
-      state: "active",
-      targets: [group, second],
+      ...activeDigest,
+      proposal: { ...activeDigest.proposal, flexible: true },
       outcomes: [{ target_id: group.id, state: "uncertain" }],
     };
     const { calls } = setup((body) =>
@@ -327,6 +436,7 @@ describe("Private WeChat consent", () => {
         : available(review, active),
     );
     await screen.findByText("Delivery unconfirmed");
+    expect(screen.getByText("Daily and on request")).toBeInTheDocument();
     click("Revoke for Book club");
     expect(calls.some((row) => row.action === "revoke")).toBe(false);
     click("Revoke");

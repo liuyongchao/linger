@@ -32,6 +32,7 @@ import {
 import {
   livePlaybackMaxWaitMs,
   livePlaybackPrebufferMs,
+  outputStatus,
   LiveSessionError,
   type LiveAudioFrameMeta,
   type LiveFunctionCall,
@@ -69,8 +70,10 @@ const replyChunkSamples = 480;
  * Cushion the start of reply playback so provider network jitter or brief
  * local VAD/CPU spikes do not starve the WebRTC jitter buffer into PLC dropouts.
  */
-const playbackPrebufferSamples =
-  (replySampleRate * livePlaybackPrebufferMs) / 1_000;
+const defaultPlaybackBuffer = {
+  targetMs: livePlaybackPrebufferMs,
+  maxWaitMs: livePlaybackMaxWaitMs,
+};
 /** Local speech this long means the user is talking (16 kHz samples). */
 const talkingSamples = 16_000 / 4;
 const maximumTurns = 64;
@@ -540,11 +543,11 @@ const cascadedPageActionTool: LiveTool =
  * The tools the client performs. A phone has no page to read or operate, so
  * it only leaves Voice Mode; an absent client is a browser. Cascaded Live
  * receives compact, contract-preserving client tool descriptions and parameter
- * schemas while xAI Realtime keeps the full prose descriptions.
+ * schemas while both cloud engines keep the full prose descriptions.
  */
 export function clientTools(
   client: "web" | "mobile" | undefined,
-  liveEngine?: "xai" | "cascaded",
+  liveEngine?: "xai" | "openai" | "cascaded",
 ) {
   const base = liveEngine === "cascaded" ? cascadedBrowserTools : browserTools;
   if (client === "mobile") {
@@ -612,15 +615,6 @@ export async function runToolRound(
     outputs.push(step.then((result) => result.output));
   }
   return Promise.all(outputs);
-}
-
-function outputStatus(output: string) {
-  try {
-    const status = (JSON.parse(output) as { status?: unknown }).status;
-    return typeof status === "string" ? status : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function parseArguments(call: LiveFunctionCall) {
@@ -1078,6 +1072,7 @@ export class LiveVoiceWorker {
         this.timing("live_context");
         return {
           instructions: context.instructions,
+          agentName: context.agent_name,
           tools: [
             ...context.tools,
             ...clientTools(context.client, context.live_engine),
@@ -1247,13 +1242,15 @@ export class LiveVoiceWorker {
         // server VAD has opened the input item.
         this.flushNotes();
         const playback = this.activePlayback();
-        // A committed shared input was admitted at onset. Its ASR result
-        // can arrive after the local pause timed out and cleared the gate.
+        // Only a tentative onset needs local admission. Both shared ASR
+        // and a provider transcript can arrive after a local pause resumed,
+        // even while the last audio of an already finished reply drains.
         if (
           playback &&
           this.detector &&
           !playback.interruptionAdmitted &&
-          !confirmed
+          !confirmed &&
+          event.source !== "provider_transcript"
         ) {
           log().info(
             {
@@ -1276,12 +1273,12 @@ export class LiveVoiceWorker {
           // after Round 1 playback drained) has no active playback; cancel it
           // before it can emit stale audio and re-gate the user's new turn.
           if (confirmed) this.reply.interrupted = true;
-          else this.cancelReply(this.reply);
+          else this.cancelReply(this.reply, { localSpeech: false });
         } else if (!confirmed && !this.reply && responseInFlight) {
           // A silent in-flight reply (after response_started, before any text,
           // audio, or tool call) has neither playback nor this.reply yet;
           // independent provider onsets still need an explicit cancellation.
-          this.session?.cancel();
+          this.session?.cancel({ localSpeech: false });
         }
         return;
       }
@@ -1844,10 +1841,10 @@ export class LiveVoiceWorker {
     }
   }
 
-  private cancelReply(reply: Reply) {
+  private cancelReply(reply: Reply, options?: { localSpeech: boolean }) {
     if (reply.interrupted) return;
     reply.interrupted = true;
-    this.session?.cancel();
+    this.session?.cancel(options);
   }
 
   private onReplyAudio(pcm: Int16Array) {
@@ -1892,8 +1889,9 @@ export class LiveVoiceWorker {
     }
     let queuedSamples = 0;
     for (const item of this.playQueue) queuedSamples += item.pcm.length;
+    const buffer = this.session?.playbackBuffer ?? defaultPlaybackBuffer;
     if (
-      queuedSamples >= playbackPrebufferSamples ||
+      queuedSamples >= (replySampleRate * buffer.targetMs) / 1_000 ||
       !reply.streamingAudio ||
       (this.playingReply === reply &&
         this.playoutEndsAt !== undefined &&
@@ -1905,7 +1903,7 @@ export class LiveVoiceWorker {
     }
     this.prebufferTimer ??= setTimeout(
       () => this.flushPlaybackPrebuffer(),
-      livePlaybackMaxWaitMs,
+      buffer.maxWaitMs,
     );
   }
 

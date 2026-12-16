@@ -3071,6 +3071,14 @@ describe("endpointLocality.foregroundHoldMs", () => {
     },
   );
 
+  it("keeps the same reservation when both catalogs drop the legacy prefix", () => {
+    const library = snapshot(16);
+    const legacy = [{ id: library.models[0]!.pi_model, link: "api" }] as const;
+    const previous = endpointLocality(legacy, library, modelId);
+    library.models[0]!.pi_model = modelId;
+    expect(endpointLocality(models, library, modelId)).toEqual(previous);
+  });
+
   it("uses the loaded model's own pool over smaller GPUs elsewhere on the host", () => {
     const library = snapshot(24);
     library.pools.unshift(gpuPool(8, 1));
@@ -3079,6 +3087,41 @@ describe("endpointLocality.foregroundHoldMs", () => {
     library.models[0] = { ...library.models[0]!, pool: "unified" };
     library.pools[0] = gpuPool(24, 1);
     expect(endpointLocality(models, library).foregroundHoldMs).toBe(20_000);
+  });
+
+  it.each([
+    [16, CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS],
+    [18, CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS],
+    [20, CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS],
+    [21, 0],
+    [32, 0],
+  ])("falls back to host RAM on %d GiB Apple Silicon", (totalGiB, expected) => {
+    const library = localModelsSnapshot([
+      baseModel({ pi_model: modelId, fit: "unified" }),
+    ]);
+    library.host = {
+      platform: "darwin",
+      arch: "arm64",
+      os_label: "macOS",
+      engine_label: "llama.cpp",
+      ram_total_bytes: totalGiB * gib,
+      disk_free_bytes: 0,
+      gpus: [],
+    };
+    library.pools = [
+      {
+        id: "unified",
+        kind: "unified",
+        total_bytes: 0,
+        used_bytes: 0,
+        holders: [],
+      },
+    ];
+    expect(endpointLocality(models, library).foregroundHoldMs).toBe(expected);
+
+    library.models[0]!.pool = "unified";
+    library.pools = [];
+    expect(endpointLocality(models, library).foregroundHoldMs).toBe(expected);
   });
 
   it("falls back to GPU pool or host GPU capacity when placement data is missing", () => {
@@ -4283,5 +4326,47 @@ describe("ModelQueue per-place warm slots and shared lanes", () => {
 
     task1.value!.release(done);
     task2.value!.release(done);
+  });
+
+  it("reports queue position and admission through resume(signal, onQueueWait) when a suspended lease waits", async () => {
+    const queue = new ModelQueue(() => ({
+      initial: 1,
+      max: 1,
+      pinned: true,
+    }));
+    const endpoint = { computerId: "c1", runtimeType: "pi" as const };
+    const signal = new AbortController().signal;
+
+    const taskLease = await queue.acquire(
+      endpoint,
+      { priority: runPriorities.task, kind: "task", key: "task-1" },
+      signal,
+    );
+    taskLease.suspend();
+
+    const chatLease = await queue.acquire(
+      endpoint,
+      { priority: runPriorities.chat, kind: "chat", key: "chat-1" },
+      signal,
+    );
+
+    const observed: number[] = [];
+    let resumed = false;
+    const resuming = taskLease
+      .resume(signal, (ahead) => {
+        observed.push(ahead);
+      })
+      .then(() => {
+        resumed = true;
+      });
+    await flush();
+    expect(resumed).toBe(false);
+    expect(observed).toEqual([1]);
+
+    chatLease.release(done);
+    await resuming;
+    expect(resumed).toBe(true);
+    expect(observed).toEqual([1, 0]);
+    taskLease.release(done);
   });
 });

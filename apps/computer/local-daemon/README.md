@@ -157,6 +157,14 @@ absolute path before running `linger-computer runtime check antigravity` or
 `linger-computer-daemon probe-runtimes --runtime antigravity`. An explicit
 `--antigravity-path` takes precedence.
 
+## Resident process limits
+
+Each provider can park up to 8 processes by default. The separate Pi, Claude
+and Antigravity model session pools each default to 4 processes. At 44 GiB
+or more of OS-reported host RAM, these limits rise to 24 and 12 respectively.
+This allows for memory reserved by firmware or the OS on 48 GiB machines.
+If memory detection fails, the lower limits apply.
+
 ## One-shot model calls
 
 The Daemon accepts `execute` (kind `model_invoke`). `internal/daemon/model_invoke.go`
@@ -700,12 +708,19 @@ records cleanly identify loaded models (or prove none are loaded).
   `stream_deltas: true` voice calls only enable native `json_schema` when the
   endpoint emits incremental SSE chunks while non-streaming background calls
   enable it for both `supported_streaming` and `supported_buffered`; streaming
-  `stream_deltas: true` calls requesting `reasoning_effort: "none"` on probed
-  `reasoning_effort_none` BYOK endpoints promote to `"low"` so compact reasoning
-  stays in `reasoning_content`. For this promotion the daemon also sends
-  `reasoning_budget_tokens: 16` when a private endpoint accepted that budget
-  with a streaming native schema. If the budget probe times out or the endpoint
-  rejects it, the daemon retries with `reasoning_effort: "none"` and no budget.
+  `stream_deltas: true` calls requesting `reasoning_effort: "none"` promote to
+  `"low"` when an eligible `reasoning_effort_none` control allows it or a
+  private OpenAI Chat gateway explicitly lists `low` for the selected model.
+  The model list can declare `supported_reasoning_efforts`, `reasoning_efforts`,
+  `reasoning_levels`, or `supported_reasoning_levels` with string entries or
+  objects carrying an `effort` field. Level hints alone add no optional fields
+  to the connection check. A binary chat template takes precedence. When
+  control discovery is pending, the daemon defers promotion and budget checks.
+  Private gateways listing both `none` and `low` must accept `low` with the
+  streaming native schema before Live uses that combination. The probe tries
+  `low` with `reasoning_budget_tokens: 16`, then `low` without the budget on
+  rejection, then `none` if needed. The daemon saves the successful combination.
+  These probes never replay a Live turn.
   Each probe has up to six seconds within the caller's deadline. After a timeout,
   a successful streaming fallback enables native schemas while the daemon retries
   the budget check in the background with exponential backoff. An explicit rejection
@@ -801,6 +816,12 @@ model it is:
   to sign commits and pull requests as Claude Code.
 - Pi takes them as `--system-prompt`, which drops its built-in
   coding-assistant prompt, tool list and pointers to Pi's own docs.
+  For context windows up to 32K (16K with `micro_prefix` disabled), Pi gets
+  a compact skill index after the static prefix. The index uses the cold-resume
+  estimator to stay within 375 tokens and 1,500 bytes. It reserves space for
+  every name, then shares the remaining budget among first-sentence hints of
+  up to 160 characters each. If names alone exceed either limit, the index
+  keeps every name and omits all hints.
 - Antigravity appends them; see [Antigravity](#antigravity).
 
 ## Personal instructions
@@ -946,14 +967,27 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   per-turn `before_provider_request` token limits (ignoring mid-stream
   background requests such as `CacheWarmer` while an assistant message is
   streaming) and converts `stopReason: "length"` output-cap truncations—and any
-  `length`-truncated response containing tool calls—into a terminal
-  non-retryable `stopReason: "error"` in `message_end` before Pi's tool loop
-  can run or emit synthetic failed tool results, preserves `usage` and the raw
-  transcript entry for diagnostics, and appends a `context_edit`
-  (`replacement: null`) on `turn_end` so the truncated response is omitted from
-  future model context and post-run overflow compaction/retry; non-tool-call
-  context overflows remain `stopReason: "length"` for Pi's overflow compaction
-  recovery. Daemon preserves abort-grace handling on `stopReason: "aborted"`,
+  `length`-truncated response containing tool calls—into `stopReason: "error"`
+  in `message_end` before Pi's tool loop can run or emit synthetic failed tool
+  results, preserves `usage` and the raw transcript entry for diagnostics, and
+  appends a `context_edit` (`replacement: null`) on `turn_end` so the truncated
+  response is omitted from future model context and post-run overflow
+  compaction/retry. For non-overflow `max_output_tokens` truncations, the guard
+  schedules bounded internal self-healing retries on `agent_before_settle`
+  (default 2 consecutive retries, 6 per Run), coordinating the operation-wide
+  budget across stop-hook continuations through the synchronous
+  `ctx.ui.input("linger.incomplete_response_retry_budget", ...)` dialog (with
+  local-counter fallback on standalone hosts) and appending a
+  hidden `linger.incomplete_response_retry` `custom_message` guiding the model
+  to keep reasoning brief or split large writes/edits into smaller calls before
+  continuing in-place; unrecovered retry reminders are omitted via
+  `context_edit` on subsequent retries or failure, and only exhausted retries
+  surface `Incomplete response returned, reason: max_output_tokens`. True
+  context overflows never enter this retry loop: non-tool-call overflows remain
+  `stopReason: "length"` for Pi's overflow compaction recovery, while
+  tool-call overflows terminate immediately with structured
+  `context_length_exceeded` for `RunLoop` session recovery. Daemon preserves
+  abort-grace handling on `stopReason: "aborted"`,
   clears buffered assistant output and trailing text on failed or aborted
   messages while keeping `usage`, failure codes, and diagnostics, and only maps
   an aborted turn to `context_too_long` / `contextWindowExceeded` when
@@ -1334,7 +1368,19 @@ everyday Chrome `type`/`setValue` directly through `set_value`, refusing
 synthetic keys on everyday Chrome with `COMPUTER_KEYS_REFUSED`, supporting
 Windows background UIA and Linux active-window `click_element`/`set_value`/`scroll`,
 exposing `reportBlocker(kind, url?)` on both `ui.page` and `ui.humanPage` views,
-and pre-validating non-empty input before submit in `fillAndSubmit(...)`;
+and checking readable non-sensitive input against the requested value before
+`fillAndSubmit(...)` clicks submit. With `human_page_bg` enabled, Windows
+`type` replaces standard field values in the background. Use
+`type({role, name, text, append: true})` to append to a readable, non-sensitive
+field. Document targets retain native typing. Windows scrolling preserves
+direction and amount without sending keys. After a runtime child restart,
+the Daemon revalidates a bound `(pid, window_id)` window lease within the same
+Operation (active-window Linux sessions without verifiable window IDs are not
+restored across child restarts) and completes an unfiltered full observation
+before reuse. Disabling `human_page_bg` restores Windows
+`type_text`, page-key scrolling, and the non-empty submit check. It also
+disables session recovery after child restart.
+
 `await ui.window(pid, window_id).observe(opts?)`
 and `await view.observe(opts?)` return the visible text and actions (`text`,
 `observe(opts?)`, `waitFor(targetOrPredicate, opts?)`, `expect(target, opts?)`, `click`, `clickAt`, `clickMany`, `type`, `setValue`, `paste`, `press`,
@@ -1841,55 +1887,88 @@ neither browser installed, a browser call fails with `BROWSER_UNAVAILABLE`
 before anything runs, which Live reports as `browser_unavailable`. Cua can
 observe the native Chrome window that Playwright connects to.
 
-On macOS, Windows, and Linux, `launch_app` with `agent_browser: true` opens the
-Computer's zero-CDP browser window for a site that watches for automated
-browsers and records the site in `computer-tools/domain-routes-<owner>.json`. The Agent
-drives it only with the computer tools, never through Playwright or a debugging
-port. On macOS, Chrome opens a window in the user's everyday Chrome when Chrome
-is not running (starting it with `--disable-backgrounding-occluded-windows`) or
-is already running with that flag; when everyday Chrome is already running
-without `--disable-backgrounding-occluded-windows`, the Daemon neither reuses it
-nor restarts it and instead falls through directly to a dedicated zero-CDP
-isolated profile (`computer-tools/agent-chrome`) with persistent cookies,
-`--disable-backgrounding-occluded-windows`, and full background keyboard input
-support. Windows and Linux apply the same zero-CDP isolated fallback
-(`computer-tools/agent-chrome` / `agent-edge`) when an everyday Chromium browser
-runs without `--disable-backgrounding-occluded-windows`, and launch Firefox
-with a persistent isolated profile (`computer-tools/agent-firefox` and
-`user.js` preferences, `-no-remote`). After a start of everyday Chrome on macOS,
-before the Computer opens its window, it waits until the list of Chrome windows
-stops changing, so every restored window is there. The Computer's window is the
-new window with one tab: the one whose address bar shows the site just opened,
-or the only new window when the home page moved to another site. Two or more new
-one-tab windows that the site does not tell apart are refused with
-`COMPUTER_WINDOW_AMBIGUOUS`. Every window the Computer opened there stays its
-own for pacing and the key rule, until Chrome restarts. The address bar and the
-tabs are found by role and place in the window, not by their names, which
-follow the user's language. The Daemon finds the running Chrome by its
-executable wherever the app is installed. The user's everyday Chrome takes no
-keys from the Computer (`COMPUTER_KEYS_REFUSED`), in any of its windows, in tool
-calls, `run_actions` steps and scripts: a shortcut runs as a menu command in the
-Chrome window that has the keyboard, and Cua types text as keys that all read as
-the A key. A key named by its `element_token` goes to the app the token was read
-from, and a key that names no app is refused while that Chrome runs. Not even
-Return bound to a search box goes: Cua refuses a background key while its app
-has another window, and the user's Chrome always has one. A script's guard
-refuses a key whose arguments name an app or window of their own, and no script
-opens an app or URL, so the key rule knows every app a script reaches. The
-Agent fills fields in everyday Chrome with `set_value`, presses the page's
-buttons and goes back through its links; isolated `agent-chrome` runs under its
-own PID so background keyboard input works normally there. Edge and Firefox each
-run as a separate instance with their own profile under
-`computer-tools/agent-<browser>` in the state directory, so the user signs in
-there once. Safari cannot run a second profile; the Computer uses its own window
-in the user's Safari. Without a `bundle_id`, the Daemon picks the first
-installed of Chrome, Edge, Firefox and Safari.
+On macOS, Windows, and Linux, `launch_app` with `agent_browser: true` opens or
+reuses a dedicated window in the user's everyday browser (Chrome, Edge, Firefox,
+or Safari on macOS; Chrome, Edge, or Firefox on Windows; Chrome/Chromium or
+Firefox on Linux) with no remote debugging port and records the site in
+`computer-tools/domain-routes-<owner>.json`. The Agent drives it only with the
+computer tools, never through Playwright or a debugging port. When an everyday
+Chromium browser is not running, the Daemon cold-starts it with
+`--disable-backgrounding-occluded-windows` (`occlusion_sensitive: false`); when
+it is already running without that flag, the Daemon reuses it without restarting
+and without launching an isolated profile (`occlusion_sensitive: true`). Any
+legacy `<state>/computer-tools/agent-chrome`, `agent-edge`, or `agent-firefox`
+directories from earlier releases are neither written nor auto-deleted and may
+be removed manually by the user. Same-origin follow-up launches (for a root/home
+URL or the exact same URL, unless `reopen: true` is passed) reuse the
+Computer's existing window in that browser (`reused: true`) while the browser
+PID stays unchanged. After a start of an everyday browser on macOS, before the
+Computer opens its window, it waits until the list of windows stops changing, so
+every restored window is there. A lone new layer-0 window is claimed once its
+address bar matches or once it stands for 1.5 s (even if off-Space or occluded),
+preventing duplicate windows on retry; multiple ambiguous new windows are
+refused with `COMPUTER_WINDOW_AMBIGUOUS`. Every window the Computer opened
+there stays its own for pacing and the key rule until the browser restarts.
+When a shared everyday browser window is minimized, hidden (`app_hidden`), on
+another desktop/Space (`other_space`), or 100% covered by upper windows while
+`occlusion_sensitive` is true (`fully_covered`), reads with missing/empty web
+content and interactive actions fail fast (after a 300 ms recheck) with
+`COMPUTER_WINDOW_OCCLUDED` (`escalation: "ask_user"`, carrying sanitized
+`window_occlusion` metadata with `state` and `covering_apps` without window
+titles) while preserving `humanPageSession` so the Agent can explain the
+situation and resume in the same window once the user uncovers any small corner.
+The address bar and the tabs are found by role and place in the window, not by
+their names, which follow the user's language. The Daemon finds the running
+browser by its executable wherever the app is installed. On macOS, everyday
+Chrome, Edge, and Firefox take no synthetic keys from the Computer
+(`COMPUTER_KEYS_REFUSED`, signaled by `keys_refused: true`): a shortcut runs as
+a menu command in whichever browser window currently holds keyboard focus. The
+Agent fills fields there with `set_value`, presses the page's buttons, and
+navigates through links. Safari keeps its own window in the user's Safari with
+background keys. Without a `bundle_id`, macOS picks the first installed of
+Chrome, Edge, Firefox and Safari.
 It opens a site at its home page or a clean non-search direct URL (attaching a
 1-line advisory note in `ui.humanPage` reminding callers to continue navigating
 in-page) and refuses constructed search or filter URLs with
 `COMPUTER_DEEPLINK_BLOCKED` unless explicit deep-link authorization is passed:
 the Agent reaches a search or filtered listing through the site's own search
 box, menus and links, as a person does.
+On macOS a co-located TeamHub and Daemon can opt into paired-phone
+assistance with matching `LINGER_BROWSER_TAKEOVER_SOCKET` and
+`LINGER_BROWSER_TAKEOVER_SECRET` settings. The socket lives in a private
+directory. Eligible runs may use one isolated Agent Chrome tab from the
+first `ui.humanPage(homeURL)`. This does not expose native windows, the
+user's Chrome profile or the rest of the desktop.
+
+For login, verification and CAPTCHA blockers on that tab, `report_blocker`
+returns from the private driver and finishes the bounded JavaScript call
+before the outer UI tool waits. The original operation and browser tab can
+wait up to 12 hours within the Run deadline. The shared desktop remains free
+while waiting. HTTP whitespace keeps the single tool response alive.
+One paired connection at a time can request frames and send input. Claiming
+temporarily resizes the same tab to a portrait viewport and emulates page
+focus so background tabs report editor changes. Wide dialogs use a desktop
+layout. Release clears both overrides. Five minutes without
+page input or 15 seconds without contact releases control, leaving the
+request available. An authenticated long poll wakes the Gateway on a
+new or released request. A dropped phone connection cannot cancel a
+command already dispatched to the tab. The command still obeys the
+operation lifetime, the request expiry and an eight-second limit.
+
+Each frame includes an opaque `focus` token for the active editable input,
+textarea or contenteditable element. An empty string means no editor has
+focus. Older Daemons omit the field. The token contains no form values or
+element identifiers. Blurring, changing editors or navigating invalidates
+it even when the image is unchanged. Text, Backspace and Enter consume
+the frame version and require the same editor at dispatch. A layout pass
+alone invalidates coordinate input but keeps that editor usable. When a code
+field advances automatically, the next digit needs a fresh frame.
+
+After return the Agent must read the original tab without navigating,
+verify the check cleared and observe actual results after submission.
+Cancellation, expiry or a lost target stops this attempt. Restarting the
+Daemon drops pending assistance. Rate limits never trigger a handoff.
+
 Input to that browser is paced after each action completes: 650 to 1800 ms
 between inputs (plus an automatic 3 to 6 s reading breather once 10 inputs land
 within 60 s; 600 to 1500 ms inside a script; typed text 45 ms per character;
@@ -2029,7 +2108,7 @@ Chromium, or Firefox on Linux — suited for unattended/Xvfb displays) and route
 subsequent inputs through the shared pacing, burst breather, budget (`120`/task,
 `600`/day), site-lock, address-bar bot-wall circuit breaker, and
 `report_blocker` (60-minute domain cooldown) guardrails. The
-`humanlike-browse` built-in Skill (`1.4.0`) documents this cross-platform route.
+`humanlike-browse` built-in Skill (`1.5.0`) documents this cross-platform route.
 
 `ui_exec` exposes a concise OS-scoped tool description and lazily injects the
 full OS- and surface-scoped playbook (`ui_guide`) once on the first `ui_exec`
@@ -2314,11 +2393,11 @@ with `schtasks /IT`.
 During development, `LINGER_COMPUTER_CUA_PATH` makes the Daemon use an already
 authorized Cua executable.
 
-`LINGER_COMPUTER_UI_FEATURES` (default `"all"`) controls the Computer Use
-and Pi runtime flags (`guide_v2`, `settle_v2`, `save_v2`,
+`LINGER_COMPUTER_UI_FEATURES` (default `"all"`) controls Computer Use,
+Browser Use and Pi runtime flags (`guide_v2`, `settle_v2`, `save_v2`,
 `ax_boost`, `browser_fast`, `mask`, `think_gears`, `pi_recovery`, `micro_prefix`,
-`app_hints`, `pip`). Disable individual flags with `-<flag>` (for example
-`"-pip,-think_gears"`) or set `"off"` for a complete runtime rollback.
+`app_hints`, `pip`, `human_page_bg`). Disable individual flags with `-<flag>`
+(for example `"-pip,-think_gears"`) or set `"off"` for a complete runtime rollback.
 
 After a loop stop, Pi marks earlier plans as historical before the next
 user input. This also works for a resumed session. Set

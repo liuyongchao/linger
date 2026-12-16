@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   createTeamHubEventTransport,
+  TEAMHUB_INVALIDATION_RESOURCES,
   type RoomRealtimeStatus,
   type RoomRealtimeSubscription,
   type TeamHubEventSignal,
@@ -191,6 +194,123 @@ describe("TeamHub event transport", () => {
         signals.filter((signal) => signal.type === "stream.resync"),
       ).toHaveLength(2),
     );
+  });
+
+  it("matches every InvalidationResource registered in human-events.yaml", () => {
+    const spec = readFileSync(
+      resolve(
+        import.meta.dirname,
+        "../../../../../contracts/openapi/components/human-events.yaml",
+      ),
+      "utf8",
+    );
+    const match = /InvalidationResource:[\s\S]*?enum:\s*\[([^\]]+)\]/.exec(
+      spec,
+    );
+    expect(match).not.toBeNull();
+    const contractResources = match![1]!
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .sort();
+    expect([...TEAMHUB_INVALIDATION_RESOURCES].sort()).toEqual(
+      contractResources,
+    );
+  });
+
+  it("negotiates room_resync=true and awaits tail resync before subsequent room events", async () => {
+    const { signals, sources, transport } = setup();
+    let lastApplied = 10;
+    const applied: number[] = [];
+    const resyncCalls: number[] = [];
+    let releaseResync!: () => void;
+    const resyncDeferred = new Promise<void>((resolve) => {
+      releaseResync = resolve;
+    });
+    transport.subscribeSignals((signal) => signals.push(signal));
+    transport.subscribeRoom({
+      applyEvent: (event) => {
+        applied.push(event.room_seq);
+        lastApplied = event.room_seq;
+      },
+      getLastAppliedRoomSeq: () => lastApplied,
+      onRoomInvalidated: vi.fn(),
+      onRoomResync: async (roomSeq) => {
+        resyncCalls.push(roomSeq);
+        await resyncDeferred;
+        // Snapshot reflects through 501 (newer than resync watermark 500).
+        lastApplied = 501;
+      },
+      roomId: "room-1",
+    });
+
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    expect(sources[0]!.url).toBe(
+      "https://teamhub.example.test/v0/events?room=room-1%3A10&room_resync=true",
+    );
+
+    sources[0]!.dispatch("room.resync", {
+      reason: "replay_limit",
+      room_id: "room-1",
+      room_seq: 500,
+      tenant_id: "tenant-1",
+    });
+    sources[0]!.dispatch("stream.resync", { reason: "connected" });
+    sources[0]!.dispatch("room.event", roomEvent("room-1", 501));
+    sources[0]!.dispatch("room.event", roomEvent("room-1", 502));
+
+    // Events 501 and 502 stay queued until onRoomResync settles.
+    await vi.waitFor(() => expect(resyncCalls).toEqual([500]));
+    expect(applied).toEqual([]);
+
+    releaseResync();
+    await vi.waitFor(() => expect(applied).toEqual([502]));
+    expect(lastApplied).toBe(502);
+    expect(signals.map((s) => s.type)).toEqual([
+      "room.resync",
+      "stream.resync",
+      "room.event",
+      "room.event",
+    ]);
+  });
+
+  it("reconnects with the unchanged cursor when onRoomResync fails transiently", async () => {
+    const { sources, transport } = setup();
+    let lastApplied = 10;
+    let attempts = 0;
+    transport.subscribeRoom({
+      applyEvent: (event) => {
+        lastApplied = event.room_seq;
+      },
+      getLastAppliedRoomSeq: () => lastApplied,
+      onRoomInvalidated: vi.fn(),
+      onRoomResync: async (roomSeq) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("transient network error");
+        lastApplied = roomSeq;
+      },
+      roomId: "room-1",
+    });
+
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    sources[0]!.dispatch("room.resync", {
+      reason: "replay_limit",
+      room_id: "room-1",
+      room_seq: 500,
+      tenant_id: "tenant-1",
+    });
+
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+    expect(sources[1]!.url).toBe(
+      "https://teamhub.example.test/v0/events?room=room-1%3A10&room_resync=true",
+    );
+    sources[1]!.dispatch("room.resync", {
+      reason: "replay_limit",
+      room_id: "room-1",
+      room_seq: 500,
+      tenant_id: "tenant-1",
+    });
+    await vi.waitFor(() => expect(lastApplied).toBe(500));
   });
 });
 

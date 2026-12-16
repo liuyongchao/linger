@@ -131,7 +131,7 @@ func (q *Queries) GetWeChatBotConsent(ctx context.Context, arg GetWeChatBotConse
 }
 
 const getWeChatBotOccurrence = `-- name: GetWeChatBotOccurrence :one
-SELECT g.id,g.proposal,g.targets,(a.id IS NOT NULL AND a.authorized_at<=$1::timestamptz)::boolean AS admitted
+SELECT g.id,g.human_id,g.account_id,g.proposal,g.targets,(a.id IS NOT NULL AND a.authorized_at<=$1::timestamptz)::boolean AS admitted
 FROM wechat_bot_grants g
 LEFT JOIN wechat_bot_active_grants a ON a.id=g.id
 WHERE g.routine_id=$2::text AND g.state='active'
@@ -143,10 +143,12 @@ type GetWeChatBotOccurrenceParams struct {
 }
 
 type GetWeChatBotOccurrenceRow struct {
-	ID       string `json:"id"`
-	Proposal []byte `json:"proposal"`
-	Targets  []byte `json:"targets"`
-	Admitted bool   `json:"admitted"`
+	ID        string `json:"id"`
+	HumanID   string `json:"human_id"`
+	AccountID string `json:"account_id"`
+	Proposal  []byte `json:"proposal"`
+	Targets   []byte `json:"targets"`
+	Admitted  bool   `json:"admitted"`
 }
 
 func (q *Queries) GetWeChatBotOccurrence(ctx context.Context, arg GetWeChatBotOccurrenceParams) (GetWeChatBotOccurrenceRow, error) {
@@ -154,6 +156,8 @@ func (q *Queries) GetWeChatBotOccurrence(ctx context.Context, arg GetWeChatBotOc
 	var i GetWeChatBotOccurrenceRow
 	err := row.Scan(
 		&i.ID,
+		&i.HumanID,
+		&i.AccountID,
 		&i.Proposal,
 		&i.Targets,
 		&i.Admitted,

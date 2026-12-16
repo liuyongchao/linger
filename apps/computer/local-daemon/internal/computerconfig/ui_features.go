@@ -25,6 +25,7 @@ type UIFeatures struct {
 	MicroPrefix bool `json:"micro_prefix"`
 	AppHints    bool `json:"app_hints"`
 	PiP         bool `json:"pip"`
+	HumanPageBG bool `json:"human_page_bg"`
 }
 
 // DefaultUIFeatures returns the default toggle set with every slice enabled.
@@ -41,6 +42,7 @@ func DefaultUIFeatures() UIFeatures {
 		MicroPrefix: true,
 		AppHints:    true,
 		PiP:         true,
+		HumanPageBG: true,
 	}
 }
 
@@ -142,6 +144,8 @@ func ParseUIFeatures(raw string) UIFeatures {
 			features.AppHints = enable
 		case "pip":
 			features.PiP = enable
+		case "human_page_bg":
+			features.HumanPageBG = enable
 		}
 	}
 	return features
@@ -199,6 +203,9 @@ func (f UIFeatures) Encode() string {
 	}
 	if f.PiP {
 		enabled = append(enabled, "pip")
+	}
+	if f.HumanPageBG {
+		enabled = append(enabled, "human_page_bg")
 	}
 	return strings.Join(enabled, ",")
 }

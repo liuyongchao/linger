@@ -66,6 +66,15 @@ The owner reviews names or selects recipients, time, time zone and content
 before confirming. Only the authenticated owner can authorize or revoke.
 Group wake policy and preview access stay separate from this permission.
 
+The optional flexible setting allows the owner to run the same delivery
+on demand, change its time or skip today's occurrence. Existing grants
+remain schedule-only. TeamHub validates a single original owner message
+for the Agent's `control` command. Generic Agent commands cannot edit a
+bound Routine. A scheduled or manual delivery consumes the same local day
+for each recipient. Makeup excludes confirmed and unresolved attempts.
+An intentional repeat requires exact names from the approved list.
+Channels still checks the same approved job before sending each part.
+
 TeamHub enqueues one job per approved recipient and scheduled occurrence
 of the existing Room Routine. Channels records no incoming message, quote
 or archive checkpoint for this work. Fixed text goes directly to each

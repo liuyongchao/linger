@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/uiruntime"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -106,7 +107,7 @@ type paceRecord struct {
 	Cooldowns map[string]time.Time `json:"cooldowns,omitempty"`
 }
 
-var errBrowserSiteCooldown = errors.New("COMPUTER_SITE_COOLDOWN")
+var errBrowserSiteCooldown = uiruntime.WithErrorCode(errors.New("COMPUTER_SITE_COOLDOWN"), "COMPUTER_SITE_COOLDOWN")
 
 // coolingError refuses work on the first of sites that is in its cooldown.
 func (r paceRecord) coolingError(sites []string, now time.Time) error {
@@ -257,7 +258,7 @@ func checkAgentBrowserURL(address string, allowDeepLink bool) error {
 	if !blocked {
 		return nil
 	}
-	return fmt.Errorf("COMPUTER_DEEPLINK_BLOCKED: constructed search or filter URL %s is blocked in the anti-bot browser; open %s://%s/ and navigate through the site's live search box and links instead (pass allow_deep_link: true only for an explicit user-supplied URL): %w", trimmed, parsed.Scheme, parsed.Host, errNotSent)
+	return uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_DEEPLINK_BLOCKED: constructed search or filter URL %s is blocked in the anti-bot browser; open %s://%s/ and navigate through the site's live search box and links instead (pass allow_deep_link: true only for an explicit user-supplied URL): %w", trimmed, parsed.Scheme, parsed.Host, errNotSent), "COMPUTER_DEEPLINK_BLOCKED")
 }
 
 // checkAgentBrowserLaunchArgs validates launch_app arguments when agent_browser
@@ -341,7 +342,7 @@ func (op *operation) claimAgentChrome() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if owner := m.agentChromeOwner; owner != nil && owner != op && !owner.ended() {
-		return fmt.Errorf("COMPUTER_BUSY: another task is using the Computer's own browser until it ends; nothing was sent. Tell the user and try again later: %w", errNotSent)
+		return codedErrorf("COMPUTER_BUSY", "another task is using the Computer's own browser until it ends; nothing was sent. Tell the user and try again later: %w", errNotSent)
 	}
 	m.agentChromeOwner = op
 	return nil
@@ -353,13 +354,23 @@ func (op *operation) claimAgentChrome() error {
 // budgets. It returns how many inputs the call may still send. A script
 // reserves none up front; countScriptInputs adds what it sent.
 func (op *operation) paceAgentChrome(ctx context.Context, reserve int) (int, error) {
+	return op.paceAgentChromeForSite(ctx, reserve, "")
+}
+
+// Playwright knows its target independently of the desktop browser. Keep
+// the shared input budget without claiming the site for the desktop.
+func (op *operation) paceAgentChromeForSite(ctx context.Context, reserve int, site string) (int, error) {
 	m := op.manager
 	checkBlocked := func() (int, []string, error) {
 		op.mu.Lock()
-		blocked, sent, sites := op.chromeBlocked, op.chromeInputs, slices.Collect(maps.Keys(op.chromeSites))
+		blocked, sent := op.chromeBlocked, op.chromeInputs
+		sites := []string{site}
+		if site == "" {
+			sites = slices.Collect(maps.Keys(op.chromeSites))
+		}
 		op.mu.Unlock()
 		if blocked != "" {
-			return 0, nil, fmt.Errorf("COMPUTER_SITE_BLOCKED: this task reported %s in the Computer's own browser, so it sends that browser no more input; tell the user what the page asks for and end the task: %w", blocked, errNotSent)
+			return 0, nil, codedErrorf("COMPUTER_SITE_BLOCKED", "this task reported %s in the Computer's own browser, so it sends that browser no more input; tell the user what the page asks for and end the task: %w", blocked, errNotSent)
 		}
 		return sent, sites, nil
 	}
@@ -383,7 +394,7 @@ func (op *operation) paceAgentChrome(ctx context.Context, reserve int) (int, err
 	left := min(agentChromeTaskInputs-sent, agentChromeDailyInputs-record.Inputs)
 	if left < max(reserve, 1) {
 		m.paceMu.Unlock()
-		return 0, fmt.Errorf("COMPUTER_INPUT_BUDGET: the Computer's own browser has had its %d inputs for this task or %d for today; report what was done and end the task: %w", agentChromeTaskInputs, agentChromeDailyInputs, errNotSent)
+		return 0, uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_INPUT_BUDGET: the Computer's own browser has had its %d inputs for this task or %d for today; report what was done and end the task: %w", agentChromeTaskInputs, agentChromeDailyInputs, errNotSent), "COMPUTER_INPUT_BUDGET")
 	}
 	cutoff := now.Add(-agentChromeBurstWindow)
 	m.paceWindow = slices.DeleteFunc(m.paceWindow, func(ts time.Time) bool { return ts.Before(cutoff) })
@@ -418,7 +429,7 @@ func (op *operation) paceAgentChrome(ctx context.Context, reserve int) (int, err
 	}
 	left = min(agentChromeTaskInputs-sent, agentChromeDailyInputs-record.Inputs)
 	if left < max(reserve, 1) {
-		return 0, fmt.Errorf("COMPUTER_INPUT_BUDGET: the Computer's own browser has had its %d inputs for this task or %d for today; report what was done and end the task: %w", agentChromeTaskInputs, agentChromeDailyInputs, errNotSent)
+		return 0, uiruntime.WithErrorCode(fmt.Errorf("COMPUTER_INPUT_BUDGET: the Computer's own browser has had its %d inputs for this task or %d for today; report what was done and end the task: %w", agentChromeTaskInputs, agentChromeDailyInputs, errNotSent), "COMPUTER_INPUT_BUDGET")
 	}
 	if reserve > 0 {
 		record.Inputs += reserve
@@ -499,7 +510,7 @@ func (c *cuaSession) countScriptInputs(result json.RawMessage) {
 	}
 }
 
-const reportBlockerDescription = "Report a check on a page of the Computer's own browser that only the user may pass, as soon as a read or screenshot shows one. kind: captcha (a puzzle, slider or image check), verification (a code by text or mail, a QR scan, an identity check), login_required (a sign-in wall), rate_limited (the site says there were too many requests or asks to try later), content_unavailable (only this item cannot be viewed). url is the page's address as the address bar shows it. Except after content_unavailable, which only skips that item, the Computer sends that browser no more input in this task. Never try to pass the check yourself."
+const reportBlockerDescription = "Report a check on a page of the Computer's own browser that only the user may pass, as soon as a read or screenshot shows one. kind: captcha (a puzzle, slider or image check), verification (a code by text or mail, a QR scan, an identity check), login_required (a sign-in wall), rate_limited (the site says there were too many requests or asks to try later), content_unavailable (only this item cannot be viewed). Pass only the current origin (scheme and host, no path or query) as url. Return the report result. Only takeover=returned allows checking the original tab again. Skip content_unavailable items and respect rate limits. Never try to pass the check yourself."
 
 func reportBlockerSchema() json.RawMessage {
 	encoded, _ := json.Marshal(schema(map[string]any{
@@ -576,7 +587,7 @@ func (op *operation) refuseOtherBrowserOnChromeSite(urls []string) error {
 	defer op.mu.Unlock()
 	for _, address := range urls {
 		if site := siteOf(address); site != "" && op.chromeSites[site] {
-			return fmt.Errorf("COMPUTER_BROWSER_REFUSED: this task uses %s in the Computer's own browser, so it opens that site in no other app; if that browser cannot show the page, tell the user and end the task: %w", site, errNotSent)
+			return codedErrorf("COMPUTER_BROWSER_REFUSED", "this task uses %s in the Computer's own browser, so it opens that site in no other app; if that browser cannot show the page, tell the user and end the task: %w", site, errNotSent)
 		}
 	}
 	return nil
@@ -604,10 +615,10 @@ func (op *operation) refuseBrowserOnChromeSite(name string, args json.RawMessage
 	opened := op.chromeSites[site]
 	op.mu.Unlock()
 	if opened {
-		return fmt.Errorf("COMPUTER_BROWSER_REFUSED: this task uses %s in the Computer's own browser, so the browser tools stay off that site; keep working with the computer tools in that browser", site)
+		return codedErrorf("COMPUTER_BROWSER_REFUSED", "this task uses %s in the Computer's own browser, so the browser tools stay off that site; keep working with the computer tools in that browser", site)
 	}
 	if err := op.manager.coolingSite([]string{site}); err != nil {
-		return fmt.Errorf("COMPUTER_BROWSER_REFUSED: %w", err)
+		return codedErrorf("COMPUTER_BROWSER_REFUSED", "%w", err)
 	}
 	return nil
 }

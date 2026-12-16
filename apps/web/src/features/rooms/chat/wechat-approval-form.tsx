@@ -149,12 +149,14 @@ function Review({
   const [time, setTime] = useState(proposal.time ?? (digest ? "15:00" : ""));
   const [text, setText] = useState(proposal.text ?? "");
   const [editing, setEditing] = useState(false);
+  const [flexible, setFlexible] = useState(false);
+  const flexibleHint = useId();
   // Pin the revision the owner saw, even during a Room event or refetch.
   const [choice, setChoice] = useState(() => {
     const same = daily.filter((row) => {
       if (
         !row.enabled ||
-        clock(row) !== time ||
+        (!proposal.routine_id && clock(row) !== time) ||
         row.cadence?.timezone !== timezone
       )
         return false;
@@ -180,6 +182,31 @@ function Review({
   );
   const [selected, setSelected] = useState(matches.selected);
   const [acknowledged, setAcknowledged] = useState(false);
+  const current =
+    choice && !stale
+      ? grants.find(
+          (grant) =>
+            grant.state === "active" &&
+            grant.routine_id === choice.id &&
+            grant.routine_revision === String(choice.revision) &&
+            grant.proposal.mode === proposal.mode,
+        )?.targets
+      : undefined;
+  const canRestore =
+    current?.length &&
+    current.every((target) =>
+      matches.items.some(
+        (item) =>
+          item.id === target.id &&
+          item.kind === target.kind &&
+          item.name === target.name,
+      ),
+    );
+  function selectRecipients(next: Set<string>) {
+    setSelected(next);
+    setAcknowledged(false);
+    setFlexible(false);
+  }
   const unconfirmed =
     matches.missing.length > 0 ||
     matches.ambiguous.length > 0 ||
@@ -204,6 +231,7 @@ function Review({
         mode: proposal.mode,
         time,
         timezone,
+        ...(flexible ? { flexible: true } : {}),
         ...(digest ? {} : { text }),
       },
       targets: recipients.map(targetIdentity),
@@ -262,13 +290,14 @@ function Review({
                     aria-label={t(m.routine)}
                     value={stale ? "" : (choice?.id ?? "new")}
                     placeholder={t(m.chooseRoutine)}
-                    onValueChange={(id) =>
+                    onValueChange={(id) => {
                       setChoice(
                         id === "new"
                           ? null
                           : daily.find((row) => row.id === id),
-                      )
-                    }
+                      );
+                      setFlexible(false);
+                    }}
                   >
                     <SelectItem value="new">{t(m.newRoutine)}</SelectItem>
                     {daily.map((item) => (
@@ -286,7 +315,10 @@ function Review({
                 <span className="text-muted-foreground">{t(m.message)}</span>
                 <textarea
                   value={text}
-                  onChange={(event) => setText(event.target.value)}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setFlexible(false);
+                  }}
                   maxLength={2000}
                   className="ui-field-control block min-h-20 w-full resize-y px-3 py-2 text-sm"
                   rows={3}
@@ -299,9 +331,23 @@ function Review({
         {stale ? (
           <FormFeedback tone="warning">{t(m.changedRoutine)}</FormFeedback>
         ) : choice ? (
-          <p className="text-xs leading-relaxed text-app-muted">
-            {t(m.replaceRoutine, { name: routineName(choice) })}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="text-xs leading-relaxed text-app-muted">
+              {t(m.replaceRoutine, { name: routineName(choice) })}
+            </p>
+            {canRestore && current ? (
+              <Button
+                type="button"
+                size="compact"
+                tone="ghost"
+                onClick={() =>
+                  selectRecipients(new Set(current.map((item) => item.id)))
+                }
+              >
+                {t(m.currentRecipients)}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
         <div className="space-y-2 border-t border-border pt-2">
           {matches.ambiguous.length ? (
@@ -320,10 +366,7 @@ function Review({
             items={matches.items}
             recipients={recipients}
             selected={selected}
-            onSelect={(next) => {
-              setSelected(next);
-              setAcknowledged(false);
-            }}
+            onSelect={selectRecipients}
           />
           {unconfirmed ? (
             <label className="flex items-center gap-2 text-sm">
@@ -336,6 +379,26 @@ function Review({
               {t(m.partial)}
             </label>
           ) : null}
+        </div>
+        <div className="space-y-1 border-t border-border pt-3">
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              aria-describedby={flexibleHint}
+              data-voice-risk="confirm"
+              disabled={recipients.length === 0 || stale}
+              checked={flexible}
+              onChange={(event) => setFlexible(event.target.checked)}
+            />
+            {t(m.flexible)}
+          </label>
+          <p
+            id={flexibleHint}
+            className="ps-6 text-xs leading-relaxed text-app-muted"
+          >
+            {t(m.flexibleHint)}
+          </p>
         </div>
         {error ? <FormFeedback tone="danger">{error}</FormFeedback> : null}
       </fieldset>

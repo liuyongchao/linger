@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/jobs"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/messagecreation"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/store"
 )
 
@@ -156,15 +157,22 @@ func (s *Service) skipBrowserConnectionBeforeDecision(
 }
 
 // lockDecisionRoom takes the membership locks before card rows, matching Room
-// mutations.
-func lockDecisionRoom(ctx context.Context, tx pgx.Tx, roomID string) error {
+// mutations. When tipHumanActorID is non-empty, it takes the wider Human-level
+// search-key-tip lock before the Room membership lock to keep lock order
+// strictly Human -> Room -> rows.
+func lockDecisionRoom(ctx context.Context, tx pgx.Tx, roomID, tipHumanActorID string) error {
 	queries := store.New(tx)
-	_, err := queries.GetRoomTenantID(ctx, roomID)
+	tenantID, err := queries.GetRoomTenantID(ctx, roomID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if tipHumanActorID != "" {
+		if err := queries.AcquireAdvisoryTransactionLock(ctx, "search-key-tip|"+tenantID+"|"+tipHumanActorID); err != nil {
+			return err
+		}
 	}
 	return queries.AcquireAdvisoryTransactionLock(ctx, "room-membership|"+roomID)
 }
@@ -322,11 +330,37 @@ func (s *Service) beginConnectionAuthorization(ctx context.Context, tx pgx.Tx, a
 	}
 }
 
-// SettleConnectionAuthorizations settles the cards waiting on a Connection that
-// just became active.
+// SettleConnectionAuthorizations settles authorizing cards bound to this
+// Connection and pending cards whose requesting Agent already holds an active
+// grant on this now-active Connection (for example AnotherMe or an existing
+// granted account that was reconnected externally).
 func (s *Service) SettleConnectionAuthorizations(ctx context.Context, connectionID string) error {
-	return s.settleConnectionAuthorizations(ctx, `SELECT id FROM decisions
- WHERE kind='connection_auth' AND status='authorizing' AND answer->>'connection_id'=$1 ORDER BY id`, connectionID)
+	return s.settleConnectionAuthorizations(ctx, `SELECT decision.id FROM decisions decision
+ JOIN rooms room ON room.id=decision.room_id AND room.deletion_started_at IS NULL
+ WHERE decision.kind='connection_auth' AND (
+   (decision.status='authorizing' AND decision.answer->>'connection_id'=$1)
+   OR (
+     decision.status='pending'
+     AND decision.expires_at>clock_timestamp()
+     AND EXISTS (
+       SELECT 1
+       FROM actors human
+       JOIN external_connections conn
+         ON conn.id=$1
+        AND conn.account_id=human.account_id
+        AND conn.provider=decision.view->>'app_key'
+        AND conn.status='active'
+        AND (coalesce(decision.view->>'account','')='' OR lower(coalesce(conn.identity_label,''))=lower(decision.view->>'account'))
+       JOIN external_connection_agent_grants g
+         ON g.connection_id=conn.id
+        AND g.agent_actor_id=decision.requested_by_actor_id
+        AND g.status='active'
+       WHERE human.id=decision.decider_actor_id
+         AND human.tenant_id=decision.tenant_id
+     )
+   )
+ )
+ ORDER BY decision.id`, connectionID)
 }
 
 // ReconcileConnectionAuthorizations is the safety net for cards whose
@@ -338,7 +372,28 @@ func (s *Service) ReconcileConnectionAuthorizations(ctx context.Context) error {
 	return s.settleConnectionAuthorizations(ctx, `SELECT decision.id FROM decisions decision
  JOIN rooms room ON room.id=decision.room_id AND room.deletion_started_at IS NULL
  WHERE decision.kind='connection_auth' AND decision.status IN ('pending','authorizing')
- AND (decision.status='authorizing' OR decision.expires_at<=clock_timestamp())
+ AND (
+   decision.status='authorizing'
+   OR decision.expires_at<=clock_timestamp()
+   OR (
+     decision.status='pending'
+     AND EXISTS (
+       SELECT 1
+       FROM actors human
+       JOIN external_connections conn
+         ON conn.account_id=human.account_id
+        AND conn.provider=decision.view->>'app_key'
+        AND conn.status='active'
+        AND (coalesce(decision.view->>'account','')='' OR lower(coalesce(conn.identity_label,''))=lower(decision.view->>'account'))
+       JOIN external_connection_agent_grants g
+         ON g.connection_id=conn.id
+        AND g.agent_actor_id=decision.requested_by_actor_id
+        AND g.status='active'
+       WHERE human.id=decision.decider_actor_id
+         AND human.tenant_id=decision.tenant_id
+     )
+   )
+ )
  ORDER BY decision.decided_at NULLS FIRST,decision.id LIMIT 100`)
 }
 
@@ -442,6 +497,52 @@ func (s *Service) settleConnectionAuthorization(ctx context.Context, id string) 
 		case current != "pending" && !reauthorizing:
 			next = "failed"
 		}
+	case status == "pending":
+		eligible, err := connectionAuthParticipants(ctx, tx, tenantID, roomID, humanID, agentID)
+		if err != nil {
+			return err
+		}
+		if !eligible || s.connections == nil || !s.connections.SupportsAgentTools(view.AppKey) || accountID == "" {
+			break
+		}
+		var grantedConnectionID string
+		err = tx.QueryRow(ctx, `SELECT conn.id
+ FROM external_connections conn
+ JOIN external_connection_agent_grants g
+   ON g.connection_id=conn.id
+  AND g.agent_actor_id=$4
+  AND g.status='active'
+ WHERE conn.account_id=$1
+   AND conn.provider=$2
+   AND conn.status='active'
+   AND ($3='' OR lower(coalesce(conn.identity_label,''))=lower($3))
+ ORDER BY conn.active_since DESC NULLS LAST,conn.id
+ LIMIT 1
+ FOR SHARE OF conn`, accountID, view.AppKey, strings.TrimSpace(view.Account), agentID).Scan(&grantedConnectionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		answerJSON, err := json.Marshal(decisionAnswer{Decision: "approve", ConnectionID: grantedConnectionID})
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE decisions
+ SET status='succeeded', answer=$2::jsonb, decided_at=clock_timestamp(),
+     decided_by_actor_id=decider_actor_id, finished_at=clock_timestamp()
+ WHERE id=$1 AND status='pending'`, id, answerJSON)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return tx.Commit(ctx)
+		}
+		if err := endSettledDecision(ctx, tx, id, alterEgo); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	if next == "" {
 		return tx.Commit(ctx)
@@ -538,14 +639,24 @@ func (s *Service) answerConnectionCard(ctx context.Context, id string, answer de
 		return err
 	}
 	var alterEgo bool
+	var kind, tenantID, deciderActorID, messageID string
+	var view []byte
 	err = tx.QueryRow(ctx, `UPDATE decisions SET status='answered', answer=$2::jsonb, result=coalesce($3::jsonb,result),
  decided_at=clock_timestamp(), decided_by_actor_id=decider_actor_id, finished_at=clock_timestamp()
- WHERE id=$1 AND status='pending' RETURNING alter_ego_task_id IS NOT NULL`, id, encoded, result).Scan(&alterEgo)
+ WHERE id=$1 AND status='pending'
+ RETURNING alter_ego_task_id IS NOT NULL, kind, view, tenant_id, decider_actor_id, message_id`, id, encoded, result).
+		Scan(&alterEgo, &kind, &view, &tenantID, &deciderActorID, &messageID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if isNonBlockingSearchKeyTip(kind, view) {
+		if err := messagecreation.AdvanceCards(ctx, store.New(tx), tenantID, deciderActorID, []string{messageID}); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	if err := endSettledDecision(ctx, tx, id, alterEgo); err != nil {
 		return err

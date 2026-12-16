@@ -142,12 +142,26 @@ import {
   withoutRepeat,
 } from "./live-worker.js";
 
+import { OpenAILiveSession } from "./openai-live.js";
+import {
+  audio,
+  backend,
+  begin,
+  call,
+  complete,
+  heard,
+  socket,
+} from "../test/openai-socket.js";
+
+vi.mock("ws", () => import("../test/openai-socket.js"));
+
 const sessionId = "voice_session_test";
 const publisher = { identity: `publisher-${sessionId}` };
 const turnA = liveTurnId(sessionId, "item-a");
 const turnB = liveTurnId(sessionId, "item-b");
 
 class FakeSession {
+  playbackBuffer?: { targetMs: number; maxWaitMs: number };
   private queue: LiveEvent[] = [];
   private waiters: Array<() => void> = [];
   private failure?: Error;
@@ -1551,6 +1565,220 @@ describe("LiveVoiceWorker", () => {
     expect(test.session().cancel).not.toHaveBeenCalled();
     await test.shutdown();
   });
+
+  it.each(["pending update", "silent delegation"])(
+    "keeps a GPT-Live request when the user interrupts a %s before audio",
+    async (kind) => {
+      const test = await harness({
+        openSession: (setup) =>
+          OpenAILiveSession.open({
+            apiKey: "test",
+            setup: Promise.resolve(setup),
+          }),
+      });
+      try {
+        const creates = () =>
+          socket.sent.filter((event) => event.type === "response.create");
+        if (kind === "pending update") {
+          test.setAlerts([{ alert_id: "a1", text: "Room alert" }]);
+          await vi.waitFor(() => expect(creates()).toHaveLength(1));
+        } else {
+          heard("First");
+          begin("old");
+          await vi.waitFor(
+            () => expect(test.ofType("user_turn")).toHaveLength(1),
+            { timeout: 2500 },
+          );
+        }
+        // Deliver the delegation before the worker dequeues speech_started.
+        heard("Speak faster");
+        begin("speed");
+        call("speed", "set_speed", "change", '{"speed":1.2}');
+        complete("speed");
+        if (kind === "pending update") {
+          // The named response arrived first. The separate acknowledgement
+          // proves that the delayed update did not own the speed change.
+          socket.receive({
+            type: "response.event",
+            client_event_id: creates()[0]!.event_id,
+            delegation_id: null,
+            event: { type: "response.created", response: { id: "res-" } },
+          });
+          complete("");
+        }
+        await vi.waitFor(() =>
+          expect(socket.sent).toContainEqual(
+            expect.objectContaining({
+              item: expect.objectContaining({
+                call_id: "change",
+                output: expect.stringContaining("speed_changed"),
+              }),
+            }),
+          ),
+        );
+        expect(creates()).toHaveLength(kind === "pending update" ? 2 : 1);
+        socket.receive({
+          type: "session.output_transcript.delta",
+          delta: "Faster",
+        });
+        audio(1400, 9);
+        audio(0, 9);
+        await vi.waitFor(() =>
+          expect(test.source().frames.some((frame) => frame[0] === 1400)).toBe(
+            true,
+          ),
+        );
+        expect(test.ofType("user_turn").at(-1)?.text).toBe("Speak faster");
+        expect(test.ofType("reply_delta").at(-1)).toMatchObject({
+          text: "Faster",
+          turn_id: test.ofType("user_turn").at(-1)!.turn_id,
+        });
+      } finally {
+        const closing = test.shutdown();
+        socket.receive({ type: "session.closed" });
+        await closing;
+      }
+    },
+  );
+
+  it.each(["generating", "draining"])(
+    "stops a %s GPT-Live reply when the transcript arrives after local playback resumed",
+    async (phase) => {
+      const test = await harness({
+        openSession: (setup) =>
+          OpenAILiveSession.open({
+            apiKey: "test",
+            setup: Promise.resolve(setup),
+          }),
+      });
+      try {
+        const source = test.source();
+        source.queueFrames = true;
+        heard("First");
+        socket.receive({
+          type: "session.output_transcript.delta",
+          delta: "Old reply",
+        });
+        audio(800, 9);
+        if (phase === "draining") audio(0, 8);
+        await vi.waitFor(() => expect(source.queued).toBeGreaterThan(0));
+        for (let i = 0; i < 8; i++) test.track.frame(1);
+        await vi.waitFor(() => expect(source.clears).toBe(1));
+        // Thirty quiet VAD windows resume the old audio and clear admission.
+        for (let i = 0; i < 30; i++) test.track.frame(0);
+        await vi.waitFor(() => expect(source.queued).toBeGreaterThan(0));
+        const first = test.ofType("user_turn")[0]!.turn_id;
+        heard("Second");
+        await vi.waitFor(() =>
+          expect(test.ofType("user_partial").at(-1)?.text).toBe("Second"),
+        );
+        expect(source.queued).toBe(0);
+        expect(test.ofType("reply_interrupted")).toMatchObject([
+          { turn_id: first },
+        ]);
+        expect(test.ofType("reply_done")).toHaveLength(
+          phase === "draining" ? 1 : 0,
+        );
+        socket.receive({
+          type: "session.output_transcript.delta",
+          delta: "New reply",
+        });
+        audio(900, 9);
+        audio(0, 9);
+        await vi.waitFor(() =>
+          expect(test.ofType("reply_done").at(-1)?.text).toBe("New reply"),
+        );
+        expect(source.frames.some((frame) => frame[0] === 900)).toBe(true);
+      } finally {
+        test.source().queued = 0;
+        const closing = test.shutdown();
+        socket.receive({ type: "session.closed" });
+        await closing;
+      }
+    },
+  );
+
+  it.each(["provider", "early provider", "local"])(
+    "keeps a GPT-Live tool turn intact after %s interruption",
+    async (source) => {
+      const test = await harness({
+        openSession: (setup) =>
+          OpenAILiveSession.open({
+            apiKey: "test",
+            setup: Promise.resolve(setup),
+          }),
+        openDetector:
+          source !== "local"
+            ? async () => {
+                throw new Error("Unavailable");
+              }
+            : undefined,
+      });
+      try {
+        test.source().queueFrames = true;
+        heard("First");
+        audio(800, source === "early provider" ? 4 : 9);
+        // Finish the transcript and generation while audio is still draining.
+        if (source === "provider") audio(0, 8);
+        await vi.waitFor(() => expect(test.source().queued).toBeGreaterThan(0));
+        if (source === "local") {
+          for (let i = 0; i < 22; i++) test.track.frame(1);
+          await vi.waitFor(() =>
+            expect(test.ofType("reply_interrupted")).toHaveLength(1),
+          );
+        }
+        heard(source === "local" ? "Speak faster" : "Speak");
+        if (source !== "local") {
+          // The delegation starts before the worker sees speech_started.
+          begin("speed");
+          await vi.waitFor(() =>
+            expect(test.ofType("reply_interrupted")).toHaveLength(1),
+          );
+          if (source === "early provider")
+            expect(test.ofType("reply_done")).toHaveLength(0);
+          heard(" faster");
+        } else begin("speed");
+        call("speed", "set_speed", "change", '{"speed":1.2}');
+        complete("speed");
+        await vi.waitFor(() =>
+          expect(test.ofType("user_turn").map((e) => e.text)).toEqual([
+            "First",
+            "Speak faster",
+          ]),
+        );
+        await vi.waitFor(() =>
+          expect(socket.sent).toContainEqual(
+            expect.objectContaining({
+              item: expect.objectContaining({
+                call_id: "change",
+                output: expect.stringContaining("speed_changed"),
+              }),
+            }),
+          ),
+        );
+        socket.receive({
+          type: "session.output_transcript.delta",
+          delta: "Done",
+        });
+        audio(1400, 9);
+        audio(0, 9);
+        await vi.waitFor(() =>
+          expect(test.source().frames.some((frame) => frame[0] === 1400)).toBe(
+            true,
+          ),
+        );
+        expect(test.ofType("reply_delta").at(-1)).toMatchObject({
+          text: "Done",
+          turn_id: test.ofType("user_turn")[1]!.turn_id,
+        });
+      } finally {
+        test.source().queued = 0;
+        const closing = test.shutdown();
+        socket.receive({ type: "session.closed" });
+        await closing;
+      }
+    },
+  );
 
   it("allows provider interruption when local speech detection is unavailable", async () => {
     const test = await harness({
@@ -3569,6 +3797,24 @@ describe("LiveVoiceWorker background work", () => {
     await test.shutdown();
   });
 
+  it("respects a streaming provider's initial buffer but flushes a short finished utterance immediately", async () => {
+    const test = await harness();
+    test.session().playbackBuffer = { targetMs: 500, maxWaitMs: 260 };
+    test
+      .session()
+      .emit(
+        { type: "transcript_completed", itemId: "u1", text: "Hi" },
+        { type: "response_started" },
+        { type: "audio_started", update: false },
+        { type: "audio_delta", pcm: pcm(4_800) },
+      );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(test.source().frames).toHaveLength(0);
+    test.session().emit({ type: "audio_done" });
+    await vi.waitFor(() => expect(test.source().frames).toHaveLength(10));
+    await test.shutdown();
+  });
+
   it("feeds subsequent audio chunks into AudioSource immediately without waiting for playout to run dry", async () => {
     const test = await harness();
     test.source().queueFrames = true;
@@ -4282,6 +4528,83 @@ describe("LiveVoiceWorker background work", () => {
     );
     expect(test.session().cancel).not.toHaveBeenCalled();
     await test.shutdown();
+  });
+
+  it("ends GPT-Live after a delegated hangup with an unpunctuated farewell", async () => {
+    const test = await harness({
+      openSession: (setup) =>
+        OpenAILiveSession.open({
+          apiKey: "test",
+          setup: Promise.resolve(setup),
+        }),
+    });
+    try {
+      heard("Goodbye");
+      begin("finish");
+      call("finish", "end_voice_mode", "leave");
+      complete("finish");
+      await vi.waitFor(() =>
+        expect(test.ofType("tool_request")).toHaveLength(1),
+      );
+      const request = test.ofType("tool_request")[0]!;
+      expect(request).toMatchObject({
+        tool: "end_voice_mode",
+        turn_id: test.ofType("user_turn")[0]!.turn_id,
+      });
+      test.send({
+        type: "tool_result",
+        call_id: request.call_id,
+        text: '{"status":"done"}',
+      });
+      await vi.waitFor(() =>
+        expect(socket.sent.at(-1)).toMatchObject({
+          type: "response.create",
+          event_id: expect.any(String),
+        }),
+      );
+      backend("finish", {
+        type: "response.created",
+        response: { id: "res-finish" },
+      });
+      complete("finish");
+      socket.receive({ type: "session.output_transcript.delta", delta: "Bye" });
+      audio(900, 6);
+      audio(0, 10);
+      await vi.waitFor(() =>
+        expect(test.ofType("playout_done")).toHaveLength(1),
+      );
+      expect(test.ofType("playout_done")[0]!.turn_id).toBe(request.turn_id);
+      expect(test.ofType("reply_done")).toHaveLength(1);
+      expect(test.ofType("tool_request")).toHaveLength(1);
+    } finally {
+      const closing = test.shutdown();
+      socket.receive({ type: "session.closed" });
+      await closing;
+    }
+  });
+
+  it("reconnects GPT-Live before retrying an unacknowledged report", async () => {
+    const test = await harness({
+      openSession: (setup) =>
+        OpenAILiveSession.open({
+          apiKey: "test",
+          setup: Promise.resolve(setup),
+        }),
+    });
+    try {
+      const first = socket;
+      const requests = (connection: typeof socket) =>
+        connection.sent.filter((e) => e.type === "response.create");
+      test.setAlerts([{ alert_id: "a1", text: "Room alert" }]);
+      await vi.waitFor(() => expect(requests(first)).toHaveLength(1));
+      await vi.waitFor(() => expect(socket).not.toBe(first));
+      expect(requests(first)).toHaveLength(1);
+      await vi.waitFor(() => expect(requests(socket)).toHaveLength(1));
+    } finally {
+      const closing = test.shutdown();
+      socket.receive({ type: "session.closed" });
+      await closing;
+    }
   });
 
   it("replaces a session that never took up an update and tells it there", async () => {
@@ -5689,6 +6012,15 @@ describe("createDetectorResampler", () => {
 });
 
 describe("clientTools", () => {
+  it("keeps the same client tools and restrictions on both cloud engines", () => {
+    for (const client of ["web", "mobile", undefined] as const) {
+      expect(clientTools(client, "openai")).toEqual(clientTools(client, "xai"));
+    }
+    expect(clientTools("mobile", "openai").map((tool) => tool.name)).toEqual([
+      "end_voice_mode",
+    ]);
+  });
+
   it("keeps full page_action for xAI and returns a compact lossless version for cascaded live", () => {
     expect(clientTools("mobile", "cascaded").map((t) => t.name)).toEqual([
       "end_voice_mode",

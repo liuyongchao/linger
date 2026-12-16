@@ -391,6 +391,8 @@ it("masks historical ui_exec observations at watermark while preserving latest, 
 
 it("reads pre-resolved Go UI feature JSON with safe off fallback", async () => {
   const { resolveUiFeatures } = await loadPiMcp();
+  expect(resolveUiFeatures(undefined).human_page_bg).toBe(true);
+  expect(resolveUiFeatures("off").human_page_bg).toBe(false);
   expect(resolveUiFeatures(undefined).mask).toBe(true);
   expect(resolveUiFeatures("off").mask).toBe(false);
   expect(resolveUiFeatures("off").think_gears).toBe(false);
@@ -402,12 +404,14 @@ it("reads pre-resolved Go UI feature JSON with safe off fallback", async () => {
       think_gears: true,
       app_hints: false,
       pi_recovery: false,
+      human_page_bg: false,
     }),
   );
   expect(parsed.pi_recovery).toBe(false);
   expect(parsed.mask).toBe(false);
   expect(parsed.think_gears).toBe(true);
   expect(parsed.app_hints).toBe(false);
+  expect(parsed.human_page_bg).toBe(false);
   expect(parsed.guide_v2).toBe(true);
 });
 

@@ -48,9 +48,15 @@
   where the Daemon publishes its recovery activity and outcome.
 - When `runner.welcome` advertises `activity_progress`, managed local PolyStrata
   Pi sessions opt into per-request SSE progress (`X-Strata-Progress: 1`) and
-  project `prefilling_context` activities with bounded structured `progress`
-  fields until the first output delta arrives; delivery to connections without
-  `activity_progress` strips `progress`.
+  forward stage/total/percent updates over the local pipe to the Daemon, which
+  owns `prefilling_context` projection with bounded structured `progress` fields
+  until the first output delta arrives. To prevent UI flicker on fast cached
+  turns, `lifecycle_projection.go` holds `prefilling_context` behind a 1.8 s
+  grace delay (`prefillGraceDelay`), unconditionally suppresses tiny incremental
+  workloads (`< 800` uncached tokens), and suppresses surfacing at grace expiry
+  when progress is already near completion (`>= 85%` or `< 1 s` estimated
+  remaining). Delivery to connections without `activity_progress` strips
+  `progress`.
 - It executes the local-model library actions a Computer owner chose
   (download, cancel, load, unload, remove, refresh) through the installer's
   `localmodels` tool, and is the sole owner of localmodels stop and startup
@@ -79,13 +85,30 @@
     `model-source.json`, accepting `--claude-path`, `--codex-path`, `--pi-path`,
     `--antigravity-path`, and `--bundled-pi-path` to filter and persist
     non-harness `runtime_paths`.
-    Explicit BYOK `concurrency` (`1..32`) and private llama.cpp `/props`
+    Explicit BYOK `concurrency` (`1..32`) and private server
     `probed_slots` (`1..32`) are persisted in `byok.json`, reported on
     `ByokSummary` (manual `concurrency` only) and Pi `RuntimeModel`
     (effective manual or probed slot count) when `runner.welcome`'s
     `service_features` declares `byok_concurrency`, and stripped from
     `runner.hello` and for older Agent Services that do not advertise the
     feature.
+    BYOK saves record `supported_efforts` and `explicit_context_window` in
+    `byok.json`. At startup the Daemon refreshes the active private BYOK
+    model via `GET /models` and `GET /v1/status` in the background, with
+    `GET /props` for missing slots or thinking control. It updates Pi on changes.
+    Before each idle periodic full discovery the Daemon refreshes the active
+    automatic window, including `max_model_len`, with a five-second limit.
+    This lets a failed lookup recover without blocking a user turn. A positive
+    legacy window stays pinned. Pins still allow private startup refresh.
+    Discovery reads the resulting Pi profile without another model lookup.
+    Connection checks and Pi use off when allowed, otherwise the lowest
+    declared effort. Missing metadata can reuse the last known values only for
+    the same endpoint, model and key. When the reasoning parameters of a
+    schema probe change at startup and status cannot determine schema support,
+    discard stale results and schedule a fresh background probe. Defer low
+    effort while control discovery is pending. A listed choice of low and
+    none requires verification of low with a streaming native schema before
+    promoting a structured Live request.
   - Loaded PolyStrata models get their serving concurrency on the same status
     refresh from loopback `GET /v1/status`, with `GET /props` as a fallback
     within the same 300 ms HTTP budget. The Daemon uses the deployment's
@@ -95,6 +118,13 @@
     hardware cap, effective posture, and generation probe rules. Only a
     pending generation probe overlays the loaded row as `loading` with
     `concurrency_probing: true`.
+  - Managed models and private BYOK endpoints use PolyStrata `/v1/status`
+    for thinking control and XGrammar capabilities only when `service`
+    identifies PolyStrata. Native JSON Schema requires
+    `structured_output.constrained_decoding: true` and streaming also requires
+    explicit `stream_buffered: false`. BYOK falls back to its schema probe
+    for inconclusive status. Startup refresh preserves verified reasoning
+    budgets and leaves new streaming budgets for background verification.
   - Signed `localmodels` kit resolution and component updater
     (`internal/localmodels/kit_manifest.go`, `kit_active.go`, `tool_handle.go`,
     `kit_unpack.go`, `kit_smoke.go`, `kit_updater.go`): on startup (and in
@@ -394,23 +424,25 @@
   streaming/multi-turn `SessionKey` calls),
   Pi (`--model`, keeping `--system-prompt` purely static, injecting
   `response_format: json_schema` via `before_provider_request` for managed local
-  `llama.cpp` models and probed `openai-chat` BYOK endpoints that enforce it
+  `llama.cpp` models, capable PolyStrata deployments, and probed `openai-chat` BYOK endpoints that enforce it
   — restricting streaming `stream_deltas: true` BYOK calls to endpoints verified
   as `supported_streaming` so buffered servers keep low-TTFT token streaming,
   promoting `reasoning_effort: "none"` to `"low"` on streaming `stream_deltas: true`
-  `openai-chat` BYOK endpoints verified as `reasoning_effort_none` so compact
-  reasoning stays out of visible content and preserves silent tool-chaining rules,
+  `openai-chat` BYOK endpoints verified as `reasoning_effort_none` when the
+  model allows `low`, or on private gateways explicitly listing `low` for the
+  model without a binary chat template, so compact reasoning stays out of
+  visible content and preserves silent tool-chaining rules,
   adding `reasoning_budget_tokens: 16` only for this promotion when a private
   endpoint accepted that combination with a streaming native schema,
   and disabling thinking (`"none"`) on non-streaming `structured` calls where
   native `json_schema` is active against probed llama.cpp thinking endpoints
   (`reasoning_effort_none` or `qwen_chat_template`, gated on `"off"` being
-  permitted in `Efforts` for managed local models) while leaving cloud BYOK
+  allowed by the model's declared efforts) while leaving cloud BYOK
   endpoints untouched, and falling back once to prompt-level schema instructions
   (`PiNativeJSONSchema: false`) if a non-streaming native `json_schema` call
   fails —
-  keeping prompt-level schema instructions for `PolyStrata` and non-schema or
-  streaming-buffered BYOK calls, and resident `PiModelSessions` reuse over
+  keeping prompt-level schema instructions when enforcement or requested
+  streaming is unavailable, and resident `PiModelSessions` reuse over
   `pi --mode rpc --no-session --no-tools` for streaming/multi-turn `SessionKey`-scoped calls), and
   Antigravity (isolated headless `agy`
   `--input-format text|stream-json --output-format stream-json` with native
@@ -419,6 +451,9 @@
   `SessionKey`-scoped structured or text calls), normalizing reasoning effort against that model,
   sharing a stable empty working directory across non-workspace calls, and
   calling `ensureLocalModel` for Pi library models on demand.
+- A failed resident Pi model call logs only allowlisted assistant stop reasons,
+  token counts and reuse state alongside sanitized failure diagnostics. Never
+  log the prompt, reply, raw provider errors or arbitrary stop reason strings.
 - For legacy callers that omit `model`, a Pi background model call runs on
   whatever model Pi's profile selects by default (refused when no library model
   is loaded), and a Codex call runs the model its `config.toml` selects or the
@@ -528,11 +563,12 @@
   resolves every app-targeted tool call, batch (`run_actions`), and script
   (`run_script`) to its macOS bundle ID (`internal/linger/localtools/cua_app_target.go`),
   fails closed on mixed-app or unresolved targets, and enforces an in-script
-  allowlist in `cua_script.go`. Isolated anti-bot browser profiles share the
-  virtual bundle ID `com.heylinger.isolated-antibot-browser` (kept in sync with
-  `apps/teamhub/internal/permissionreview/card.go`), while everyday Chrome stays
-  scoped to `com.google.Chrome` unless an isolated profile `Directory` is
-  configured.
+  allowlist in `cua_script.go`. Humanlike browsing (`agent_browser: true`)
+  routes through the user's everyday browser (Chrome, Edge, Firefox, or Safari)
+  under that browser's real bundle ID rather than launching an isolated
+  anti-bot browser instance; TeamHub's `apps/teamhub/internal/permissionreview/card.go`
+  retains rendering for the legacy virtual bundle ID
+  `com.heylinger.isolated-antibot-browser` only for older Daemons.
 - Active macOS Computer Use windows are registered with the bundled
   `LingerWindowShare.app` helper (`apps/desktop/packaging/mac/linger-window-share.swift`),
   supervised by `internal/linger/localtools/window_share_darwin.go` to hold
@@ -554,11 +590,12 @@
   booleans to `extensions/pi-mcp.mjs` and its sibling modules
   `pi-ui-obs-meta.mjs` / `pi-ui-compaction.mjs` / `pi-ui-masking.mjs` /
   `pi-think-gears.mjs` / `pi-loop-recovery.mjs`, default `"all"`) provides a
-  unified runtime rollback switch across Computer Use and Pi
+  unified runtime rollback switch across Computer Use, Browser Use and Pi
   flags (`guide_v2`, `settle_v2`, `save_v2`, `ax_boost`, `browser_fast`, `mask`,
-  `think_gears`, `pi_recovery`, `micro_prefix`, `app_hints`, `pip`). Prefix any flag with `-`
-  to disable it individually (for example `"-pip,-think_gears"`), or set `"off"`
-  to restore legacy pre-overhaul behavior across Daemon, QuickJS runtime, and Pi
+  `think_gears`, `pi_recovery`, `micro_prefix`, `app_hints`, `pip`, `human_page_bg`).
+  Prefix any flag with `-` to disable it individually (for example
+  `"-pip,-think_gears"`), or set `"off"` to restore legacy pre-overhaul
+  behavior across Daemon, QuickJS runtime, and Pi
   extension (note: `micro_prefix` reverts the Daemon's local Pi skill-index
   cutoff from 32K to 16K; Agent Service's server-side 32K minimal tier remains a
   static cross-service baseline).
@@ -566,6 +603,25 @@
   `apps/computer/assets/cursor-themes/com.heylinger.cursor.purple.cua-theme`
   and is deterministically regenerated via
   `python3 apps/computer/scripts/build-linger-cursor-theme.py --cua-driver <path-to-cua-driver>`.
+
+- `internal/linger/webaccess` owns the local anonymous web-access engine and
+  authenticated loopback bridge (`127.0.0.1:0`, bearer token persisted in
+  `0600` `<StateDirectory>/runtime/web-access.json` and forwarded to Agent
+  Runtime environments as `LINGER_WEB_ACCESS_CONFIG`, with
+  `LINGER_WEB_ACCESS_CONFIG/p` in `WSLENV` on Windows):
+  - **CH2 (`anonymous_headless`)**: lazily starts one system Chrome/Edge/Chromium
+    in `--headless=new --incognito` on a throwaway Snap-safe profile deleted on
+    idle exit or shutdown, serves per-request isolated CDP BrowserContexts
+    (capped at 3 concurrent), routes all browser traffic through a shared
+    loopback HTTP/CONNECT proxy (`publicProxy`) backed by `publicOnlyDialContext`
+    (`--proxy-bypass-list=<-loopback>`, `--disable-quic`, non-proxied WebRTC UDP
+    disabled), and searches Google (5 s reachability timeout) with Bing fallback.
+  - **CH3 (`anonymous_window`)**: opens a single throwaway zero-CDP real
+    desktop browser window (never passing `--remote-debugging-port` or
+    `--remote-debugging-pipe`), routes all traffic through the same loopback
+    public-only proxy, reads rendered page/SERP signals through the OS
+    accessibility tree, deletes its temporary profile on exit, and fails closed
+    with `desktop_unavailable` when no unlocked desktop session exists.
 
 ## Unified Runtime Setup
 

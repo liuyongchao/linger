@@ -307,7 +307,7 @@ export interface paths {
     };
     /**
      * Follow Room Events and invalidation hints for the current Account over one SSE connection.
-     * @description For each room cursor the stream first replays that Room's events after the cursor from PostgreSQL, then follows them live as room.event, in room_seq order and at least once; a client pages GET /v0/rooms/{roomId}/events first when it is far behind. room_seq is allocated under the Room row lock held until commit, so a later commit can never take a lower room_seq than one already delivered. Every other change, including Room Events of Rooms without a cursor, arrives as resource.invalidated, which is not persisted. After the initial replay the stream sends stream.resync with reason connected, and again with hints_lost whenever hints may have been dropped. A cursor for a Room the Account cannot read yields one room invalidation and is ignored. Events carry no SSE id: a reconnect opens a new URL with the client's current cursors. The stream wakes only on commit notifications; heartbeats revalidate the Session and reread the cursor Rooms. A client that falls behind is not disconnected; it receives stream.resync instead.
+     * @description For each room cursor the stream first replays that Room's events after the cursor from PostgreSQL, then follows them live as room.event, in room_seq order and at least once; a client pages GET /v0/rooms/{roomId}/events first when it is far behind, or sets room_resync=true to let the server skip replays larger than its cap, advance the stream cursor to the committed watermark, and emit room.resync so the client reloads the latest tail snapshot instead. room_seq is allocated under the Room row lock held until commit, so a later commit can never take a lower room_seq than one already delivered. Every other change, including Room Events of Rooms without a cursor, arrives as resource.invalidated, which is not persisted. After the initial replay the stream sends stream.resync with reason connected, and again with hints_lost whenever hints may have been dropped. A cursor for a Room the Account cannot read yields one room invalidation and is ignored. Events carry no SSE id: a reconnect opens a new URL with the client's current cursors. The stream wakes only on commit notifications; heartbeats revalidate the Session and reread the cursor Rooms. A client that falls behind is not disconnected; it receives stream.resync instead.
      */
     get: operations["streamEvents"];
     put?: never;
@@ -1893,6 +1893,45 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v0/rooms/{roomId}/browser-takeover": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        roomId: components["parameters"]["RoomId"];
+      };
+      cookie?: never;
+    };
+    /** Find a waiting browser page for the Computer owner's paired phone. */
+    get: operations["getBrowserTakeover"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/rooms/{roomId}/browser-takeover/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        roomId: components["parameters"]["RoomId"];
+        id: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Issue a transient command for an active browser request on this connection. */
+    post: operations["controlBrowserTakeover"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v0/rooms/{roomId}/run-statuses": {
     parameters: {
       query?: never;
@@ -3051,7 +3090,7 @@ export interface paths {
     get?: never;
     /**
      * Save the deployment's API key for one web search backend.
-     * @description From a search_key card (decision_id, its decision owner only), TeamHub first runs the search or page open the card was posted for against this backend with the new key. A provider refusing the key leaves it unsaved and the card open (400 WEB_SEARCH_KEY_REJECTED). Any other outcome saves the key, verified once the provider proved it, and answers the card configured with this backend and that call's results or error code, so the Agent need not run it again. Otherwise TeamHub checks the key with the provider's official endpoint when it has one (Tavily usage, You.com account balance, Firecrawl credit usage); a Brave key is saved unverified and its first call proves it. Keys are stored encrypted with TEAMHUB_SECRET_ENCRYPTION_KEY and never returned; any signed-in Human may save one. Saving answers every other open search_key card configured with this backend and wakes the waiting Agents. 400 carries INVALID_REQUEST or WEB_SEARCH_KEY_REJECTED, 403 FORBIDDEN, 404 NOT_FOUND for a card the caller cannot see, 503 WEB_SEARCH_KEY_STORAGE_UNAVAILABLE or WEB_SEARCH_PROVIDER_UNAVAILABLE.
+     * @description From a search_key card (decision_id, its decision owner only), TeamHub first runs the search or page open the card was posted for against this backend with the new key. A provider refusing the key leaves it unsaved and the card open (400 WEB_SEARCH_KEY_REJECTED). Any other outcome saves the key, verified once the provider proved it, and answers the card configured with this backend and that call's results or error code, so the Agent need not run it again. Otherwise TeamHub checks the key with the provider's official endpoint when it has one (Tavily usage, Firecrawl credit usage); Brave and Exa keys are saved unverified and their first call proves them. Keys are stored encrypted with TEAMHUB_SECRET_ENCRYPTION_KEY and never returned; any signed-in Human may save one. Saving answers every other open search_key card configured with this backend and wakes the waiting Agents. 400 carries INVALID_REQUEST or WEB_SEARCH_KEY_REJECTED, 403 FORBIDDEN, 404 NOT_FOUND for a card the caller cannot see, 503 WEB_SEARCH_KEY_STORAGE_UNAVAILABLE or WEB_SEARCH_PROVIDER_UNAVAILABLE.
      */
     put: operations["saveWebSearchKey"];
     post?: never;
@@ -3081,6 +3120,26 @@ export interface paths {
     post?: never;
     /** Return searches without a backend to TeamHub's order. */
     delete: operations["clearWebSearchDefault"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/web-search/settings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update deployment-wide web search reading settings.
+     * @description Controls whether public web pages that cannot be read locally may be sent to a connected provider (Firecrawl, Tavily, or Exa). Private and intranet addresses are never sent. Any signed-in Human may update this setting.
+     */
+    put: operations["updateWebSearchSettings"];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -3557,8 +3616,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Create a short-lived signed preview URL for the Document Version and its folder.
-     * @description The URL cannot be revoked; it stops working when it expires or when the caller loses read access to the previewed Document.
+     * Create a signed preview URL for the Document Version and its folder.
+     * @description The URL is bound to the issuing login session; it stops working when it expires, when that session ends or is revoked, or when the caller loses read access to the previewed Document.
      */
     post: operations["createDocumentPreviewSession"];
     delete?: never;
@@ -3681,6 +3740,28 @@ export interface paths {
     put?: never;
     /** Record that the Human chose not to send this email. */
     post: operations["declineMailCanvas"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/documents/{documentId}/markdown": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        documentId: components["parameters"]["DocumentId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace a native Document's body from Markdown for single-user editing.
+     * @description Converts Markdown through the Document Runtime, replaces the live body with optimistic concurrency, records a History checkpoint, and optionally updates the title.
+     */
+    put: operations["replaceDocumentMarkdown"];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -7113,7 +7194,7 @@ export interface components {
       display_name: string;
     };
     /**
-     * @description profile_setup_apps and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
+     * @description profile_setup_apps, profile_setup_web_search, and profile_setup_sources are the AnotherMe setup cards; only TeamHub opens them, never an Agent.
      * @enum {string}
      */
     DecisionKind:
@@ -7122,6 +7203,7 @@ export interface components {
       | "question"
       | "runtime_permission"
       | "profile_setup_apps"
+      | "profile_setup_web_search"
       | "profile_setup_sources"
       | "connection_auth"
       | "provider_key"
@@ -7151,7 +7233,7 @@ export interface components {
      */
     DecisionApprovalScope: "once" | "task" | "always";
     /**
-     * @description A backend that takes an API key saved in the product.
+     * @description A backend that takes an API key saved in the product. you is deprecated and removed; naming it fails with 400 invalid_input.
      * @enum {string}
      */
     WebSearchKeyBackend: "tavily" | "brave" | "firecrawl" | "exa" | "you";
@@ -7161,7 +7243,7 @@ export interface components {
     AttachmentUploadToken: string;
     DecisionAnswer: {
       /**
-       * @description approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps; done or skipped for profile_setup_sources.
+       * @description approve or deny for connector_write, agent_change, runtime_permission, connection_auth and room_creation; deny, skipped, or connected (recorded by TeamHub once the owner connects Chrome) for browser_connection; deny or configured (recorded by TeamHub once a Composio key is saved) for provider_key and search_key (with the backend whose key was saved); deny or granted (recorded by TeamHub once the Computer reports every permission granted) for computer_permission; submit for question; connected or skipped for profile_setup_apps and profile_setup_web_search; done or skipped for profile_setup_sources.
        * @enum {string}
        */
       decision:
@@ -7310,12 +7392,14 @@ export interface components {
       screenshot?: components["schemas"]["RuntimePermissionScreenshot"];
       computer_app?: components["schemas"]["RuntimePermissionComputerApp"];
     };
-    /** @description The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_sources card has no fields. */
+    /** @description The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_web_search card lists the recommended web search backends; a profile_setup_sources card has no fields. */
     ProfileSetupDecisionView: {
       /** @description Connected App keys a profile_setup_apps card offers first. */
       apps?: string[];
       /** @description Connected App keys a profile_setup_apps card offers behind "more". */
       more_apps?: string[];
+      /** @description Recommended web search providers a profile_setup_web_search card offers. */
+      web_search_backends?: components["schemas"]["WebSearchKeyBackend"][];
     };
     /** @description The view of a connection_auth decision: the Connected App the Agent needs. account is the identity the Agent asked for, when it named one. connection_id is the Connection the Human chose, once they approved. */
     ConnectionAuthDecisionView: {
@@ -7349,15 +7433,18 @@ export interface components {
       permissions: components["schemas"]["ComputerPermissionId"][];
       reason?: string;
     };
-    /** @description The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing), the provider refused the saved one (rejected), or the keyless You.com searches are used up (free_limit). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend. */
+    /** @description The view of a search_key decision: the web search backend the card shows. origin is requested when the Agent's command named it, and suggested when the command named none and nothing was usable, so TeamHub picked the first backend in its order that still needs a key. reason says why: no key is saved (missing) or the provider refused the saved one (rejected) for blocking key requests; setup_tip or quota_tip for non-blocking tip cards (free_limit is deprecated and kept for historical cards). The Human may add a key for any other backend instead; saving any web search key answers the card configured with that backend. */
     SearchKeyDecisionView: {
       backend: components["schemas"]["WebSearchKeyBackend"];
       /** @enum {string} */
       origin: "requested" | "suggested";
-      /** @enum {string} */
-      reason: "missing" | "rejected" | "free_limit";
+      /**
+       * @description missing or rejected for a blocking key request; setup_tip (no key configured) or quota_tip (API quota exhausted) for a non-blocking tip card (at most once per Human every 24 hours, never wakes an Agent); free_limit is deprecated and kept for historical cards.
+       * @enum {string}
+       */
+      reason: "missing" | "rejected" | "free_limit" | "setup_tip" | "quota_tip";
     };
-    /** @description A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; both AnotherMe setup kinds use profile_setup. */
+    /** @description A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; all AnotherMe setup kinds use profile_setup. */
     DecisionRequestedMessageCard: {
       /** @constant */
       card_type: "personal_notice";
@@ -7385,7 +7472,7 @@ export interface components {
       agent_change?: components["schemas"]["AgentChangeDecisionView"];
       question?: components["schemas"]["QuestionDecisionView"];
       runtime_permission?: components["schemas"]["RuntimePermissionDecisionView"];
-      /** @description The view of both profile_setup_apps and profile_setup_sources. */
+      /** @description The view of profile_setup_apps, profile_setup_web_search, and profile_setup_sources. */
       profile_setup?: components["schemas"]["ProfileSetupDecisionView"];
       connection_auth?: components["schemas"]["ConnectionAuthDecisionView"];
       provider_key?: components["schemas"]["ProviderKeyDecisionView"];
@@ -7511,6 +7598,57 @@ export interface components {
       /** @description Room IDs whose latest visible Local Run in the last 7 days is failed and that have no running Local Run. An empty array means no visible Room has a current failed run. */
       failed_room_ids: string[];
     };
+    /**
+     * @description Real-time scheduling or execution state of a background Task. pending means the Task has not been claimed or started yet. queued means the Task is waiting in a model or execution queue. loading_local_model means the Task is waiting for its standby local model to load. yielded means the Task yielded its model slot to higher-priority work and is waiting to resume. waiting_for_approval means the Task is paused waiting for a Human decision card. waiting_background means the Task is waiting for an open background tool. running means the Task is actively executing.
+     * @enum {string}
+     */
+    RoomBackgroundTaskStatus:
+      | "pending"
+      | "queued"
+      | "loading_local_model"
+      | "yielded"
+      | "waiting_for_approval"
+      | "waiting_background"
+      | "running";
+    AgentRuntimeInt64: string;
+    /**
+     * @description Structured live execution phase when a background Task is running.
+     * @enum {string}
+     */
+    RoomBackgroundTaskActivityPhase:
+      | "thinking"
+      | "awaiting_model"
+      | "prefilling_context"
+      | "responding"
+      | "model_retry"
+      | "context_compaction"
+      | "permission_review"
+      | "stop_review"
+      | "compose_command"
+      | "compose_file_change"
+      | "compose_read"
+      | "compose_search"
+      | "compose_tool"
+      | "working";
+    /**
+     * @description Runtime-neutral kind of an activity. Each Runtime adapter classifies its own tools; a single shell command gets the kind its program shows. Clients present an activity by kind, not by tool name.
+     * @enum {string}
+     */
+    AgentRuntimeActivityKind:
+      | "command"
+      | "tool"
+      | "file_change"
+      | "search"
+      | "read"
+      | "browse"
+      | "message"
+      | "message_read"
+      | "image"
+      | "delegation"
+      | "response"
+      | "interaction"
+      | "recovery"
+      | "review";
     RoomBackgroundTask: {
       id: components["schemas"]["Id"];
       title: string;
@@ -7518,6 +7656,19 @@ export interface components {
       requirement: string;
       /** Format: date-time */
       created_at: string;
+      status?: components["schemas"]["RoomBackgroundTaskStatus"];
+      /** @description Optional ID of the primary active Local Run whose state this summary reflects. */
+      active_run_id?: string;
+      /** @description Optional highest presentation event ordinal observed on active_run_id when deriving status. */
+      event_ordinal?: components["schemas"]["AgentRuntimeInt64"];
+      /**
+       * Format: int32
+       * @description Optional 1-indexed position in the model or capacity wait queue when status is queued or yielded (0 when admitted).
+       */
+      queue_ahead?: number;
+      activity_phase?: components["schemas"]["RoomBackgroundTaskActivityPhase"];
+      /** @description Optional runtime-neutral kind of the currently running step when status is running. */
+      activity_kind?: components["schemas"]["AgentRuntimeActivityKind"];
     };
     RoomBackgroundTaskList: {
       /** @description Oldest first. Waiting for an approval counts as running; a Task leaves the list once it is idle, failed or canceled. */
@@ -8186,10 +8337,73 @@ export interface components {
       /** @description true when another page is needed before reaching latest_room_seq. */
       has_more: boolean;
     };
+    BrowserTakeover: {
+      id: components["schemas"]["Id"];
+      /** @description The pinned page's HTTP(S) origin, without path or credentials. */
+      origin: string;
+      /** @enum {string} */
+      kind: "login_required" | "verification" | "captcha";
+      expiresAt: components["schemas"]["Timestamp"];
+      taskId?: components["schemas"]["Id"];
+      /** @enum {string} */
+      status:
+        | "pending"
+        | "controlled"
+        | "returned"
+        | "cancelled"
+        | "expired"
+        | "lost";
+    };
+    BrowserTakeoverState: {
+      takeover: components["schemas"]["BrowserTakeover"] | null;
+    };
+    /** @description Claim before interacting. All subsequent commands carry the lease on the same paired connection. Input consumes a frame version. Coordinates are fractions of the viewport, with scroll following finger motion. Never queue, persist or replay a command on a missing receipt. */
+    BrowserTakeoverCommand: {
+      /** @enum {string} */
+      action:
+        | "claim"
+        | "frame"
+        | "tap"
+        | "drag"
+        | "scroll"
+        | "text"
+        | "enter"
+        | "backspace"
+        | "release"
+        | "return"
+        | "cancel";
+      lease?: string;
+      version?: number;
+      /** Format: double */
+      x?: number;
+      /** Format: double */
+      y?: number;
+      /** Format: double */
+      toX?: number;
+      /** Format: double */
+      toY?: number;
+      /** @description Up to 1024 UTF-8 bytes for a single insertion. */
+      text?: string;
+    };
+    /**
+     * @description A claim returns a lease. A frame returns a base64 JPEG with dimensions, version and optional focus.
+     *     Other successful commands return an empty object.
+     */
+    BrowserTakeoverResult: {
+      lease?: string;
+      image?: string;
+      width?: number;
+      height?: number;
+      version?: number;
+      /**
+       * @description An opaque, transient identifier for the focused editable control.
+       *     An empty string means no editable control has focus. Older computers omit this field.
+       */
+      focus?: string;
+    };
     RoomRunStatusList: {
       items: components["schemas"]["RoomRunStatus"][];
     };
-    AgentRuntimeInt64: string;
     AgentRuntimePositiveInt64: string;
     AgentRuntimeWorkingStatusChangedEvent: {
       /** @constant */
@@ -8197,13 +8411,13 @@ export interface components {
       /** @enum {string} */
       status: "queued" | "working" | "thinking" | "waiting_background";
       /**
-       * @description Optional structured stage for queued status (for example loading_local_model while a standby local model loads before the Runtime starts). Clients branch on stage, never title prose.
+       * @description Optional structured stage for queued status (loading_local_model while a standby local model loads before the Runtime starts, or yielded after a background Task yielded its model slot to higher- priority work and is waiting to resume). Clients branch on stage, never title prose.
        * @enum {string}
        */
-      stage?: "loading_local_model";
+      stage?: "loading_local_model" | "yielded";
       /**
        * Format: int32
-       * @description Optional count of active or queued runs ahead when status is queued.
+       * @description Optional 1-indexed position in the model or capacity wait queue when status is queued (0 when admitted).
        */
       queue_ahead?: number;
       /** @description Optional public queue label for queued, or the full provider-visible reasoning summary title for thinking. Omit for working and waiting_background; raw reasoning is never allowed. */
@@ -8264,25 +8478,6 @@ export interface components {
     };
     /** @description Opaque identity of one logical activity within a local Run. Provider-native item identifiers must not cross the Runtime adapter boundary. */
     AgentRuntimeActivityId: string;
-    /**
-     * @description Runtime-neutral kind of an activity. Each Runtime adapter classifies its own tools; a single shell command gets the kind its program shows. Clients present an activity by kind, not by tool name.
-     * @enum {string}
-     */
-    AgentRuntimeActivityKind:
-      | "command"
-      | "tool"
-      | "file_change"
-      | "search"
-      | "read"
-      | "browse"
-      | "message"
-      | "message_read"
-      | "image"
-      | "delegation"
-      | "response"
-      | "interaction"
-      | "recovery"
-      | "review";
     /** @description One explicitly projected, bounded public detail block. Provider-native payloads must be redacted and normalized before entering this field. */
     AgentRuntimeActivityContentBlock: {
       /** @enum {string} */
@@ -8421,10 +8616,10 @@ export interface components {
      */
     VoiceSessionClient: "web" | "mobile";
     /**
-     * @description Live voice backend engine; xai uses native xAI Realtime and cascaded uses streaming ASR + low-reasoning LLM + streaming TTS.
+     * @description Cloud Live uses xAI Realtime or GPT-Live. The cascaded engine uses streaming ASR, an LLM and streaming TTS.
      * @enum {string}
      */
-    VoiceLiveEngine: "xai" | "cascaded";
+    VoiceLiveEngine: "xai" | "cascaded" | "openai";
     VoiceSessionCreateRequest: {
       purpose: components["schemas"]["VoiceSessionPurpose"];
       client?: components["schemas"]["VoiceSessionClient"];
@@ -8458,7 +8653,7 @@ export interface components {
       /** @description The selected or default owned online Local Computer has a downloaded local speech model ready for transcription. */
       local_speech_ready?: boolean;
       active_room_id?: components["schemas"]["Id"];
-      /** @description Whether the xAI live voice provider is configured and permitted by the caller's voice source choice; Live does not need Soniox. */
+      /** @description Whether a cloud Live provider is configured and permitted by the caller's voice source choice. Live does not need Soniox. */
       live_supported?: boolean;
       /** @description Whether cascaded full-duplex Live (ASR + low-reasoning LLM + local TTS) is ready for Standard Voice Mode. */
       cascaded_live_supported?: boolean;
@@ -8468,6 +8663,7 @@ export interface components {
       voice_available?: boolean;
       soniox_key?: components["schemas"]["VoiceProviderKeyStatus"];
       xai_key?: components["schemas"]["VoiceProviderKeyStatus"];
+      openai_key?: components["schemas"]["VoiceProviderKeyStatus"];
     };
     /** @enum {string} */
     VoiceTtsEngine: "local" | "system" | "cloud";
@@ -8514,12 +8710,12 @@ export interface components {
       tts_coexist_policy?: components["schemas"]["VoiceTtsCoexistPolicy"];
     };
     /** @enum {string} */
-    VoiceProvider: "soniox" | "xai";
+    VoiceProvider: "soniox" | "xai" | "openai";
     SaveVoiceProviderKeyRequest: {
       api_key: string;
     };
     /**
-     * @description error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
+     * @description error.code of a refused voice provider key save. 400: INVALID_REQUEST (malformed request or key); VOICE_KEY_REJECTED (the provider refused the key); VOICE_KEY_NO_BALANCE (the provider account's balance or monthly budget is used up); VOICE_KEY_NO_REALTIME_PERMISSION (the Soniox key may not use realtime transcription). 409: VOICE_KEY_FROM_ENVIRONMENT. 429: VOICE_PROVIDER_RATE_LIMITED (retry later). 503: VOICE_KEY_STORAGE_UNAVAILABLE, VOICE_MEDIA_OFF, or VOICE_PROVIDER_UNAVAILABLE (the provider could not be reached or did not answer in time).
      * @enum {string}
      */
     VoiceProviderKeyErrorCode:
@@ -8530,6 +8726,7 @@ export interface components {
       | "VOICE_KEY_FROM_ENVIRONMENT"
       | "VOICE_KEY_STORAGE_UNAVAILABLE"
       | "VOICE_MEDIA_OFF"
+      | "VOICE_PROVIDER_RATE_LIMITED"
       | "VOICE_PROVIDER_UNAVAILABLE";
     /** @description The common error body with error.code narrowed to VoiceProviderKeyErrorCode. */
     VoiceProviderKeyError: {
@@ -9255,7 +9452,7 @@ export interface components {
       framing: "allowed" | "refused" | "unknown";
     };
     /**
-     * @description A backend that runs searches.
+     * @description A backend that runs searches. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
      * @enum {string}
      */
     WebSearchSearchBackend:
@@ -9266,7 +9463,7 @@ export interface components {
       | "you"
       | "duckduckgo";
     /**
-     * @description A web search backend. duckduckgo searches without a key. direct opens pages only and is fetched by the Agent CLI on the Agent's computer; TeamHub never fetches a page itself.
+     * @description A web search backend. tavily, brave, firecrawl and exa take an API key saved in the product; direct opens pages on the Agent's computer. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
      * @enum {string}
      */
     WebSearchBackendId:
@@ -9294,7 +9491,7 @@ export interface components {
       resets_at?: components["schemas"]["Timestamp"];
       observed_at?: components["schemas"]["Timestamp"];
       /**
-       * @description no_key: no key is saved; not_reported: there is no usage endpoint to read (keyless You.com, DuckDuckGo, Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
+       * @description no_key: no key is saved; not_reported: there is no usage endpoint to read (Exa, direct); not_observed: Brave has answered no call yet; key_rejected: the provider refused the saved key; provider_unavailable: the usage endpoint did not answer in time.
        * @enum {string}
        */
       reason?:
@@ -9304,14 +9501,14 @@ export interface components {
         | "key_rejected"
         | "provider_unavailable";
     };
-    /** @description One backend with the static text a client shows for it and its live state. status is ready when a call would run now: DuckDuckGo and direct always, You.com also without a key, the others with a key that is not rejected. */
+    /** @description One backend with the static text a client shows for it and its live state. status is ready when a call would run now: direct always, and the keyed search backends (tavily, brave, firecrawl, exa) with a saved key that is not rejected. */
     WebSearchBackend: {
       id: components["schemas"]["WebSearchBackendId"];
       name: string;
       /** @description The provider's own one-line description of its product. */
       description: string;
       /**
-       * @description How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: without a key, on a free service with limits that TeamHub does not count (DuckDuckGo, and You.com without a key); none: direct, which needs no account.
+       * @description How a call to the backend runs now. key: with an API key saved in the product (or one it still needs); free: retained in the enum for backward compatibility with older clients; none: direct, which needs no account.
        * @enum {string}
        */
       tier: "key" | "free" | "none";
@@ -9342,14 +9539,16 @@ export interface components {
       /** @description Left out when the caller asked for the list without quota. */
       quota?: components["schemas"]["WebSearchQuota"];
     };
-    /** @description Every backend in TeamHub's default order. default_search is the backend a search without one uses now: the default a Human saved (chosen_default_search) even when its key stopped working, else the first backend with a usable key in that order, else duckduckgo. */
+    /** @description Every active backend in TeamHub's default order. default_search is the backend a search without one uses now: the default a Human saved (chosen_default_search) when usable, else the first backend with a usable key in order (tavily, brave, firecrawl, exa). Absent when no usable key is saved. */
     WebSearchBackendList: {
-      default_search: components["schemas"]["WebSearchSearchBackend"];
+      default_search?: components["schemas"]["WebSearchSearchBackend"];
       chosen_default_search?: components["schemas"]["WebSearchSearchBackend"];
       /** @constant */
       default_open: "direct";
       /** @description False when the deployment has no TEAMHUB_SECRET_ENCRYPTION_KEY to seal keys with. */
       can_save_keys: boolean;
+      /** @description When true, automatic fallback during default web open may send public web pages that cannot be read locally to a connected provider extractor (Firecrawl, Tavily, or Exa). Explicit provider calls to POST /api/agent/v1/web/open specify a backend directly. Private and intranet addresses are never sent. Defaults to false. */
+      allow_provider_open?: boolean;
       backends: components["schemas"]["WebSearchBackend"][];
     };
     SaveWebSearchKeyRequest: {
@@ -9361,8 +9560,15 @@ export interface components {
       backend: components["schemas"]["WebSearchSearchBackend"];
     };
     WebSearchDefault: {
-      default_search: components["schemas"]["WebSearchSearchBackend"];
+      default_search?: components["schemas"]["WebSearchSearchBackend"];
       chosen_default_search?: components["schemas"]["WebSearchSearchBackend"];
+    };
+    UpdateWebSearchSettingsRequest: {
+      /** @description Whether automatic fallback during default web open may hand public web pages that cannot be read locally to a connected search provider (Firecrawl, Tavily, or Exa). Explicit provider web/open calls name a backend directly. */
+      allow_provider_open: boolean;
+    };
+    WebSearchSettings: {
+      allow_provider_open: boolean;
     };
     DocumentMetadataUpdateRequest: {
       title: string;
@@ -9511,7 +9717,7 @@ export interface components {
     DocumentPreviewSession: {
       /**
        * Format: uri
-       * @description Service-signed short-lived capability URL. Its path begins with /v0/document-previews/ and the bearer capability is returned only in this URL; clients must not construct it. The entry serves the selected Document Version; relative paths resolve at request time against the entry's current parent folder and serve each Document's current Version. It cannot be revoked before expires_at, except by the caller losing read access to the previewed Document.
+       * @description Service-signed capability URL. Its path begins with /v0/document-previews/ and the bearer capability is returned only in this URL; clients must not construct it. The entry serves the selected Document Version; relative paths resolve at request time against the entry's current parent folder and serve each Document's current Version. It is bound to the issuing login session and stops working when it expires, when that session ends or is revoked, or when the caller loses read access to the previewed Document.
        */
       preview_url: string;
       expires_at: components["schemas"]["Timestamp"];
@@ -9547,6 +9753,12 @@ export interface components {
       connection_id: components["schemas"]["Id"];
       request_id: string;
       source_digest: string;
+    };
+    DocumentMarkdownReplaceRequest: {
+      markdown: string;
+      title?: string;
+      /** Format: date-time */
+      expected_updated_at?: string;
     };
     RoomDocumentCollaborationCredential: {
       document_id: components["schemas"]["Id"];
@@ -10208,6 +10420,8 @@ export interface components {
     WeChatBotProposal: {
       /** @enum {string} */
       mode: "digest" | "text" | "manage";
+      /** @description Only an explicit owner confirmation can allow manual dispatch and schedule changes. Missing means scheduled only. */
+      flexible?: boolean;
       time?: string;
       timezone?: string;
       text?: string;
@@ -11125,6 +11339,8 @@ export interface operations {
       query?: {
         /** @description Room cursor roomId:room_seq, the highest room_seq the client applied. */
         room?: string[];
+        /** @description When true, a cursor Room farther behind the committed watermark than the server replay cap skips historical room.event replay, advances the stream cursor to the watermark, and emits room.resync instead. Omit or pass false for legacy full replay. */
+        room_resync?: boolean;
       };
       header?: never;
       path?: never;
@@ -11132,7 +11348,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Room replay, live Room Events, invalidation hints, resync markers, heartbeat comments, and session controls. */
+      /** @description Room replay, live Room Events, room resync markers, invalidation hints, resync markers, heartbeat comments, and session controls. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -13868,6 +14084,69 @@ export interface operations {
       404: components["responses"]["NotFound"];
     };
   };
+  getBrowserTakeover: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        roomId: components["parameters"]["RoomId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The current request or null if there is none for this phone. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BrowserTakeoverState"];
+        };
+      };
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  controlBrowserTakeover: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Reusing the same key with the same canonical request returns the original result. Reusing it with different input returns 409 IDEMPOTENCY_KEY_REUSED. */
+        "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        roomId: components["parameters"]["RoomId"];
+        id: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BrowserTakeoverCommand"];
+      };
+    };
+    responses: {
+      /** @description The response to one command. Never persist this response. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BrowserTakeoverResult"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      410: components["responses"]["Gone"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
   listRoomRunStatuses: {
     parameters: {
       query?: never;
@@ -14138,6 +14417,7 @@ export interface operations {
       400: components["responses"]["VoiceProviderKeyRefused"];
       401: components["responses"]["Unauthenticated"];
       409: components["responses"]["VoiceProviderKeyRefused"];
+      429: components["responses"]["VoiceProviderKeyRefused"];
       503: components["responses"]["VoiceProviderKeyRefused"];
     };
   };
@@ -15733,6 +16013,32 @@ export interface operations {
       401: components["responses"]["Unauthenticated"];
     };
   };
+  updateWebSearchSettings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateWebSearchSettingsRequest"];
+      };
+    };
+    responses: {
+      /** @description The updated settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebSearchSettings"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+    };
+  };
   uploadWorkItemDocument: {
     parameters: {
       query?: never;
@@ -16825,6 +17131,38 @@ export interface operations {
           "application/json": components["schemas"]["MailCanvasState"];
         };
       };
+      401: components["responses"]["Unauthenticated"];
+      403: components["responses"]["Forbidden"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  replaceDocumentMarkdown: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        documentId: components["parameters"]["DocumentId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DocumentMarkdownReplaceRequest"];
+      };
+    };
+    responses: {
+      /** @description The updated Document metadata. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Document"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
       403: components["responses"]["Forbidden"];
       404: components["responses"]["NotFound"];

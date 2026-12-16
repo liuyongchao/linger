@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -41,6 +42,7 @@ type Config struct {
 	SSEHeartbeatInterval time.Duration
 	SSEQueueCapacity     int
 	SSEReplayBatchSize   int
+	SSEReplayMaxEvents   int
 	// NodeServicesURL is the one origin of the Node Services process, whose
 	// Agent Service, LLM Wiki, and Memory roles share a listener.
 	NodeServicesURL string
@@ -161,6 +163,8 @@ type PermissionReviewConfig struct {
 
 // MobileConfig configures the Mobile Gateway that Paired Phones reach.
 type MobileConfig struct {
+	BrowserTakeoverSocket string
+	BrowserTakeoverSecret string
 	// StaticKeySecret is the computer's X25519 private key, derived from
 	// LINGER_SECRET_SEED; the Gateway is off without it.
 	StaticKeySecret []byte
@@ -178,6 +182,23 @@ type MobileConfig struct {
 	// network; empty turns the listener off. A taken port falls back to a
 	// free one, because pairing codes carry the port in use.
 	LANAddress string
+	// ReviewInvite enables a time-bounded, reusable, auto-approving invite
+	// for a dedicated app-store review computer; unset everywhere else.
+	ReviewInvite MobileReviewInviteConfig
+}
+
+// MobileReviewInviteConfig configures an optional store-review pairing invite.
+// When Token is empty the review invite path stays completely disabled.
+type MobileReviewInviteConfig struct {
+	// Token is TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN: 32 random bytes encoded
+	// as unpadded base64url.
+	Token string
+	// AccountEmail is TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL: the review
+	// Account paired phones act as.
+	AccountEmail string
+	// ExpiresAt is TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT: the RFC3339
+	// deadline after which the review invite stops working.
+	ExpiresAt time.Time
 }
 
 // VoiceConfig configures voice media.
@@ -200,6 +221,8 @@ type VoiceConfig struct {
 	// XaiAPIKey is the deployment's xAI key for Live. It wins over a key saved
 	// in the product, which then cannot be saved.
 	XaiAPIKey string
+	// OpenAILiveAPIKey is scoped to cloud Live. Never reuse an Agent's key.
+	OpenAILiveAPIKey string
 	// SonioxAPIKey is the deployment's Soniox key for transcription:
 	// Recording, Voice Mode dictation and Pocket Notes dictation, with archive
 	// recovery for recordings. It wins over a key saved in the product.
@@ -245,6 +268,9 @@ func Load(edits ...func(*Config)) (Config, error) {
 		return Config{}, err
 	}
 	if err := applyLocalSpeech(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := applyMobileReviewInvite(&cfg); err != nil {
 		return Config{}, err
 	}
 	// Caller edits land after every environment-reading helper, so a valid
@@ -351,6 +377,7 @@ func Default() Config {
 		SSEHeartbeatInterval:        15 * time.Second,
 		SSEQueueCapacity:            64,
 		SSEReplayBatchSize:          200,
+		SSEReplayMaxEvents:          200,
 		ArtifactStorageRoot:         ".local/teamhub/artifacts",
 		ArtifactMaxBytes:            50 << 20,
 		CaptureMaxBytes:             1 << 30,
@@ -401,6 +428,7 @@ func applyEnvironment(cfg *Config) {
 	setNonemptyEnvironment(&cfg.WriteFenceFile, "TEAMHUB_WRITE_FENCE_FILE")
 	setNonemptyEnvironment(&cfg.Voice.SonioxAPIKey, "SONIOX_API_KEY")
 	setNonemptyEnvironment(&cfg.Voice.XaiAPIKey, "XAI_API_KEY")
+	setNonemptyEnvironment(&cfg.Voice.OpenAILiveAPIKey, "OPENAI_LIVE_API_KEY")
 	setNonemptyEnvironment(&cfg.Voice.LocalASRURL, "VOICE_LOCAL_ASR_URL")
 	setNonemptyEnvironment(&cfg.Voice.LiveKitURL, "LIVEKIT_URL")
 	if value, ok := os.LookupEnv("TEAMHUB_MOBILE_RELAY_URL"); ok {
@@ -412,6 +440,8 @@ func applyEnvironment(cfg *Config) {
 			cfg.Mobile.RelayURL = trimmed
 		}
 	}
+	setNonemptyEnvironment(&cfg.Mobile.BrowserTakeoverSocket, "LINGER_BROWSER_TAKEOVER_SOCKET")
+	setNonemptyEnvironment(&cfg.Mobile.BrowserTakeoverSecret, "LINGER_BROWSER_TAKEOVER_SECRET")
 	setNonemptyEnvironment(&cfg.Mobile.PushServiceURL, "TEAMHUB_MOBILE_PUSH_SERVICE_URL")
 	if value, ok := os.LookupEnv("TEAMHUB_MOBILE_LAN_ADDRESS"); ok {
 		cfg.Mobile.LANAddress = strings.TrimSpace(value)
@@ -513,7 +543,48 @@ func validate(cfg *Config) error {
 	if cfg.RoomDocument.RuntimeURL != "" && (cfg.NodeServicesInternalToken == "" || cfg.TeamHubInternalToken == "") {
 		return errors.New("LINGER_SECRET_SEED is required when TEAMHUB_DOCUMENT_RUNTIME_URL is set")
 	}
+	if err := validateMobileReviewInvite(&cfg.Mobile.ReviewInvite); err != nil {
+		return err
+	}
 	return validateRoomDocument(&cfg.RoomDocument)
+}
+
+func applyMobileReviewInvite(cfg *Config) error {
+	setNonemptyEnvironment(&cfg.Mobile.ReviewInvite.Token, "TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN")
+	setNonemptyEnvironment(&cfg.Mobile.ReviewInvite.AccountEmail, "TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL")
+	if raw := strings.TrimSpace(os.Getenv("TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT")); raw != "" {
+		parsed, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return errors.New("TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT must be an RFC3339 timestamp")
+		}
+		cfg.Mobile.ReviewInvite.ExpiresAt = parsed.UTC()
+	}
+	return nil
+}
+
+func validateMobileReviewInvite(review *MobileReviewInviteConfig) error {
+	review.Token = strings.TrimSpace(review.Token)
+	review.AccountEmail = strings.TrimSpace(review.AccountEmail)
+	if !review.ExpiresAt.IsZero() {
+		review.ExpiresAt = review.ExpiresAt.UTC()
+	}
+	if review.Token == "" && review.AccountEmail == "" && review.ExpiresAt.IsZero() {
+		return nil
+	}
+	if review.Token == "" {
+		return errors.New("TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN is required when mobile review pairing is configured")
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(review.Token)
+	if err != nil || len(decoded) != 32 {
+		return errors.New("TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN must be 32 bytes in unpadded base64url")
+	}
+	if review.AccountEmail == "" {
+		return errors.New("TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL is required when TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN is set")
+	}
+	if review.ExpiresAt.IsZero() {
+		return errors.New("TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT is required when TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN is set")
+	}
+	return nil
 }
 
 // validatePublicURL canonicalizes WEB_PUBLIC_ORIGIN and derives the settings

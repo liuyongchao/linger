@@ -1621,8 +1621,8 @@ func TestPiMinimalSkillIndexFor16KContextWindow(t *testing.T) {
 			t.Fatalf("all-builtin minimal index missing description for %q:\n%s", name, fullIndex)
 		}
 	}
-	if len(fullIndex) > 1500 {
-		t.Fatalf("all-20 minimal skill index exceeded budget: %d chars\n%s", len(fullIndex), fullIndex)
+	if tokens := piTextTokens(fullIndex); len(fullIndex) > 1500 || tokens > 375 {
+		t.Fatalf("all-20 minimal skill index exceeded budget: %d bytes, %d tokens\n%s", len(fullIndex), tokens, fullIndex)
 	}
 
 	// Replace with custom/folded-YAML/override/multibyte skills to verify dynamic parsing.
@@ -1672,15 +1672,11 @@ func TestPiMinimalSkillIndexFor16KContextWindow(t *testing.T) {
 		!strings.Contains(prompt, "accent-notes: Caf\u00e9") {
 		t.Fatalf("missing dynamically parsed skills in minimal index:\n%s", prompt)
 	}
-	for _, line := range strings.Split(prompt, "\n") {
-		if after, ok := strings.CutPrefix(line, "accent-notes: "); ok {
-			if n := utf8.RuneCountInString(after); n != piSkillHintMaxRunes {
-				t.Fatalf("accent-notes hint rune count = %d, want %d (%q)", n, piSkillHintMaxRunes, after)
-			}
-			if strings.Contains(after, "extra") {
-				t.Fatalf("accent-notes hint should truncate before trailing word: %q", after)
-			}
-		}
+	// The description has no sentence end and fits the rune cap, so the hint
+	// keeps all of it, including the trailing word.
+	wantAccent := "accent-notes: Caf\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9 r\u00e9sum\u00e9\u00e9\u00e9\u00e9 na\u00efve\u00e9\u00e9\u00e9 \u00fcber\u00e9\u00e9\u00e9\u00e9 \u00e0\u00e7\u00ea\u00ee\u00f4\u00fb\u00e9\u00e8 \u00eb\u00ef\u00fc\u00f6\u00df\u00e9\u00f1\u00e4\u00e9\u00e9\u00e9 extra"
+	if !strings.Contains(prompt, wantAccent+"\n") {
+		t.Fatalf("accent-notes hint should keep the full description %q:\n%s", wantAccent, prompt)
 	}
 	if strings.Contains(prompt, "custom-audit: >") || strings.Contains(prompt, "collaborate") {
 		t.Fatalf("unexpected folded indicator or unmaterialized skill in minimal index:\n%s", prompt)

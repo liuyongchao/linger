@@ -18,17 +18,6 @@ import (
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/permission"
 )
 
-const (
-	// IsolatedAntiBotBrowserBundleID is the virtual bundle identifier for
-	// Linger's dedicated clean anti-bot browser so users authorize it through
-	// the same per-app approval and persistent grant flow. Keep byte-identical
-	// with apps/teamhub/internal/permissionreview/card.go.
-	IsolatedAntiBotBrowserBundleID = "com.heylinger.isolated-antibot-browser"
-	// IsolatedAntiBotBrowserAppName is the display name shown for Linger's
-	// dedicated clean anti-bot browser on approval cards and grant lists.
-	IsolatedAntiBotBrowserAppName = "Linger Anti-Bot Browser"
-)
-
 type pidStartKey struct {
 	pid    int
 	lstart string
@@ -351,30 +340,6 @@ func pidAppIdentity(ctx context.Context, pid int) (bundleID, appName string, ok 
 
 var scriptGetAppLiteral = regexp.MustCompile(`getApp\s*\(\s*["']([^"']+)["']\s*\)`)
 
-func browserUsesIsolatedAntiBot(ctx context.Context, b agentBrowser) bool {
-	if b.Everyday && strings.TrimSpace(b.Directory) == "" {
-		return false
-	}
-	isolated, err := b.launchesIsolated(ctx)
-	if err != nil {
-		// Fail safe to the virtual anti-bot browser identity when process
-		// inspection fails on an everyday browser that has an isolated fallback.
-		return b.Everyday
-	}
-	return isolated
-}
-
-// usesIsolatedAntiBotBrowser reports whether a launch_app call with
-// agent_browser enabled will run in Linger's dedicated isolated anti-bot
-// browser profile rather than the user's shared everyday browser.
-var usesIsolatedAntiBotBrowser = func(ctx context.Context, bundle string) bool {
-	b, err := pickAgentBrowser(bundle)
-	if err != nil {
-		return false
-	}
-	return browserUsesIsolatedAntiBot(ctx, b)
-}
-
 func browserDisplayName(b agentBrowser) string {
 	if name := strings.TrimSuffix(strings.TrimSpace(b.App), ".app"); name != "" {
 		return name
@@ -382,61 +347,13 @@ func browserDisplayName(b agentBrowser) string {
 	return b.Name
 }
 
-func isIsolatedCapableBrowserBundle(bundleID string) bool {
+func isKnownAgentBrowserBundle(bundleID string) bool {
 	for _, b := range agentBrowsers {
-		if (!b.Shared || b.Everyday) && strings.EqualFold(b.Bundle, bundleID) {
+		if strings.EqualFold(b.Bundle, bundleID) {
 			return true
 		}
 	}
 	return false
-}
-
-func isolatedAntiBotBrowserPIDs(ctx context.Context, stateDir string) []int {
-	if strings.TrimSpace(stateDir) == "" {
-		return nil
-	}
-	seenDir := map[string]bool{}
-	var dirs []string
-	addDir := func(name string) {
-		if name == "" || seenDir[name] {
-			return
-		}
-		seenDir[name] = true
-		dirs = append(dirs, filepath.Join(stateDir, "computer-tools", name))
-	}
-	for _, b := range agentBrowsers {
-		if !b.Shared && b.Directory != "" {
-			addDir(b.Directory)
-		}
-	}
-	addDir("agent-chrome")
-	var pids []int
-	seenPID := map[int]bool{}
-	for _, dir := range dirs {
-		pid, _, err := agentChromePID(ctx, dir)
-		if err == nil && pid > 0 && !seenPID[pid] {
-			seenPID[pid] = true
-			pids = append(pids, pid)
-		}
-	}
-	return pids
-}
-
-// isIsolatedAntiBotBrowserPID reports whether pid belongs to Linger's running
-// isolated anti-bot browser profile so follow-up window actions match the same
-// virtual app grant without prompting again for the underlying browser binary.
-var isIsolatedAntiBotBrowserPID = func(ctx context.Context, op *operation, pid int) bool {
-	if op == nil || op.manager == nil || pid <= 0 {
-		return false
-	}
-	m := op.manager
-	m.mu.Lock()
-	known, checked := m.agentChromePID, m.agentChromeChecked
-	m.mu.Unlock()
-	if known > 0 && known == pid && time.Since(checked) < agentChromeRecheck {
-		return true
-	}
-	return slices.Contains(isolatedAntiBotBrowserPIDs(ctx, m.options.StateDirectory), pid)
 }
 
 var lookupPIDCommandArgs = func(ctx context.Context, pid int) (string, error) {
@@ -488,12 +405,6 @@ func (op *operation) resolveAppTarget(ctx context.Context, tool string, args jso
 		bundle = strings.TrimSpace(bundle)
 		name = strings.TrimSpace(name)
 		if own, _ := payload["agent_browser"].(bool); own {
-			if usesIsolatedAntiBotBrowser(ctx, bundle) {
-				return &permission.Desktop{
-					BundleID: IsolatedAntiBotBrowserBundleID,
-					App:      IsolatedAntiBotBrowserAppName,
-				}
-			}
 			if b, err := pickAgentBrowser(bundle); err == nil {
 				return &permission.Desktop{
 					BundleID: b.Bundle,
@@ -525,6 +436,7 @@ func (op *operation) resolveAppTarget(ctx context.Context, tool string, args jso
 		if target == nil {
 			if pids := positiveIntFields(payload, "pid"); len(pids) > 0 && isProcessMissing(pids[0]) {
 				return &permission.Desktop{
+					DenyCode:   "COMPUTER_WINDOW_NOT_FOUND",
 					DenyReason: fmt.Sprintf("COMPUTER_WINDOW_NOT_FOUND: pid %d is no longer running; call list_windows to rediscover the app.", pids[0]),
 				}
 			}
@@ -593,6 +505,7 @@ func (op *operation) resolveRunActionsTarget(ctx context.Context, payload map[st
 	if unresolvedCount > 0 {
 		if resolvedCount > 0 {
 			return &permission.Desktop{
+				DenyCode:   "COMPUTER_TARGET_REQUIRED",
 				DenyReason: "COMPUTER_TARGET_REQUIRED: every step in run_actions must target an identifiable macOS app (include pid or element_token). Split unresolved steps out of the batch.",
 			}
 		}
@@ -608,6 +521,7 @@ func (op *operation) resolveRunActionsTarget(ctx context.Context, payload map[st
 			}
 		}
 		return &permission.Desktop{
+			DenyCode:   "COMPUTER_MULTI_APP_BATCH",
 			DenyReason: fmt.Sprintf("COMPUTER_MULTI_APP_BATCH: run_actions targets multiple unapproved apps (%s). Batch actions for one app at a time so each app can be approved separately.", strings.Join(labels, ", ")),
 		}
 	}
@@ -710,6 +624,7 @@ func (op *operation) resolveRunScriptTarget(ctx context.Context, payload map[str
 			}
 		}
 		return &permission.Desktop{
+			DenyCode:   "COMPUTER_MULTI_APP_SCRIPT",
 			DenyReason: fmt.Sprintf("COMPUTER_MULTI_APP_SCRIPT: run_script references multiple unapproved apps (%s). Target one app at a time or approve each app first.", strings.Join(labels, ", ")),
 		}
 	}
@@ -723,6 +638,7 @@ func (op *operation) resolveRunScriptTarget(ctx context.Context, payload map[str
 	// would fail every cua.getApp/cua.call inside the script body.
 	if len(approved) == 0 {
 		return &permission.Desktop{
+			DenyCode:   "COMPUTER_TARGET_REQUIRED",
 			DenyReason: "COMPUTER_TARGET_REQUIRED: specify target app in run_script args (pid or bundle_id) or approve an app first so the script can run.",
 		}
 	}
@@ -796,12 +712,14 @@ func (op *operation) resolveStepAppTargetWithOptions(ctx context.Context, step m
 			scopeStr, isStr := rawScope.(string)
 			if !isStr || (strings.TrimSpace(scopeStr) != "" && !strings.EqualFold(strings.TrimSpace(scopeStr), "window")) {
 				return &permission.Desktop{
+					DenyCode:   "COMPUTER_TARGET_REQUIRED",
 					DenyReason: "COMPUTER_TARGET_REQUIRED: macOS computer tools are window-scoped; omit scope and target an approved app by pid (and optional window_id).",
 				}
 			}
 		}
 		if hasNonEmptyField(step, "app", "bundle_id", "bundleId", "target") {
 			return &permission.Desktop{
+				DenyCode:   "COMPUTER_TARGET_REQUIRED",
 				DenyReason: "COMPUTER_TARGET_REQUIRED: target macOS window actions by pid (and optional window_id or element_token), not by app, bundle_id, or target.",
 			}
 		}
@@ -814,6 +732,7 @@ func (op *operation) resolveStepAppTargetWithOptions(ctx context.Context, step m
 		if key, found := op.reads.window(token); found && key.pid > 0 {
 			if pid > 0 && int(key.pid) != pid {
 				return &permission.Desktop{
+					DenyCode:   "COMPUTER_WINDOW_MISMATCH",
 					DenyReason: fmt.Sprintf("COMPUTER_WINDOW_MISMATCH: element_token belongs to pid %d, not pid %d.", key.pid, pid),
 				}
 			}
@@ -829,12 +748,14 @@ func (op *operation) resolveStepAppTargetWithOptions(ctx context.Context, step m
 		ownerPID, found, err := windowOwnerPID(ctx, windowID)
 		if err != nil {
 			return &permission.Desktop{
+				DenyCode:   "COMPUTER_WINDOW_MISMATCH",
 				DenyReason: fmt.Sprintf("COMPUTER_WINDOW_MISMATCH: could not verify owner app for window_id %d.", windowID),
 			}
 		}
 		if found && ownerPID > 0 {
 			if pid > 0 && ownerPID != pid {
 				return &permission.Desktop{
+					DenyCode:   "COMPUTER_WINDOW_MISMATCH",
 					DenyReason: fmt.Sprintf("COMPUTER_WINDOW_MISMATCH: window_id %d belongs to pid %d, not pid %d.", windowID, ownerPID, pid),
 				}
 			}
@@ -845,6 +766,7 @@ func (op *operation) resolveStepAppTargetWithOptions(ctx context.Context, step m
 		}
 		if pid == 0 {
 			return &permission.Desktop{
+				DenyCode:   "COMPUTER_TARGET_REQUIRED",
 				DenyReason: fmt.Sprintf("COMPUTER_TARGET_REQUIRED: cannot verify owning macOS app for window_id %d; pass pid from list_windows.", windowID),
 			}
 		}
@@ -856,16 +778,11 @@ func (op *operation) resolveStepAppTargetWithOptions(ctx context.Context, step m
 	if !ok || bundleID == "" {
 		return nil
 	}
-	if isIsolatedCapableBrowserBundle(bundleID) {
+	if isKnownAgentBrowserBundle(bundleID) {
 		if isManagedBrowserProfilePID(ctx, op, pid) {
 			return &permission.Desktop{
+				DenyCode:   "COMPUTER_TARGET_MANAGED_BROWSER",
 				DenyReason: "COMPUTER_TARGET_MANAGED_BROWSER: managed Playwright browser profiles cannot be driven via desktop computer tools; use ui.page() or ui.browser instead.",
-			}
-		}
-		if isIsolatedAntiBotBrowserPID(ctx, op, pid) {
-			return &permission.Desktop{
-				BundleID: IsolatedAntiBotBrowserBundleID,
-				App:      IsolatedAntiBotBrowserAppName,
 			}
 		}
 	}
@@ -898,10 +815,6 @@ type scriptAppAllowlist struct {
 }
 
 func (op *operation) buildScriptAppAllowlist(ctx context.Context, args json.RawMessage) *scriptAppAllowlist {
-	return op.buildScriptAppAllowlistWithOptions(ctx, args, true)
-}
-
-func (op *operation) buildScriptAppAllowlistWithOptions(ctx context.Context, args json.RawMessage, allowIsolatedAntiBot bool) *scriptAppAllowlist {
 	if op == nil || runtime.GOOS != "darwin" || !op.spec.ReviewsPermissions() {
 		return nil
 	}
@@ -915,37 +828,6 @@ func (op *operation) buildScriptAppAllowlistWithOptions(ctx context.Context, arg
 		if b == "" || permission.IsProtectedMacApp(b) {
 			return
 		}
-		if strings.EqualFold(b, IsolatedAntiBotBrowserBundleID) {
-			if !allowIsolatedAntiBot {
-				return
-			}
-			lower := strings.ToLower(b)
-			if !seenBundle[lower] {
-				seenBundle[lower] = true
-				allow.Bundles = append(allow.Bundles, lower)
-			}
-			if name := strings.TrimSpace(displayName); name != "" && !seenName[strings.ToLower(name)] {
-				seenName[strings.ToLower(name)] = true
-				allow.Names = append(allow.Names, strings.ToLower(name))
-			}
-			if op.manager != nil {
-				m := op.manager
-				m.mu.Lock()
-				known, checked := m.agentChromePID, m.agentChromeChecked
-				m.mu.Unlock()
-				if known > 0 && time.Since(checked) < agentChromeRecheck && !seenPID[known] {
-					seenPID[known] = true
-					allow.PIDs = append(allow.PIDs, known)
-				}
-				for _, pid := range isolatedAntiBotBrowserPIDs(ctx, m.options.StateDirectory) {
-					if pid > 0 && !seenPID[pid] {
-						seenPID[pid] = true
-						allow.PIDs = append(allow.PIDs, pid)
-					}
-				}
-			}
-			return
-		}
 		lower := strings.ToLower(b)
 		if !seenBundle[lower] {
 			seenBundle[lower] = true
@@ -956,12 +838,12 @@ func (op *operation) buildScriptAppAllowlistWithOptions(ctx context.Context, arg
 			allow.Names = append(allow.Names, strings.ToLower(name))
 		}
 		pids, names := lookupBundleInstances(ctx, b)
-		filterBrowserPIDs := isIsolatedCapableBrowserBundle(b)
+		filterBrowserPIDs := isKnownAgentBrowserBundle(b)
 		for _, pid := range pids {
 			if pid <= 0 || seenPID[pid] {
 				continue
 			}
-			if filterBrowserPIDs && (isIsolatedAntiBotBrowserPID(ctx, op, pid) || isManagedBrowserProfilePID(ctx, op, pid)) {
+			if filterBrowserPIDs && isManagedBrowserProfilePID(ctx, op, pid) {
 				continue
 			}
 			seenPID[pid] = true

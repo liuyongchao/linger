@@ -79,7 +79,7 @@ func SetWeChatScheduleTx(ctx context.Context, tx pgx.Tx, grant store.LockWeChatB
 		}
 		record, err = q.CreateRoomReminder(ctx, store.CreateRoomReminderParams{
 			ID: ids.New("routine"), TenantID: owner.TenantID, RoomID: owner.RoomID, CreatedByActorID: owner.ActorID,
-			Name: name, Instruction: "Delivery requires the owner's matching WeChat authorization. A manual run does not send anything.",
+			Name: name, Instruction: "Delivery requires the owner's matching WeChat authorization. Only the server can queue approved recipients.",
 			MentionActorID: optionalText(&grant.AgentID), CadenceKind: optionalText(&cadence.Kind),
 			Timezone: cadence.Timezone, Hour: optionalInt4(cadence.Hour), Minute: optionalInt4(cadence.Minute),
 			Enabled: true, NextRunAt: optionalTimestamptz(next),
@@ -132,42 +132,51 @@ func WakeWeChatDigestTx(ctx context.Context, tx pgx.Tx, binding store.GetWeChatB
 	return result.Message.ID, nil
 }
 
-// Only the due-row lock in fireOccurrence can mint scheduled dispatches.
-// RunNow also uses deliverReminder and must never enter this path.
+func weChatGrant(ctx context.Context, q *store.Queries, id string, due time.Time) (store.GetWeChatBotOccurrenceRow, error) {
+	return q.GetWeChatBotOccurrence(ctx, store.GetWeChatBotOccurrenceParams{RoutineID: id, DueAt: requiredTimestamptz(due)})
+}
+
 func enqueueWeChatOccurrence(ctx context.Context, q *store.Queries, r store.RoomReminder, dueAt, now time.Time) (bool, error) {
 	if r.CadenceKind.String != "daily" || !r.MentionActorID.Valid {
 		return false, nil
 	}
-	g, err := q.GetWeChatBotOccurrence(ctx, store.GetWeChatBotOccurrenceParams{RoutineID: r.ID, DueAt: requiredTimestamptz(dueAt)})
+	g, err := weChatGrant(ctx, q, r.ID, dueAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	expires := dueAt.Add(time.Hour)
-	if !g.Admitted || !now.Before(expires) || dueAt.After(now) {
+	if !g.Admitted || !now.Before(dueAt.Add(time.Hour)) || dueAt.After(now) {
 		return true, nil
 	}
-	var plan struct{ Mode, Text string }
-	var targets []struct{ ID, Name string }
-	if err = json.Unmarshal(g.Proposal, &plan); err != nil {
-		return false, err
+	plan, err := readWeChatPlan(g)
+	if err != nil {
+		return true, err
 	}
-	if err = json.Unmarshal(g.Targets, &targets); err != nil {
-		return false, err
-	}
+	// A replacement grant may follow a manual delivery on the same day.
+	// Check receipts even when the new permission is schedule-only.
+	_, err = plan.dispatch(ctx, q, r, "makeup", dueAt, now, "")
+	return true, err
+}
+
+func (plan weChatPlan) enqueue(ctx context.Context, q *store.Queries, routineID string, targets []weChatTarget, dueAt time.Time, source string) error {
+	expires := dueAt.Add(time.Hour)
 	slot := dueAt.UTC().Format(time.RFC3339Nano)
+	identity := slot
+	if source != "" {
+		identity = "owner:" + source
+	}
 	for _, target := range targets {
-		key, err := json.Marshal([3]string{r.ID, slot, target.ID})
+		key, err := json.Marshal([3]string{routineID, identity, target.ID})
 		if err != nil {
-			return false, err
+			return err
 		}
 		digest := sha256.Sum256(key)
-		event, err := json.Marshal(map[string]string{"origin": "routine", "mode": plan.Mode, "grant_id": g.ID,
-			"routine_id": r.ID, "due_at": slot, "target_name": target.Name})
+		event, err := json.Marshal(map[string]string{"origin": "routine", "mode": plan.Mode, "grant_id": plan.grantID,
+			"routine_id": routineID, "due_at": slot, "target_name": target.Name})
 		if err != nil {
-			return false, err
+			return err
 		}
 		row := store.EnqueueWeChatBotOccurrenceParams{
 			SourceKey: hex.EncodeToString(digest[:]), ChatID: target.ID, Event: event,
@@ -178,8 +187,8 @@ func enqueueWeChatOccurrence(ctx context.Context, q *store.Queries, r store.Room
 			row.FinalText = optionalText(&plan.Text)
 		}
 		if err = q.EnqueueWeChatBotOccurrence(ctx, row); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return true, nil
+	return nil
 }

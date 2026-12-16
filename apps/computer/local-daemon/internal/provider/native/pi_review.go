@@ -30,6 +30,23 @@ const piCompactionFailureStatusKey = "linger.compaction_failure"
 // carrying per-request queue and context-prefill progress from pi-mcp.mjs.
 const piPrefillProgressStatusKey = "linger.prefill_progress"
 
+// piIncompleteResponseRetryBudgetDialog coordinates the operation-wide
+// max_output_tokens self-healing retry budget across stop-hook continuations
+// on the same bound piTurn.
+const piIncompleteResponseRetryBudgetDialog = "linger.incomplete_response_retry_budget"
+
+type piIncompleteResponseRetryMeta struct {
+	Attempt       int  `json:"attempt"`
+	MaxRetries    int  `json:"maxRetries"`
+	MaxRunRetries int  `json:"maxRunRetries"`
+	HadToolCalls  bool `json:"hadToolCalls"`
+}
+
+type piIncompleteResponseRetryVerdict struct {
+	Allow      bool `json:"allow"`
+	RunAttempt int  `json:"runAttempt"`
+}
+
 type piPrefillProgressMeta struct {
 	Stage        string `json:"stage"`
 	PrefillDone  int64  `json:"prefillDone"`
@@ -113,6 +130,15 @@ func (p *piProcess) answerDialog(frame []byte) {
 	if request.Method == "input" && request.Title == piMCPSyncDialog {
 		p.deliverMCPSync(request.Placeholder)
 		go p.writeFrame(map[string]any{"type": "extension_ui_response", "id": request.ID, "value": "ok"})
+		return
+	}
+	if request.Method == "input" && request.Title == piIncompleteResponseRetryBudgetDialog {
+		verdict := piIncompleteResponseRetryVerdict{Allow: false}
+		if turn := p.boundTurn(); turn != nil {
+			verdict = turn.admitIncompleteResponseRetry(request.Placeholder)
+		}
+		value, _ := json.Marshal(verdict)
+		go p.writeFrame(map[string]any{"type": "extension_ui_response", "id": request.ID, "value": string(value)})
 		return
 	}
 	if request.Method != "input" || request.Title != piReviewDialog {

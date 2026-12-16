@@ -19,6 +19,12 @@ export const weChatAuthorizationMessages = defineMessages(
     chooseRoutine: "Choose a Routine",
     changedRoutine:
       "This Routine is unavailable or has changed. Review the selection again.",
+    currentRecipients: "Use current recipients",
+    flexible: "Allow changes on my request",
+    flexibleHint:
+      "I can send now, catch up, resend to a named chat, skip today or change the time. Only the recipients and content I confirm here are allowed.",
+    flexibleMode: "Daily and on request",
+    fixedMode: "Daily only",
     recent: "Recent chats",
     recentGroups: "Recent groups",
     find: "Find a group, nickname or remark",

@@ -15,6 +15,9 @@ var teamhubEnvironment = []string{
 	"TEAMHUB_MOBILE_LAN_ADDRESS",
 	"TEAMHUB_MOBILE_RELAY_URL",
 	"TEAMHUB_MOBILE_PUSH_SERVICE_URL",
+	"TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN",
+	"TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL",
+	"TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT",
 	"TEAMHUB_TRUSTED_PROXIES",
 	"TEAMHUB_HTTP_ADDRESS",
 	"TEAMHUB_DATABASE_URL",
@@ -30,6 +33,7 @@ var teamhubEnvironment = []string{
 	"WEB_PUBLIC_ORIGIN",
 	"SONIOX_API_KEY",
 	"XAI_API_KEY",
+	"OPENAI_LIVE_API_KEY",
 	"TEAMHUB_COMPOSIO_BASE_URL",
 	"TEAMHUB_VOICE_MEDIA",
 	"TEAMHUB_VOICE_TOOLS_BIN",
@@ -75,7 +79,7 @@ func TestLoadDefaultsAndEnvironmentCompatibility(t *testing.T) {
 	if cfg.SessionTTL != 30*24*time.Hour || cfg.CookieSecure {
 		t.Fatalf("unexpected session defaults: %+v", cfg)
 	}
-	if cfg.SSEHeartbeatInterval != 15*time.Second || cfg.SSEQueueCapacity != 64 || cfg.SSEReplayBatchSize != 200 {
+	if cfg.SSEHeartbeatInterval != 15*time.Second || cfg.SSEQueueCapacity != 64 || cfg.SSEReplayBatchSize != 200 || cfg.SSEReplayMaxEvents != 200 {
 		t.Fatalf("unexpected SSE defaults: %+v", cfg)
 	}
 	if cfg.ArtifactStorageRoot != ".local/teamhub/artifacts" || cfg.ArtifactMaxBytes != 50<<20 || cfg.DocumentPreviewPublicOrigin != "http://localhost:3000" {
@@ -170,9 +174,13 @@ func TestLoadVoiceMediaIsOnByDefault(t *testing.T) {
 	t.Setenv("LINGER_SECRET_SEED", testSecretSeed)
 	t.Setenv("SONIOX_API_KEY", "soniox-secret")
 	t.Setenv("XAI_API_KEY", "xai-secret")
+	t.Setenv("OPENAI_LIVE_API_KEY", "live-test")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.Voice.OpenAILiveAPIKey != "live-test" {
+		t.Fatal("expected the dedicated OpenAI Live key")
 	}
 	if !cfg.Voice.MediaEnabled || cfg.Voice.SonioxAPIKey != "soniox-secret" || cfg.Voice.XaiAPIKey != "xai-secret" || cfg.Voice.RuntimeToken != ServiceCredential(testSecretSeed, "voice-runtime") {
 		t.Fatalf("unexpected voice config: %+v", cfg.Voice)
@@ -572,6 +580,78 @@ func TestMobileRelayURLOffAndEmpty(t *testing.T) {
 	}
 	if cfg.Mobile.RelayLinksOff || cfg.Mobile.RelayURL != "wss://relay.example.com" {
 		t.Fatalf("explicit URL got RelayLinksOff=%v RelayURL=%q", cfg.Mobile.RelayLinksOff, cfg.Mobile.RelayURL)
+	}
+}
+
+func TestMobileReviewInviteConfig(t *testing.T) {
+	clearTeamHubEnvironment(t)
+	t.Setenv("TEAMHUB_DATABASE_URL", "postgres://fixture.example/teamhub")
+	t.Setenv("LINGER_SECRET_SEED", testSecretSeed)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("default Load() err = %v", err)
+	}
+	if cfg.Mobile.ReviewInvite.Token != "" || cfg.Mobile.ReviewInvite.AccountEmail != "" || !cfg.Mobile.ReviewInvite.ExpiresAt.IsZero() {
+		t.Fatalf("review invite must default off, got %+v", cfg.Mobile.ReviewInvite)
+	}
+
+	validToken := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" // 32 zero bytes in RawURLEncoding
+	validExpires := "2027-01-15T00:00:00Z"
+
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN", validToken)
+	if _, err := Load(); err == nil {
+		t.Fatal("missing email and expires_at must fail")
+	}
+
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_ACCOUNT_EMAIL", "review@example.com")
+	if _, err := Load(); err == nil {
+		t.Fatal("missing expires_at must fail")
+	}
+
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT", "not-a-date")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid RFC3339 expires_at must fail")
+	}
+
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_INVITE_EXPIRES_AT", validExpires)
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("non-32-byte token must fail")
+	}
+
+	t.Setenv("TEAMHUB_MOBILE_REVIEW_INVITE_TOKEN", validToken)
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("valid review invite Load() err = %v", err)
+	}
+	wantExpires, _ := time.Parse(time.RFC3339, validExpires)
+	if cfg.Mobile.ReviewInvite.Token != validToken || cfg.Mobile.ReviewInvite.AccountEmail != "review@example.com" || !cfg.Mobile.ReviewInvite.ExpiresAt.Equal(wantExpires) {
+		t.Fatalf("unexpected review invite config: %+v", cfg.Mobile.ReviewInvite)
+	}
+
+	// Caller edits must win over environment values and be able to clear the review invite.
+	overrideExpires := wantExpires.Add(48 * time.Hour)
+	cfg, err = Load(func(c *Config) {
+		c.Mobile.ReviewInvite.ExpiresAt = overrideExpires
+	})
+	if err != nil {
+		t.Fatalf("override expires edit err = %v", err)
+	}
+	if !cfg.Mobile.ReviewInvite.ExpiresAt.Equal(overrideExpires) {
+		t.Fatalf("caller edit ExpiresAt = %v, want %v", cfg.Mobile.ReviewInvite.ExpiresAt, overrideExpires)
+	}
+
+	cfg, err = Load(func(c *Config) {
+		c.Mobile.ReviewInvite.Token = ""
+		c.Mobile.ReviewInvite.AccountEmail = ""
+		c.Mobile.ReviewInvite.ExpiresAt = time.Time{}
+	})
+	if err != nil {
+		t.Fatalf("clearing exported fields via edit err = %v", err)
+	}
+	if cfg.Mobile.ReviewInvite != (MobileReviewInviteConfig{}) {
+		t.Fatalf("cleared review invite = %+v", cfg.Mobile.ReviewInvite)
 	}
 }
 
