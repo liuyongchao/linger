@@ -20,7 +20,7 @@
   <a href="https://linux.do"><img height="28" alt="LINUX DO" src="https://img.shields.io/badge/LINUX%20DO-Community-blue?style=for-the-badge"></a>
 </p>
 
-<p align="center"><a href="assets/linger-story.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/linger-story-poster.jpg"><img src="assets/linger-story.webp" width="900" alt="Linger in 23 seconds: Meet Linger, your personal agent living on your device. Run local LLMs offline with zero token bills, build while you talk with a multi-agent team, create 3D worlds, search #1-ranked wiki memory (95% LoCoMo) with proactive task execution, and control devices from anywhere."></picture></a></p>
+<p align="center"><a href="assets/linger-story.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="assets/linger-story-poster.jpg"><img src="assets/linger-story.webp" width="900" alt="Linger in 28.5 seconds: a metal laptop opens, sets up a local model and connects apps. Mail, chats and meetings become shared memory. One request assembles an agent team; an agent uses the browser and waits for approval before sending an email. A timely reminder leads to a calendar booking, then the laptop closes."></picture></a></p>
 
 - **A Claude-class brain, running locally.** A 125B model on a 12 GB GPU, on everyday Macs and PCs.
 - **The Grok Bot experience on your PC.** Zero token fees for local inference.
@@ -273,6 +273,29 @@ If Compose ports are busy, the installer offers to select free ports. It saves
 LiveKit's port mappings and matching RTC startup arguments in
 `.local/compose.ports.yml` and enables the override through `.env`. This requires
 Docker Compose 2.24.4 or later. Rerunning the installer reuses those ports.
+
+### Mobile app (Beta)
+
+Linger Mobile connects directly to the Linger running on your computer (requires **Linger Desktop `0.2.4` or later**). Your chats, memory, files, and approvals stay on your own machine.
+
+| Platform    | Download                                                                                                                        | Notes                                                                                                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **iOS**     | [Join TestFlight Beta](https://testflight.apple.com/join/vgz851MA)                                                              | Install via Apple TestFlight                                                                                                                                                                                       |
+| **Android** | [Linger-android-latest.apk](https://github.com/simplexai-labs/linger/releases/download/mobile-latest/Linger-android-latest.apk) | Verify with [SHA256SUMS.txt](https://github.com/simplexai-labs/linger/releases/download/mobile-latest/SHA256SUMS.txt) ([all mobile releases](https://github.com/simplexai-labs/linger/releases/tag/mobile-latest)) |
+
+#### Pair your phone
+
+1. On your computer, open Linger and go to **Settings › Phones › Pair a phone**.
+2. Open the Linger app on your phone and scan the QR code.
+3. Confirm the 6-digit code matches on both screens, then click **Approve** on your computer.
+4. Allow notifications on your phone so agent replies and approval requests can reach you while locked.
+
+#### What you can do from your phone
+
+- **Chat & approvals:** Message Another Me or any Room, and approve or deny agent actions directly from your Lock Screen (iOS Live Activities).
+- **Live voice & meetings:** Talk hands-free in Live voice calls or record meetings that sync straight into your Library and Wiki.
+- **Library & files:** Browse Meetings, Documents, and Wiki pages, preview PDF/Office files, and share or download attachments.
+- **Works away from Wi-Fi:** Connects directly on local Wi-Fi and automatically falls back to the end-to-end encrypted Relay or Tailscale (**Settings › Phones**).
 
 ## Learn more
 

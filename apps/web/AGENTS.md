@@ -165,9 +165,17 @@ tool completions and the next call, until a narrative beat or Run stop.
   external-app cleanup & `Recheck memory` prompts when other apps occupy pool
   memory or unified memory is constrained), keeps memory in each model row and
   `Details` rather than a page-level summary, offers a header `Recheck memory`
-  button (`POST .../local-models`), keeps the per-row `Use` action to switch
-  the active local model (rows show only the model's own state; the Agents' model simply offers no `Use`) (returning from BYOK on both direct-Pi and legacy
-  Bifrost Daemons) alongside `Start` / `Stop`, enables cross-mode per-agent
+  button (`POST .../local-models`), offers the per-row `Use` action that
+  switches the whole Computer's model source to that local model on older
+  Daemons without `status.direct_pi` (whose Agents follow that one model) and
+  on direct-Pi Computers outside local mode (the way back from BYOK or a
+  subscription). On older Daemons `Use` replaces `Start` on a stopped model;
+  on direct-Pi Computers it sits beside `Start`, which loads a model for the
+  Agents that name it without moving the rest. The Agents' model offers no
+  `Use`. A direct-Pi Computer in local mode assigns models per
+  Agent in Runtime settings, so its rows keep only `Start` / `Resume` /
+  `Stop`, and its recorded `runtime_model` never marks a model as the Agents'
+  (only Agents' own models do). The page enables cross-mode per-agent
   assignment when `status.direct_pi` is true, marks downloaded unloaded local
   models with a `Standby` badge in Pi model pickers, pins Thinking Machines'
   Inkling 2 Mini in a `Featured` section of its own
@@ -218,7 +226,12 @@ computer` group. An absent model is downloadable unless the Computer refuses
   memory is full and switching the model source once loaded, and `Make room`
   automatic Agent handoff once the replacement model loads when `Pi` is ready;
   rows offer no per-Agent `Use with` or `Open chat`), and maps every code and enum
-  label to English in `local-models-copy.ts`. Without `?computer=` the page
+  label to English in `local-models-copy.ts`. A row's publisher mark
+  (`local-model-brand-icon.tsx`, mirrored by Desktop Setup) is matched by
+  catalog id prefix, then `family`, then Hugging Face org, and drawn as a
+  transparent mark on the neutral tile; a one-color dark mark sets
+  `invertInDark`, and only an illustration with no separable mark fills the
+  tile (`fullBleed`). Without `?computer=` the page
   reopens the last owned Computer chosen in this browser
   (`last-models-computer.ts`, cleared on logout), else the desktop app opens its
   own Computer and a browser prefers an online Computer. The header
@@ -255,20 +268,27 @@ computer` group. An absent model is downloadable unless the Computer refuses
   Settings › Voice (on Local) for a Computer that still holds a legacy
   non-`auto` preference (and `env_forced` is false), `useAutoDownloadSource`
   silently resets its preference to `auto` once per Computer per session
-  without surfacing transient or unsupported-server errors. Decoupled `localmodels` kit updates live entirely inside
-  lazy-loaded `local-models-kit-update.tsx` (adding zero bytes to the initial
-  bundle): `LocalModelsKitUpdateBanner` mounts on the `Local model` tab for
-  online owners when a supported Computer reports an actionable state
-  (`available`, `incompatible`, `downloading`, `verifying`, `waiting_for_jobs`,
-  `activating`, `rolled_back`, `failed`), using a recessed single-row strip with
-  human-readable copy (no raw build string or engine hash list on the main
-  surface) and a restrained light `Update` pill; `AdvancedDialog` (the
-  Computer's details) shows only its hardware and `LocalModelsKitDetailsSection`,
-  which offers `Check for updates` until a check in that opening of the dialog
-  finds an update, then `Update`, and says when it is up to date. A check or
-  update the Computer accepted stays under way until a snapshot newer than the
-  one it was sent against (`observed_at`) settles, so a stale snapshot never
-  reads as the result. There is no rollback. Its
+  without surfacing transient or unsupported-server errors. Decoupled
+  `localmodels` kit updates live entirely inside lazy-loaded
+  `local-models-kit-update.tsx` (adding zero bytes to the initial bundle) and
+  surface exclusively inside `AdvancedDialog` (Settings › Models › Details) via
+  `LocalModelsKitDetailsSection` — Settings › Models stays free of standalone
+  top-of-page update banners or bottom-of-page update cards. Inside
+  `AdvancedDialog`, `LocalModelsKitDetailsSection` shows the current runtime
+  version and recent sync status (`Up to date`, `Automatically updated to
+  vX.Y.Z`, `Update vX.Y.Z available`, live download progress, `rolled_back`,
+  `failed`, `incompatible`, or backoff/failure-suppressed skip hints), an
+  `Automatic runtime updates` switch (default ON, transparent zero-upload
+  privacy copy, `LINGER_LOCALMODELS_KIT_AUTO_UPDATE` lock indicator, and
+  gracefully omitted when an older Daemon omits `auto_update_enabled`), safe
+  public-HTTPS `Release notes` link when provided by the manifest, `Roll back`
+  whenever `rollback_available` is true, and contextual `Check for updates` /
+  `Update` / `Retry` (`force_retry: true` on `smoke_test_failed`,
+  `unpack_verify_failed`, `kit_migrate_failed`, `failure_suppressed`, or
+  automatic rollback) actions. A check, update, or rollback the Computer
+  accepted stays under way until a snapshot newer than the one it was sent
+  against (`observed_at`) settles, so a stale snapshot never reads as the
+  result. Its
   query key nests under `localModelsQueryKey(tenantId, computerId)` so existing
   `local-models` and `computers` SSE hints refresh it automatically. Per-model
   in-place inference engine upgrades live in lazy-loaded
@@ -425,7 +445,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
 - `src/features/settings`: Settings shell (`SettingsLayout`) and sections,
   including Settings › Phones (`settings/phones`, `PhonesSettingsPage`) for
   one-time QR phone pairing, paired phone approval and removal, same-Wi-Fi and
-  Tailscale direct connection status, and Relay status and toggle.
+  Tailscale direct connection status, and Relay status and toggle. On the
+  desktop that owns the local server, Phones also mirrors General's Keep
+  online setting. Only shells reporting `closedLid` show lid guidance.
+  A failure with the switch off warns that power settings may need recovery.
 - `src/i18n`: the interface languages (English and Simplified Chinese).
   `messages.ts` re-exports the React-free core from
   `@linger/service-kit/messages`, which the desktop shell shares,
@@ -465,7 +488,7 @@ computer` group. An absent model is downloadable unless the Computer refuses
   fields (showing a minimal Retry connection + Save diagnostics recovery card if
   local services are not yet ready), `AccountMenu` shows `Local workspace`
   without `Log out`, and **Settings › General** hides the credential plate and
-  keeps `Interface language` and `Prevent sleep` as clean single-line rows.
+  shows the `Keep online` switch with its power and lid guidance.
 - Login body copy uses the Room font and chat body typography tokens. Times,
   dividers, and the footer use the chat metadata tokens. Its titles keep their
   own scale, with desktop content inset toward the middle on both sides and

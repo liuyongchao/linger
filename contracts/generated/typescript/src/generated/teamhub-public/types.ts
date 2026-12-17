@@ -3145,6 +3145,65 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v0/web-search/local-search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Update the signed-in Human's local and built-in free search preferences.
+     * @description Saves the Human's enabled flag, selected local browser engines (1-7), parallel built-in free sources (DuckDuckGo, You.com), and default result limit (1-20) scoped to the Human in the specified tenant.
+     */
+    put: operations["updateWebLocalSearchConfig"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/web-search/site-authorizations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the signed-in Human's active signed-in website authorizations.
+     * @description Returns every active, unexpired grant allowing an Agent to read pages on a site using the Human's signed-in local browser.
+     */
+    get: operations["listWebSiteAuthorizations"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/web-search/site-authorizations/{grantId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        grantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Revoke one signed-in website authorization owned by the signed-in Human. */
+    delete: operations["revokeWebSiteAuthorization"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v0/work-items/{workItemId}/documents/uploads": {
     parameters: {
       query?: never;
@@ -5544,6 +5603,24 @@ export interface components {
       rolled_back_to?: string;
       last_applied_at?: components["schemas"]["Timestamp"];
       auto_check_enabled: boolean;
+      /** @description Whether silent automatic installation of signed stable thin-kit localmodels updates is currently enabled on this Computer. Sent only when service_features declares local_models_kit_auto_update. */
+      auto_update_enabled?: boolean;
+      /** @description True when LINGER_LOCALMODELS_KIT_AUTO_UPDATE explicitly overrides the persisted automatic update preference on this Computer. */
+      auto_update_env_forced?: boolean;
+      /** @description True when the active kit version was installed by a silent automatic update and the notice has not been dismissed. */
+      auto_updated?: boolean;
+      /** @description When the current kit version was silently auto-updated. */
+      auto_updated_at?: components["schemas"]["Timestamp"];
+      /** @description Previously active or bundled localmodels kit version that rollback restores when rollback_available is true. */
+      previous_version?: string;
+      /** @description True when a verified previous localmodels kit is available on disk for immediate zero-restart rollback. */
+      rollback_available?: boolean;
+      /** @description Optional HTTPS release notes URL signed inside the kit manifest. */
+      release_notes_url?: string;
+      /** @description Structured reason why silent automatic apply was skipped for an available update (for example disabled, env_disabled, non_stable_channel, non_thin_kit, retry_backoff, failure_suppressed). */
+      auto_update_skip_reason?: string;
+      /** @description Concise diagnostic summary of the last silent auto-update failure, scrubbed for the owner and omitted for other tenant members. */
+      auto_update_last_error?: string;
     };
     /** @description One Computer's localmodels kit update status as last reported. Tenant members who can see the Computer may read; only its owner may act. */
     LocalModelsKitUpdateView: {
@@ -5560,17 +5637,23 @@ export interface components {
      * @description Action the owner can trigger on a Computer's localmodels kit updater.
      * @enum {string}
      */
-    LocalModelsKitUpdateActionKind: "check" | "apply" | "rollback" | "dismiss";
+    LocalModelsKitUpdateActionKind:
+      | "check"
+      | "apply"
+      | "rollback"
+      | "dismiss"
+      | "set_auto_update";
     /**
      * @description Release channel selected for a localmodels kit check or update.
      * @enum {string}
      */
     LocalModelsKitChannel: "stable" | "next";
-    /** @description An owner action on the Computer's localmodels kit updater. force_retry and channel apply only to check and apply. */
+    /** @description An owner action on the Computer's localmodels kit updater. force_retry and channel apply only to check and apply; auto_update_enabled applies only to set_auto_update. */
     LocalModelsKitUpdateActionRequest: {
       action: components["schemas"]["LocalModelsKitUpdateActionKind"];
       force_retry?: boolean;
       channel?: components["schemas"]["LocalModelsKitChannel"];
+      auto_update_enabled?: boolean;
     };
     /** @description The Computer's immediate answer to a localmodels kit update action. check, apply, and rollback stream progress via subsequent status snapshots; dismiss settles immediately. */
     LocalModelsKitUpdateActionResponse: {
@@ -7193,7 +7276,8 @@ export interface components {
       | "browser_connection"
       | "room_creation"
       | "computer_permission"
-      | "search_key";
+      | "search_key"
+      | "web_site_auth";
     /**
      * @description For connector_write and agent_change, approved and executing mean TeamHub is running the approved request, and unknown means a run stopped midway and may have taken effect; TeamHub does not run it again. A question or AnotherMe setup card ends answered. An approved runtime_permission lets the Agent retry that one call until expires_at, and ends consumed once it does. An approved connection_auth is authorizing until the OAuth it started completes (succeeded), fails, or expires. A provider_key ends answered when someone saves a Composio key, denied when its Human declines. A browser_connection ends answered when its owner connects or skips to the built-in browser, denied when they decline. A room_creation ends succeeded with its Room created, or denied. A computer_permission ends answered once every permission it asks for is granted, denied when its owner declines. A search_key ends answered when someone saves any web search key, denied when its Human declines.
      * @enum {string}
@@ -7427,6 +7511,12 @@ export interface components {
        */
       reason: "missing" | "rejected" | "free_limit" | "setup_tip" | "quota_tip";
     };
+    /** @description The view of a web_site_auth decision: the registrable domain (eTLD+1) and URL the Agent wants to read using the Human's signed-in local browser. Approving saves a 1-hour (once) or revocable persistent (always) grant for Human + Agent + site_domain. */
+    WebSiteAuthDecisionView: {
+      site_domain: string;
+      /** Format: uri */
+      url: string;
+    };
     /** @description A request waiting on one Human's decision. TeamHub runs what the decision approves and reports the result to the requesting Agent. Exactly the view property named by kind is present; all AnotherMe setup kinds use profile_setup. */
     DecisionRequestedMessageCard: {
       /** @constant */
@@ -7463,6 +7553,7 @@ export interface components {
       room_creation?: components["schemas"]["RoomCreationDecisionView"];
       computer_permission?: components["schemas"]["ComputerPermissionDecisionView"];
       search_key?: components["schemas"]["SearchKeyDecisionView"];
+      web_site_auth?: components["schemas"]["WebSiteAuthDecisionView"];
     };
     /** @description The Message author, an Agent, created this General Agent. Without approved_by it was created here and joined this Room; with approved_by it was created after that Human approved the confirmation card and joined no Room. */
     AgentCreatedNotice: {
@@ -7502,11 +7593,48 @@ export interface components {
       changes: components["schemas"]["AgentNoticeFieldChange"][];
       instructions_changed: boolean;
     };
+    /** @description Receipt summarizing that the Message author (an Agent) read one or more pages on a site using the Human's authorized signed-in local browser. */
+    WebSiteAccessNotice: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "web_site_access";
+      site_domain: string;
+      page_count: number;
+    };
+    /** @description Lightweight non-waking Room notice posted after local/free search fallback succeeds (throttled to at most once per 24 hours per Human). */
+    WebSearchTipNotice: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "web_search_tip";
+      /** @enum {string} */
+      reason: "setup_tip" | "quota_tip";
+      backend?: string;
+      engines_used?: string[];
+    };
+    /** @description Lightweight non-waking Room notice confirming that the Agent updated the Human's local search configuration on their behalf. */
+    WebLocalSearchUpdatedNotice: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "web_local_search_updated";
+      enabled: boolean;
+      sources: string[];
+      free_sources: string[];
+      limit: number;
+    };
     /** @description Structured Room notice. Actor display names are snapshots taken when the notice was written; raw_message carries the same line as plain text. */
     MessageNotice:
       | components["schemas"]["AgentCreatedNotice"]
       | components["schemas"]["MemberAddedNotice"]
-      | components["schemas"]["AgentProfileChangedNotice"];
+      | components["schemas"]["AgentProfileChangedNotice"]
+      | components["schemas"]["WebSiteAccessNotice"]
+      | components["schemas"]["WebSearchTipNotice"]
+      | components["schemas"]["WebLocalSearchUpdatedNotice"];
     MessageThreadSummary: {
       room_id: components["schemas"]["Id"];
       /** Format: int64 */
@@ -8044,6 +8172,7 @@ export interface components {
       | "message.hidden"
       | "message.thread_summary.updated"
       | "message.reactions.changed"
+      | "message.notice.updated"
       | "card.changed"
       | "document.created"
       | "room.member.added"
@@ -8125,6 +8254,18 @@ export interface components {
       message_id: components["schemas"]["Id"];
       /** @description Complete current Reaction aggregate for the Message; replaces any local projection. */
       reactions: components["schemas"]["MessageReaction"][];
+    };
+    /** @description Updates an aggregated room_notice Message (for example a web_site_access receipt whose page_count increased during the same Run) in place. */
+    MessageNoticeUpdatedPayload: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "MessageNoticeUpdatedPayload";
+      message_id: components["schemas"]["Id"];
+      raw_message: string;
+      segments: components["schemas"]["MessageSegment"][];
+      notice: components["schemas"]["MessageNotice"];
     };
     CardChangedPayload: {
       /**
@@ -8288,6 +8429,7 @@ export interface components {
       | components["schemas"]["MessageHiddenPayload"]
       | components["schemas"]["MessageThreadSummaryUpdatedPayload"]
       | components["schemas"]["MessageReactionsChangedPayload"]
+      | components["schemas"]["MessageNoticeUpdatedPayload"]
       | components["schemas"]["CardChangedPayload"]
       | components["schemas"]["RoomDocumentChangedPayload"]
       | components["schemas"]["RoomMemberSnapshotPayload"]
@@ -9446,6 +9588,39 @@ export interface components {
       | "you"
       | "duckduckgo";
     /**
+     * @description Local anonymous headless browser search engine identifier.
+     * @enum {string}
+     */
+    WebLocalSearchEngine:
+      | "google"
+      | "bing"
+      | "baidu"
+      | "brave_web"
+      | "sogou"
+      | "yahoo"
+      | "yandex";
+    /**
+     * @description Built-in keyless free search source run locally in parallel.
+     * @enum {string}
+     */
+    WebFreeSearchSource: "duckduckgo" | "you";
+    WebLocalSearchConfig: {
+      /** @description Whether local and built-in free search fallback is enabled for this Human. */
+      enabled: boolean;
+      /** @description Selected local browser engines (at least 1). */
+      sources: components["schemas"]["WebLocalSearchEngine"][];
+      /** @description Built-in keyless free sources run concurrently with local browser engines. */
+      free_sources: components["schemas"]["WebFreeSearchSource"][];
+      /** @description Default total merged results returned per search (1-20). */
+      limit: number;
+      /** @description All local browser search engines supported by the product. */
+      available_engines: components["schemas"]["WebLocalSearchEngine"][];
+      /** @description All built-in keyless parallel free search sources supported by the product. */
+      available_free_sources: components["schemas"]["WebFreeSearchSource"][];
+      /** @description Maximum number of local browser engines allowed at once. */
+      max_engines: number;
+    };
+    /**
      * @description A web search backend. tavily, brave, firecrawl and exa take an API key saved in the product; direct opens pages on the Agent's computer. you and duckduckgo are deprecated and removed; naming them fails with 400 invalid_input.
      * @enum {string}
      */
@@ -9532,6 +9707,7 @@ export interface components {
       can_save_keys: boolean;
       /** @description When true, automatic fallback during default web open may send public web pages that cannot be read locally to a connected provider extractor (Firecrawl, Tavily, or Exa). Explicit provider calls to POST /api/agent/v1/web/open specify a backend directly. Private and intranet addresses are never sent. Defaults to false. */
       allow_provider_open?: boolean;
+      local_search?: components["schemas"]["WebLocalSearchConfig"];
       backends: components["schemas"]["WebSearchBackend"][];
     };
     SaveWebSearchKeyRequest: {
@@ -9552,6 +9728,29 @@ export interface components {
     };
     WebSearchSettings: {
       allow_provider_open: boolean;
+    };
+    UpdateWebLocalSearchConfigRequest: {
+      enabled?: boolean;
+      sources?: components["schemas"]["WebLocalSearchEngine"][];
+      free_sources?: components["schemas"]["WebFreeSearchSource"][];
+      limit?: number;
+    };
+    /**
+     * @description once grants signed-in local browser reads for 1 hour; always grants persistent access until revoked by the Human.
+     * @enum {string}
+     */
+    WebSiteAuthScope: "once" | "always";
+    WebSiteAuthorization: {
+      id: components["schemas"]["Id"];
+      agent_actor_id: components["schemas"]["Id"];
+      agent_display_name: string;
+      site_domain: string;
+      scope: components["schemas"]["WebSiteAuthScope"];
+      expires_at?: components["schemas"]["Timestamp"];
+      created_at: components["schemas"]["Timestamp"];
+    };
+    WebSiteAuthorizationList: {
+      items: components["schemas"]["WebSiteAuthorization"][];
     };
     DocumentMetadataUpdateRequest: {
       title: string;
@@ -15777,6 +15976,8 @@ export interface operations {
       query?: {
         /** @description Read each backend's live quota from its provider. */
         include_quota?: boolean;
+        /** @description Optional tenant ID used to resolve the Human's per-tenant local search preferences. */
+        tenant_id?: components["schemas"]["Id"];
       };
       header?: never;
       path?: never;
@@ -15921,6 +16122,78 @@ export interface operations {
       };
       400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
+    };
+  };
+  updateWebLocalSearchConfig: {
+    parameters: {
+      query?: {
+        /** @description Optional tenant ID scoping the Human's preference row. */
+        tenant_id?: components["schemas"]["Id"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateWebLocalSearchConfigRequest"];
+      };
+    };
+    responses: {
+      /** @description The updated local search preferences. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebLocalSearchConfig"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+    };
+  };
+  listWebSiteAuthorizations: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Active site authorizations. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebSiteAuthorizationList"];
+        };
+      };
+      401: components["responses"]["Unauthenticated"];
+    };
+  };
+  revokeWebSiteAuthorization: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        grantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The authorization was revoked. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
     };
   };
   uploadWorkItemDocument: {

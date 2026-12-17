@@ -326,6 +326,10 @@ type TeamHubMessageReactionsChangedPayload = Omit<
   components["schemas"]["MessageReactionsChangedPayload"],
   "kind"
 > & { kind: "message.reactions.changed" };
+type TeamHubMessageNoticeUpdatedPayload = Omit<
+  components["schemas"]["MessageNoticeUpdatedPayload"],
+  "kind"
+> & { kind: "message.notice.updated" };
 type TeamHubCardChangedPayload = Omit<
   components["schemas"]["CardChangedPayload"],
   "kind"
@@ -380,6 +384,7 @@ export type TeamHubRoomEvent = Omit<TeamHubGeneratedRoomEvent, "payload"> & {
     | TeamHubMessageHiddenPayload
     | TeamHubMessageThreadSummaryUpdatedPayload
     | TeamHubMessageReactionsChangedPayload
+    | TeamHubMessageNoticeUpdatedPayload
     | TeamHubRoomHistoryCompactedPayload
     | TeamHubRoomMemberSnapshotPayload
     | TeamHubRoomDeletedPayload

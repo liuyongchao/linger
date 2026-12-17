@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +45,15 @@ type Notice struct {
 	Initialized         *bool           `json:"initialized,omitempty"`
 	Changes             *[]FieldChange  `json:"changes,omitempty"`
 	InstructionsChanged *bool           `json:"instructions_changed,omitempty"`
+	SiteDomain          string          `json:"site_domain,omitempty"`
+	PageCount           int             `json:"page_count,omitempty"`
+	Reason              string          `json:"reason,omitempty"`
+	Backend             string          `json:"backend,omitempty"`
+	EnginesUsed         []string        `json:"engines_used,omitempty"`
+	Enabled             *bool           `json:"enabled,omitempty"`
+	Sources             *[]string       `json:"sources,omitempty"`
+	FreeSources         *[]string       `json:"free_sources,omitempty"`
+	Limit               int             `json:"limit,omitempty"`
 }
 
 // AgentCreated announces an Agent the author created. Without approvedBy it
@@ -75,6 +85,57 @@ func AgentProfileChanged(agent store.Actor, initialized bool, changes []FieldCha
 	}
 }
 
+// WebSiteAccess announces that the Agent read one or more pages on siteDomain
+// using the Human's authorized signed-in local browser.
+func WebSiteAccess(siteDomain string, pageCount int) Notice {
+	if pageCount < 1 {
+		pageCount = 1
+	}
+	return Notice{
+		Type:       "web_site_access",
+		SiteDomain: strings.ToLower(strings.TrimSpace(siteDomain)),
+		PageCount:  pageCount,
+	}
+}
+
+// WebSearchTip announces that a search ran via local and built-in free sources
+// (either without an API key or after a provider quota limit) so the Human can
+// optionally configure Web search in Connectors.
+func WebSearchTip(reason, backend string, enginesUsed []string) Notice {
+	cleaned := make([]string, 0, len(enginesUsed))
+	for _, engine := range enginesUsed {
+		if trimmed := strings.TrimSpace(engine); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	return Notice{
+		Type:        "web_search_tip",
+		Reason:      strings.TrimSpace(reason),
+		Backend:     strings.TrimSpace(backend),
+		EnginesUsed: cleaned,
+	}
+}
+
+// WebLocalSearchUpdated announces that an Agent updated the Human's local
+// search configuration on their behalf.
+func WebLocalSearchUpdated(enabled bool, sources, freeSources []string, limit int) Notice {
+	outSources := append([]string{}, sources...)
+	outFree := append([]string{}, freeSources...)
+	if outSources == nil {
+		outSources = []string{}
+	}
+	if outFree == nil {
+		outFree = []string{}
+	}
+	return Notice{
+		Type:        "web_local_search_updated",
+		Enabled:     &enabled,
+		Sources:     &outSources,
+		FreeSources: &outFree,
+		Limit:       limit,
+	}
+}
+
 // Empty reports an identity change notice with nothing to announce.
 func (n Notice) Empty() bool {
 	return n.Type == "agent_profile_changed" && (n.Changes == nil || len(*n.Changes) == 0) &&
@@ -91,6 +152,28 @@ func (n Notice) Text(author store.Actor) string {
 		return author.DisplayName + " created " + n.Agent.DisplayName + " and added it to this Room."
 	case "member_added":
 		return author.DisplayName + " added " + n.Member.DisplayName + " to this Room."
+	case "web_site_access":
+		if n.PageCount == 1 {
+			return fmt.Sprintf("%s read 1 page on %s using your signed-in browser.", author.DisplayName, n.SiteDomain)
+		}
+		return fmt.Sprintf("%s read %d pages on %s using your signed-in browser.", author.DisplayName, n.PageCount, n.SiteDomain)
+	case "web_search_tip":
+		if n.Reason == "quota_tip" {
+			if n.Backend != "" {
+				return fmt.Sprintf("%s search quota was reached; switched to local and free search. Manage Web search in Connectors.", n.Backend)
+			}
+			return "Search provider quota was reached; switched to local and free search. Manage Web search in Connectors."
+		}
+		return "Searched via local and free sources. Configure Web search in Connectors."
+	case "web_local_search_updated":
+		if n.Enabled != nil && !*n.Enabled {
+			return fmt.Sprintf("%s disabled local search.", author.DisplayName)
+		}
+		var sources []string
+		if n.Sources != nil {
+			sources = *n.Sources
+		}
+		return fmt.Sprintf("%s updated local search (%s; %d results).", author.DisplayName, strings.Join(sources, ", "), n.Limit)
 	}
 	before := n.Agent.DisplayName
 	fields := make([]string, 0, 3)

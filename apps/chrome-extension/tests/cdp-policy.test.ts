@@ -37,10 +37,22 @@ describe("cdp-policy", () => {
       "Browser.setDockTile",
       "Page.setDownloadBehavior",
       "Target.createTarget",
+      "Target.closeTarget",
       "Target.attachToTarget",
       "Target.attachToBrowserTarget",
+      "Target.autoAttachRelated",
+      "Target.activateTarget",
+      "Target.createBrowserContext",
+      "Target.disposeBrowserContext",
+      "Target.exposeDevToolsProtocol",
+      "Target.getBrowserContexts",
+      "Target.getDevToolsTarget",
       "Target.getTargets",
+      "Target.openDevTools",
+      "Target.sendMessageToTarget",
       "Target.setDiscoverTargets",
+      "Target.setRemoteLocations",
+      "Target.futureUnknownMethod",
       "Extensions.loadUnpacked",
       "SystemInfo.getInfo",
       "Tracing.start",
@@ -56,7 +68,58 @@ describe("cdp-policy", () => {
       assertAllowedCdpMethod("Target.getTargetInfo", { targetId: "other-tab" }),
     ).toThrow(/not allowed/u);
 
+    // Parameterized cross-target tunneling methods must also be rejected.
+    expect(() =>
+      assertAllowedCdpMethod("Target.sendMessageToTarget", {
+        sessionId: "child-session-1",
+        message: JSON.stringify({ id: 1, method: "Network.getAllCookies" }),
+      }),
+    ).toThrow(/not allowed/u);
+    expect(() =>
+      assertAllowedCdpMethod("Target.autoAttachRelated", {
+        targetId: "other-target-1",
+        waitForDebuggerOnStart: false,
+      }),
+    ).toThrow(/not allowed/u);
+
+    // Target.setAutoAttach requires a boolean autoAttach parameter, and must
+    // use flatten: true when enabling so child targets cannot tunnel inner CDP
+    // commands past assertAllowedCdpMethod.
+    for (const malformedAutoAttach of [
+      undefined,
+      {},
+      { flatten: true },
+      { autoAttach: "true", flatten: true },
+      { autoAttach: 1, flatten: true },
+    ]) {
+      expect(() =>
+        assertAllowedCdpMethod("Target.setAutoAttach", malformedAutoAttach),
+      ).toThrow(/autoAttach/u);
+    }
+    for (const badAutoAttach of [
+      { autoAttach: true, waitForDebuggerOnStart: false },
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: false },
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: "true" },
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: 1 },
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: null },
+    ]) {
+      expect(() =>
+        assertAllowedCdpMethod("Target.setAutoAttach", badAutoAttach),
+      ).toThrow(/flatten/u);
+    }
+    for (const validAutoAttach of [
+      { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+      { autoAttach: false, waitForDebuggerOnStart: false },
+      { autoAttach: false, waitForDebuggerOnStart: false, flatten: false },
+      { autoAttach: false, waitForDebuggerOnStart: false, flatten: true },
+    ]) {
+      expect(() =>
+        assertAllowedCdpMethod("Target.setAutoAttach", validAutoAttach),
+      ).not.toThrow();
+    }
+
     for (const allowed of [
+      "Target.detachFromTarget",
       "Page.navigate",
       "Page.captureScreenshot",
       "Runtime.evaluate",
@@ -150,14 +213,18 @@ describe("cdp-policy", () => {
   });
 
   it("pins a manifest public key whose deterministic Chrome extension ID matches LINGER_DEV_EXTENSION_ID", () => {
-    const manifestPath = path.join(
-      fileURLToPath(new URL("../", import.meta.url)),
-      "static/manifest.json",
-    );
+    const extensionRoot = fileURLToPath(new URL("../", import.meta.url));
+    const manifestPath = path.join(extensionRoot, "static/manifest.json");
+    const packagePath = path.join(extensionRoot, "package.json");
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
       key: string;
+      version: string;
       permissions: string[];
       host_permissions?: string[];
+      optional_host_permissions?: string[];
+    };
+    const pkg = JSON.parse(readFileSync(packagePath, "utf8")) as {
+      version: string;
     };
     const der = Buffer.from(manifest.key, "base64");
     const digest = createHash("sha256").update(der).digest();
@@ -166,7 +233,13 @@ describe("cdp-policy", () => {
       .map((nibble) => String.fromCharCode(97 + nibble))
       .join("");
     expect(derived).toBe(LINGER_DEV_EXTENSION_ID);
+    expect(manifest.version).toBe(pkg.version);
     expect(manifest.host_permissions).toBeUndefined();
+    // Chrome Web Store installs only expose the "Allow access to file URLs"
+    // toggle (needed by chrome.debugger for DOM.setFileInputFiles) when the
+    // manifest declares a file: pattern; keep it optional and scoped strictly
+    // to file:///* with no web host permissions.
+    expect(manifest.optional_host_permissions).toEqual(["file:///*"]);
     expect(manifest.permissions).toContain("nativeMessaging");
     expect(manifest.permissions).toContain("debugger");
   });

@@ -9,17 +9,26 @@
   runtime frameworks. Keep output as clean, auditable ES modules compiled by
   TypeScript (`tsc -p tsconfig.build.json`) into `dist/`.
 - Keep the manifest permissions minimal (`debugger`, `tabs`, `tabGroups`,
-  `storage`, `alarms`, `nativeMessaging`). Do not add `<all_urls>` or broad
-  host permissions unless a verified browser capability strictly requires them.
+  `storage`, `alarms`, `nativeMessaging`) and keep `optional_host_permissions`
+  strictly limited to `["file:///*"]`. Chromium only renders the opt-in
+  "Allow access to file URLs" toggle on Chrome Web Store installs when the
+  manifest declares a `file:` pattern (setting `wants_file_access`), and
+  `chrome.debugger` requires that toggle for `DOM.setFileInputFiles`. Do not
+  add `host_permissions`, `<all_urls>`, or `http(s)` host patterns unless a
+  verified browser capability strictly requires them.
 - Never persist long-lived bearer secrets in URLs or allow unverified pages to
   display an approval prompt. Every pairing request and session ticket must be
   verified with the Local Computer Daemon through Native Messaging.
 - Only the current Native Messaging subscription may forward push events;
   queued events from a disconnected or replaced port have no effect.
 - `src/cdp-policy.ts` enforces a CDP denylist (blocking browser-wide cookie,
-  permission, cross-target, `Extensions.*`, `Storage.*`, and `SystemInfo.*`
-  methods) alongside an `http:`/`https:`/`about:blank` navigation URL allowlist.
-  Review any newly added browser-wide Chrome CDP domains against that denylist.
+  permission, `Extensions.*`, `Storage.*`, `SystemInfo.*`, and `Tracing.*`
+  methods), a fail-closed `Target.*` allowlist (permitting only
+  `Target.getTargetInfo` without `targetId`, `Target.setAutoAttach` with a
+  boolean `autoAttach` and `flatten: true` when enabling, and
+  `Target.detachFromTarget`), and an `http:`/`https:`/`about:blank` navigation
+  URL allowlist. Review any newly added browser-wide Chrome CDP domains against
+  that denylist.
 
 ## Verification
 

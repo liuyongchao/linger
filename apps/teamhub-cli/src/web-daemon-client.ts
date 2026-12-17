@@ -16,6 +16,9 @@ export interface DaemonWebSearchRequest {
   readonly recency?: string;
   readonly sites?: readonly string[];
   readonly channel: DaemonWebChannel;
+  readonly sources?: readonly string[];
+  readonly free_sources?: readonly string[];
+  readonly deadline_ms?: number;
 }
 
 export interface DaemonWebSearchResult {
@@ -27,9 +30,10 @@ export interface DaemonWebSearchResult {
 export interface DaemonWebSearchResponse {
   readonly channel: string;
   readonly engine: string;
+  readonly engines_used?: readonly string[];
   readonly query: string;
-  readonly final_url: string;
-  readonly signal: WebPageSignal;
+  readonly final_url?: string;
+  readonly signal: WebPageSignal | "error";
   readonly results: readonly DaemonWebSearchResult[];
 }
 
@@ -49,6 +53,31 @@ export interface DaemonWebOpenResponse {
   readonly signal: WebPageSignal;
 }
 
+export interface DaemonWebLoginOpenRequest {
+  readonly url: string;
+  readonly tenant_id: string;
+  readonly agent_id: string;
+  readonly agent_token: string;
+  readonly run_id?: string;
+  readonly task_id?: string;
+  readonly room_id?: string;
+}
+
+export interface DaemonWebLoginOpenResponse {
+  readonly channel: string;
+  readonly site_domain: string;
+  readonly url: string;
+  readonly final_url: string;
+  readonly title?: string;
+  readonly text: string;
+  readonly truncated: boolean;
+  readonly signal: WebPageSignal;
+  readonly task_pages_used: number;
+  readonly daily_pages_used: number;
+  readonly max_pages_per_task?: number;
+  readonly max_pages_per_day?: number;
+}
+
 export interface DaemonBridgeError {
   readonly ok: false;
   readonly code: string;
@@ -63,18 +92,27 @@ export interface DaemonBridgeSuccess<T> {
 export type DaemonBridgeResult<T> = DaemonBridgeSuccess<T> | DaemonBridgeError;
 
 export interface DaemonWebBridge {
+  readonly capabilities: readonly string[];
+  readonly searchEngines: readonly string[];
+  readonly freeSearchSources: readonly string[];
   search(
     req: DaemonWebSearchRequest,
   ): Promise<DaemonBridgeResult<DaemonWebSearchResponse>>;
   open(
     req: DaemonWebOpenRequest,
   ): Promise<DaemonBridgeResult<DaemonWebOpenResponse>>;
+  loginOpen(
+    req: DaemonWebLoginOpenRequest,
+  ): Promise<DaemonBridgeResult<DaemonWebLoginOpenResponse>>;
 }
 
 interface RawBridgeConfig {
   readonly version: number;
   readonly url: string;
   readonly token: string;
+  readonly capabilities: readonly string[];
+  readonly search_engines: readonly string[];
+  readonly free_search_sources: readonly string[];
 }
 
 function isLoopbackHttpURL(rawURL: string): boolean {
@@ -115,10 +153,28 @@ async function readBridgeConfig(
     ) {
       return undefined;
     }
+    const capabilities = Array.isArray(rec.capabilities)
+      ? rec.capabilities.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [];
+    const searchEngines = Array.isArray(rec.search_engines)
+      ? rec.search_engines.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [];
+    const freeSearchSources = Array.isArray(rec.free_search_sources)
+      ? rec.free_search_sources.filter(
+          (item): item is string => typeof item === "string",
+        )
+      : [];
     return {
       version: 1,
       url: rec.url.replace(/\/+$/u, ""),
       token: rec.token.trim(),
+      capabilities,
+      search_engines: searchEngines,
+      free_search_sources: freeSearchSources,
     };
   } catch {
     return undefined;
@@ -144,13 +200,14 @@ export async function loadDaemonWebBridge(
     method: "GET" | "POST",
     pathname: string,
     body?: unknown,
+    timeoutMs: number = daemonRequestTimeoutMs,
   ): Promise<DaemonBridgeResult<T>> {
     let response: Response;
     try {
       response = await fetchFn(`${config!.url}${pathname}`, {
         method,
         redirect: "error",
-        signal: AbortSignal.timeout(daemonRequestTimeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           authorization: `Bearer ${config!.token}`,
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
@@ -202,9 +259,28 @@ export async function loadDaemonWebBridge(
   }
 
   return {
-    search: (req) =>
-      requestJSON<DaemonWebSearchResponse>("POST", "/v1/web/search", req),
+    capabilities: config.capabilities,
+    searchEngines: config.search_engines,
+    freeSearchSources: config.free_search_sources,
+    search: (req) => {
+      const timeoutMs =
+        typeof req.deadline_ms === "number" && req.deadline_ms > 0
+          ? Math.min(daemonRequestTimeoutMs, req.deadline_ms + 2_000)
+          : daemonRequestTimeoutMs;
+      return requestJSON<DaemonWebSearchResponse>(
+        "POST",
+        "/v1/web/search",
+        req,
+        timeoutMs,
+      );
+    },
     open: (req) =>
       requestJSON<DaemonWebOpenResponse>("POST", "/v1/web/open", req),
+    loginOpen: (req) =>
+      requestJSON<DaemonWebLoginOpenResponse>(
+        "POST",
+        "/v1/web/login-open",
+        req,
+      ),
   };
 }
