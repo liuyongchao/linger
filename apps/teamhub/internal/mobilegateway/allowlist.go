@@ -94,6 +94,9 @@ var mobileRoutes = []struct {
 	{"PUT", "/v0/external-apps/provider-key"},
 	{"GET", "/v0/web-search/backends"},
 	{"PUT", "/v0/web-search/backends/:/key"},
+	{"PUT", "/v0/web-search/local-search"},
+	{"GET", "/v0/web-search/site-authorizations"},
+	{"DELETE", "/v0/web-search/site-authorizations/:"},
 	{"POST", "/v0/mobile/relays"},
 	{"DELETE", "/v0/mobile/relays/:"},
 	// Tasks and Work Items: in-chat background tasks, task execution and

@@ -29,10 +29,7 @@ import { formatLocale, type Translation } from "@/i18n/language";
 import { useT, useTranslation } from "@/i18n/use-translation";
 import { formatUpdatedAt } from "@/lib/date-format";
 import { cn } from "@/lib/cn";
-import {
-  webSearchBackendDescription,
-  webSearchBackendFreeTier,
-} from "@/features/web-search/web-search-backend-text";
+import { webSearchBackendFreeTier } from "@/features/web-search/web-search-backend-text";
 
 import { WEB_SEARCH_FILTER } from "./app-groups";
 import { AppLogo } from "./app-logo";
@@ -84,28 +81,24 @@ export function WebSearchSection({
             {t(commonMessages.retry)}
           </Button>
         </div>
+      ) : backends.length > 0 ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {backends.map((backend) => (
+            <WebSearchBackendCard
+              backend={backend}
+              isDefault={list.data.default_search === backend.id}
+              key={backend.id}
+              onOpen={() => setOpenID(backend.id)}
+            />
+          ))}
+        </div>
       ) : (
-        <>
-          {backends.length > 0 ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {backends.map((backend) => (
-                <WebSearchBackendCard
-                  backend={backend}
-                  isDefault={list.data.default_search === backend.id}
-                  key={backend.id}
-                  onOpen={() => setOpenID(backend.id)}
-                />
-              ))}
-            </div>
-          ) : (
-            <p
-              className="py-8 text-center text-sm text-muted-foreground"
-              role="status"
-            >
-              {t(m.noConnectedApps)}
-            </p>
-          )}
-        </>
+        <p
+          className="py-8 text-center text-sm text-muted-foreground"
+          role="status"
+        >
+          {t(m.noConnectedApps)}
+        </p>
       )}
       {opened && list.data ? (
         <WebSearchBackendDialog
@@ -135,7 +128,6 @@ function WebSearchBackendCard({
   const translation = useTranslation();
   const { t } = translation;
   const state = connectionState(backend, translation);
-  const line = state?.label ?? webSearchBackendDescription(backend, t);
   const canConnect =
     isWebSearchKeyBackend(backend) &&
     (backend.key_state === "none" || state?.tone === "danger");
@@ -159,8 +151,8 @@ function WebSearchBackendCard({
               </span>
             ) : null}
           </span>
-          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            {state ? (
+          {state ? (
+            <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <span
                 aria-hidden
                 className={cn(
@@ -170,11 +162,11 @@ function WebSearchBackendCard({
                     : "bg-[var(--app-status-success-text)]",
                 )}
               />
-            ) : null}
-            <span className="truncate" title={line}>
-              {line}
+              <span className="truncate" title={state.label}>
+                {state.label}
+              </span>
             </span>
-          </span>
+          ) : null}
         </span>
       </button>
       {canConnect ? (

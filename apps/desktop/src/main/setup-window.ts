@@ -619,6 +619,7 @@ export class SetupWindowModule implements Module {
   #state(): SetupState {
     const ctx = this.#ctx!;
     const config = ctx.config.get();
+    const power = ctx.get<PowerGuardModule>("PowerGuard");
     const diagnostics = ctx.get<DiagnosticsModule>("Diagnostics");
     return {
       platform: process.platform as SetupState["platform"],
@@ -627,7 +628,8 @@ export class SetupWindowModule implements Module {
       signedIn: this.#signedIn,
       enrolled: !!config.computerId,
       displayName: config.displayName ?? this.#options.defaultDisplayName,
-      preventSleep: ctx.get<PowerGuardModule>("PowerGuard").alwaysOn(),
+      preventSleep: power.alwaysOn(),
+      closedLid: power.closedLid,
       openAtLogin: this.#options.loginItem.get(),
       folders: config.workspaceGrants.map(({ grantId, label, path }) => ({
         grantId,

@@ -24,7 +24,11 @@ func (a *App) registerWebSearch(cfg config.Config, deps Deps) error {
 	if err != nil {
 		return err
 	}
-	a.webSearch = websearch.New(a.queries, box, deps.WebSearch, a.logger)
+	endpoints := deps.WebSearch
+	if endpoints.RustXNG == "" {
+		endpoints.RustXNG = cfg.WebSearch.RustXNGURL
+	}
+	a.webSearch = websearch.New(a.queries, box, endpoints, a.logger)
 	return nil
 }
 
@@ -35,6 +39,20 @@ func (a *App) listWebSearchBackends(c *gin.Context) {
 		a.internalError(c, "list web search backends", err)
 		return
 	}
+	tenantID := ""
+	if params.TenantId != nil {
+		tenantID = *params.TenantId
+	}
+	localCfg, err := a.typedCards.GetWebLocalSearchConfigForAccount(c.Request.Context(), currentPrincipal(c).Session.AccountID, tenantID)
+	if errors.Is(err, websearch.ErrInvalid) {
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "Tenant ID is invalid for this account")
+		return
+	}
+	if err != nil {
+		a.logger.Warn("web_search.load_local_config_failed", "request_id", c.GetString("request_id"), "error", err)
+		localCfg = websearch.DefaultLocalSearchConfig()
+	}
+	list.LocalSearch = &localCfg
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, list)
 }
@@ -190,4 +208,98 @@ func (a *App) updateWebSearchSettings(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, settings)
+}
+
+func (a *App) updateWebLocalSearchConfig(c *gin.Context) {
+	params := contractParams[httpapi.UpdateWebLocalSearchConfigParams](c)
+	var request httpapi.UpdateWebLocalSearchConfigRequest
+	if decodeJSON(c, &request) != nil {
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "Local search configuration request is invalid")
+		return
+	}
+	patch := localSearchPatchFromPublicRequest(request)
+	if patch.Empty() {
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "At least one local search setting must be provided")
+		return
+	}
+	tenantID := ""
+	if params.TenantId != nil {
+		tenantID = *params.TenantId
+	}
+	updated, err := a.typedCards.UpdateWebLocalSearchConfigForAccount(
+		c.Request.Context(), currentPrincipal(c).Session.AccountID, tenantID, patch,
+	)
+	if errors.Is(err, websearch.ErrInvalid) {
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "Local search configuration values are invalid")
+		return
+	}
+	if err != nil {
+		a.internalError(c, "update web local search config", err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, updated)
+}
+
+func localSearchPatchFromPublicRequest(req httpapi.UpdateWebLocalSearchConfigRequest) websearch.LocalSearchPatch {
+	patch := websearch.LocalSearchPatch{
+		Enabled: req.Enabled,
+		Limit:   req.Limit,
+	}
+	if req.Sources != nil {
+		sources := make([]string, 0, len(*req.Sources))
+		for _, item := range *req.Sources {
+			sources = append(sources, string(item))
+		}
+		patch.Sources = &sources
+	}
+	if req.FreeSources != nil {
+		free := make([]string, 0, len(*req.FreeSources))
+		for _, item := range *req.FreeSources {
+			free = append(free, string(item))
+		}
+		patch.FreeSources = &free
+	}
+	return patch
+}
+
+// listWebSiteAuthorizations returns every active, unexpired signed-in site
+// browsing grant owned by the signed-in Human.
+func (a *App) listWebSiteAuthorizations(c *gin.Context) {
+	accountID := currentPrincipal(c).Session.AccountID
+	grants, err := a.typedCards.ListWebSiteAuthorizationsByAccount(c.Request.Context(), accountID)
+	if err != nil {
+		a.internalError(c, "list web site authorizations", err)
+		return
+	}
+	items := make([]httpapi.WebSiteAuthorization, 0, len(grants))
+	for _, grant := range grants {
+		items = append(items, httpapi.WebSiteAuthorization{
+			Id:               grant.ID,
+			AgentActorId:     grant.AgentActorID,
+			AgentDisplayName: grant.AgentDisplayName,
+			SiteDomain:       grant.SiteDomain,
+			Scope:            httpapi.WebSiteAuthScope(grant.Scope),
+			ExpiresAt:        grant.ExpiresAt,
+			CreatedAt:        grant.CreatedAt,
+		})
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, httpapi.WebSiteAuthorizationList{Items: items})
+}
+
+// revokeWebSiteAuthorization revokes one active signed-in site browsing grant
+// owned by the signed-in Human.
+func (a *App) revokeWebSiteAuthorization(c *gin.Context) {
+	accountID := currentPrincipal(c).Session.AccountID
+	err := a.typedCards.RevokeWebSiteAuthorizationByAccount(c.Request.Context(), accountID, c.Param("grantId"))
+	if errors.Is(err, typedcard.ErrNotFound) {
+		a.writeError(c, http.StatusNotFound, "NOT_FOUND", "Website authorization was not found")
+		return
+	}
+	if err != nil {
+		a.internalError(c, "revoke web site authorization", err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

@@ -576,33 +576,64 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   Tavily, Brave, Firecrawl and Exa with deployment-wide keys in
   `web_search_keys` (sealed with `TEAMHUB_SECRET_ENCRYPTION_KEY`, read at each
   call) and settings (`default_backend`, `allow_provider_open` default false) in
-  `web_search_settings`. Retired backends (`duckduckgo`, `you`) are removed from
+  `web_search_settings`. Per-Human local search preferences (`enabled`,
+  1–7 browser `sources`, `free_sources`, `result_limit`) live in
+  `web_local_search_preferences` and 24-hour search tip notice throttles live in
+  `web_search_notice_throttles` (migration `00932`); `GET /v0/web-search/backends`
+  and `PUT /v0/web-search/local-search` scope reads/writes to the caller's
+  Human actor (`tenant_id` rejected with `400` when unrecognized), and
+  `POST /api/agent/v1/web/local-search/config` reads preferences or mutates them
+  only during a live Human-initiated direct-chat Run (emitting a non-waking
+  `web_local_search_updated` Room notice). Retired backends (`duckduckgo`, `you`) are removed from
   active lists and answer `400 invalid_input` with `details.next`; persisted
   retired defaults are treated as unset. Migration `00930` retains the original
   settings and encrypted keys for rollback and rejects new retired keys.
   TeamHub calls only the providers' fixed API hosts; the CLI reads `direct`
   pages itself. Without a named backend, search picks the chosen default when
   usable else the first usable key (`tavily` → `brave` → `firecrawl` → `exa`).
-  Default searches never return `409 search_key_requested`: no usable key makes
-  no external call, posts at most one non-waking `setup_tip` card per Human
-  every 24 hours, and returns `503 dependency_unavailable` with
-  `details.next: ["browser_search"]`; quota exhaustion posts a non-waking
-  `quota_tip` card and returns `402 search_quota_exhausted` with
-  `details.next: ["browser_search"]`; rate limits and unavailability post no
-  card and return their failure code with `details.next: ["browser_search"]`.
+  Default searches never return `409 search_key_requested`: when no usable
+  provider key succeeds and the sponsor Human's `local_search.enabled` is true,
+  TeamHub first tries the managed RustXNG metasearch sidecar when `RUSTXNG_URL`
+  is configured (L1 SWR cache 3m/15m + detached `singleflight`, circuit breaker
+  opening for 30s after 3 consecutive failures with a single half-open probe,
+  Unicode script language routing, URL canonicalization + `plainText`/`webURL`
+  sanitization + weighted RRF + per-host diversity cap bypassed on `--site`,
+  honoring `local_search.limit` when `--limit` is omitted, and a quality gate).
+  When `RUSTXNG_URL` is unset or RustXNG misses the quality gate/fails, no
+  usable key makes no provider call, includes `details.local_search`, and either
+  returns `503 local_search_disabled` (when local search is disabled) or posts
+  at most one non-waking `setup_tip` card per Human every 24 hours (suppressed
+  when the caller passes `client_fallback_receipt: true`, which instead posts a
+  throttled lightweight `web_search_tip` Room notice via
+  `POST /api/agent/v1/web/search-notices`) and returns `503 dependency_unavailable`
+  with `details.next: ["browser_search"]`; provider failures (quota exhaustion,
+  rate limits, unsupported filters, or unavailability) keep their provider
+  status/code and details, omitting `details.next` and skipping RustXNG when
+  `local_search.enabled` is false.
   Non-waking tip cards never overwrite pending blocking cards and never wake
   any Agent when dismissed, expired, or settled by a key save. Named
   `--backend` and `web connect` keep blocking `search_key` cards (`409
 search_key_requested`) with request replay on key save. `include_quota=false`
-  lists active backends and `allow_provider_open` without calling providers.
-  AnotherMe onboarding inserts a skippable `profile_setup_web_search` card
-  (Exa, Tavily) between apps and sources when keys can be saved and none is
-  saved yet. Effective Agent resources (`GET /v0/agents/{agentId}/effective-resources`)
+  lists active backends, `allow_provider_open`, and `local_search` without
+  calling providers. AnotherMe onboarding skips the legacy
+  `profile_setup_web_search` card (`SetOnboardingWebSearchNeeded` returns false)
+  and advances directly from apps to `profile_setup_sources` since local browser
+  search works out of the box. Effective Agent resources (`GET /v0/agents/{agentId}/effective-resources`)
   expose usable saved key backend IDs in `web_search_key_backends` and fold
   them into `effective_sha256`.
   Provider titles and snippets strip HTML with a tokenizer, preserving literal
   comparisons and quoted attribute boundaries. The formatter decodes entities
   once after tokenization and then applies the character limit.
+  Signed-in local browser reading is authorized per `(tenant, human, agent,
+registrable domain)` in `web_site_authorizations` (migration `00931`):
+  `POST /api/agent/v1/web/site-authorizations/check` verifies active grants
+  and, when `request_if_missing` is true, posts a blocking `web_site_auth`
+  decision card (30-minute TTL; `once` grants expire after 1 hour, `always`
+  grants persist until revoked via `GET/DELETE /v0/web-search/site-authorizations`).
+  `POST /api/agent/v1/web/site-receipts` records per-Run aggregated
+  `web_site_access` Room notices in `web_site_access_receipts`, emitting a
+  `message.notice.updated` Room Event in the same transaction when incrementing
+  an existing receipt message.
 - Local models: `local_computer_model_snapshots` keeps each Computer's latest
   model library snapshot and the last host any snapshot carried; removing the
   Computer deletes the row in the same transaction. Recording a snapshot
@@ -626,13 +657,19 @@ search_key_requested`) with request replay on key save. `include_quota=false`
 - Decoupled localmodels kit updates: `local_computer_kit_update_snapshots`
   keeps each Computer's latest `LocalModelsKitUpdateStatus` (deleted in the
   same transaction when the Computer is removed). Recording a status update
-  (`POST /v0/agent-runtime/local-computers/local-models-kit`) publishes a
-  `local-models` invalidation with the Computer ID so existing clients refresh
-  without new SSE hint kinds. `GET .../local-models/kit-update` returns
-  `supported: false` until the Computer reports a status; `POST .../local-models/kit-update/actions`
-  (`check`, `apply`, `rollback`, `dismiss`) enforces owner-only access and
-  online freshness (`internal/app/handlers_local_models_kit.go`), forwarding
-  through `roomagent.LocalModelsKitManagement`.
+  (`POST /v0/agent-runtime/local-computers/local-models-kit`) validates
+  `release_notes_url` (public HTTPS host without query, fragment, credentials,
+  internal/metadata hosts, or non-public/non-canonical IP literals via
+  `urlpreview.IsPublicAddress`) and `auto_update_last_error` bounds, and
+  publishes a `local-models` invalidation with the Computer ID so existing
+  clients refresh without new SSE hint kinds. `GET .../local-models/kit-update`
+  returns `supported: false` until the Computer reports a status, scrubs
+  invalid `release_notes_url` values, and strips diagnostic fields
+  (`error_message`, `auto_update_last_error`) for non-owner viewers;
+  `POST .../local-models/kit-update/actions` (`check`, `apply`, `rollback`,
+  `dismiss`, `set_auto_update`) enforces owner-only access and online freshness
+  (`internal/app/handlers_local_models_kit.go`), forwarding through
+  `roomagent.LocalModelsKitManagement`.
 - Per-model in-place inference engine upgrades (`action: "upgrade_engine"` on
   `POST .../local-models/{modelId}/actions` in
   `internal/app/handlers_local_models.go`): for a loaded model, checks

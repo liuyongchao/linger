@@ -27,7 +27,7 @@ describe("Web search connectors", () => {
       "Firecrawl",
       "Exa",
     ]);
-    expect(card(section, "Tavily")).toHaveTextContent(
+    expect(card(section, "Tavily")).not.toHaveTextContent(
       "The real-time search engine for AI agents.",
     );
     expect(
@@ -261,6 +261,10 @@ describe("Web search connectors", () => {
     );
     const section = screen.getByRole("region", { name: "Web search" });
     expect(within(section).getByText("No connected apps yet.")).toBeVisible();
+    expect(within(section).queryByText("Local search")).toBeNull();
+    expect(
+      within(section).queryByText("Authorized signed-in sites"),
+    ).toBeNull();
   });
 
   it("explains a server that cannot store keys instead of showing a field", async () => {
@@ -276,6 +280,21 @@ describe("Web search connectors", () => {
     const dialog = await screen.findByRole("dialog", { name: "Tavily" });
     expect(dialog).toHaveTextContent("TEAMHUB_SECRET_ENCRYPTION_KEY");
     expect(within(dialog).queryByLabelText("Tavily API key")).toBeNull();
+  });
+
+  it("activates Web search from ?category=web-search without rendering local search or authorized sites cards", async () => {
+    const runtime = createTestTeamHubRuntime();
+    renderPage(runtime, "/apps?category=web-search");
+
+    const section = await screen.findByRole("region", { name: "Web search" });
+    expect(screen.getByRole("button", { name: "Web search" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(section).queryByText("Local search")).toBeNull();
+    expect(
+      within(section).queryByText("Authorized signed-in sites"),
+    ).toBeNull();
   });
 });
 
@@ -312,9 +331,9 @@ function card(region: HTMLElement, name: string) {
   return within(region).getByRole("button", { name }).closest("article")!;
 }
 
-function renderPage(runtime: TestTeamHubRuntime) {
+function renderPage(runtime: TestTeamHubRuntime, initialEntry = "/apps") {
   return render(
-    <MemoryRouter initialEntries={["/apps"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider
         client={
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
