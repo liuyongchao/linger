@@ -2314,8 +2314,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Retry persisted archive transcription without repeating voice commands.
-     * @description Only the person who recorded the Capture may retry, from any of their login sessions.
+     * Wake a pending automatic transcription attempt for an older client.
+     * @description Only the recorder may wake pending work. This cannot reset the attempt limit or restart settled work.
      */
     post: operations["retryVoiceCaptureTranscript"];
     delete?: never;
@@ -4768,10 +4768,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
-    /** @description Reliable LiveKit data packet on topic linger.voice.live sent by the VoiceSession publisher to Voice Runtime. tool_result answers one tool_request; context silently tells the live model where the Human is, such as the page they opened; audio_stats reports how the browser received the reply audio and sent the microphone since its previous report, only for Voice Runtime to log. These packets only steer the conversation and never authorize writes. */
+    /** @description Reliable LiveKit data packet on topic linger.voice.live sent by the VoiceSession publisher to Voice Runtime. tool_result answers one tool_request; context silently tells the live model where the Human is, such as the page they opened; audio_stats reports how the browser received the reply audio and sent the microphone since its previous report, only for Voice Runtime to log. language supplies the interface language for spoken notices when recognition cannot identify the language. These packets only steer the conversation and never authorize writes. */
     VoiceLiveClientEvent: {
       /** @enum {string} */
-      type: "tool_result" | "context" | "audio_stats";
+      type: "tool_result" | "context" | "audio_stats" | "language";
+      /** @enum {string} */
+      language?: "en" | "zh-CN";
       call_id?: string;
       text?: string;
       audio?: components["schemas"]["VoiceLiveAudioStats"];
@@ -4801,6 +4803,8 @@ export interface components {
       interrupted?: boolean;
       /** @description On reply_done, timeout_before_tool or timeout_after_tool asks the client to append a localized notice that speech could not deliver. A timeout after a tool call does not imply the action failed. */
       code?: string;
+      /** @description On a reply_done timeout, the localized notice that could not play. Append it once to the caption only. When absent, localize code on the client. */
+      timeout_notice?: string;
     };
     DocumentOpenResult: {
       document: components["schemas"]["Document"];
@@ -7158,6 +7162,8 @@ export interface components {
       content: string;
       /** @description Stable unified Document ID. The referenced Document must have an active Context Binding or Room/message share source for this Room; the reference never grants access by itself. */
       document_id: components["schemas"]["Id"];
+      /** @description TeamHub-only recording delivery marker on a Document card. Keep these files in the conversation without opening the side panel, even if notes arrived earlier. */
+      capture_id?: components["schemas"]["Id"];
       /**
        * @description Optional presentation intent. inline preserves an in-text @Document reference; card presents a delivered Document with the shared Human/Agent Document card; canvas presents the card and asks clients viewing the Room live to open the Document in the side panel. Omitted values remain inline for historical compatibility.
        * @enum {string}
@@ -7204,7 +7210,7 @@ export interface components {
       entry_document_version_id?: components["schemas"]["Id"];
       preview_items?: components["schemas"]["ArtifactTreePreviewItem"][];
     } & (unknown | unknown);
-    /** @description A finished recording's quick notes, which TeamHub writes from its transcript after posting the recording and transcript. Clients read them from the Capture's quick_notes. Only TeamHub creates it. */
+    /** @description A recording's quick notes. TeamHub may post this segment before the recording and transcript when recovering speech. Clients read the Capture's quick_notes. Only TeamHub creates it. */
     MeetingNotesSegment: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -7473,6 +7479,8 @@ export interface components {
       app_key: string;
       account?: string;
       connection_id?: components["schemas"]["Id"];
+      /** @description Whether approving an already-active connection on this card may also save "always_allow" for future non-destructive workspace writes. */
+      can_remember_active?: boolean;
     };
     /** @description The view of a provider_key decision: the deployment has no Composio API key, which every Connected App needs. app_key names the app the Agent wanted, when its command said. Saving a key answers it configured. */
     ProviderKeyDecisionView: {
@@ -7536,6 +7544,8 @@ export interface components {
       status: components["schemas"]["DecisionStatus"];
       /** @description What the run returned or why it did not run, after it finished. */
       outcome?: string;
+      /** @description Optional structured terminal reason code when status is expired (for example withdrawn_by_agent or stopped_by_user). */
+      outcome_code?: string;
       /** @description When a pending card expires; absent for a card that waits until it is answered. For an approved runtime_permission, when the approval lapses. */
       expires_at?: components["schemas"]["Timestamp"];
       answer?: components["schemas"]["DecisionAnswer"];
@@ -8122,7 +8132,7 @@ export interface components {
       comment?: string;
       /** @description The Connection a connection_auth approval chose; only with its approve. */
       connection_id?: components["schemas"]["Id"];
-      /** @description Save "always_allow" for non-destructive writes on this connection; only valid with approve on a connector_write card with can_remember=true. */
+      /** @description Save "always_allow" for non-destructive writes on this connection; valid with approve on a connector_write card with can_remember=true, or on a connection_auth card with can_remember_active=true when approving an already-active connection. */
       remember?: boolean;
       approval_scope?: components["schemas"]["DecisionApprovalScope"];
       answers?: {
@@ -8916,7 +8926,7 @@ export interface components {
       /** @enum {string} */
       status: "accepted";
     };
-    /** @description Quick notes written from the transcript seconds after the completion Message, which promised them. title and sections are present once state is ready; failed means the Message keeps only the recording and transcript. */
+    /** @description Quick notes use available live speech during archive recovery and may arrive before the recording and transcript. Title and sections appear when ready. Failure does not block delivery of the files or generation of final meeting notes. */
     VoiceCaptureQuickNotes: {
       /** @enum {string} */
       state: "pending" | "ready" | "failed";
@@ -8954,7 +8964,7 @@ export interface components {
       transcript_recovery_attempt?: number;
       /**
        * Format: int64
-       * @description Attempts a recovery makes before it fails and waits for the account's retry.
+       * @description Maximum automatic attempts before delivering the available transcript with a gap notice.
        */
       transcript_recovery_max_attempts?: number;
       audio_document_version_id?: components["schemas"]["Id"];

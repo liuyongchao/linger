@@ -268,29 +268,13 @@ computer` group. An absent model is downloadable unless the Computer refuses
   Settings › Voice (on Local) for a Computer that still holds a legacy
   non-`auto` preference (and `env_forced` is false), `useAutoDownloadSource`
   silently resets its preference to `auto` once per Computer per session
-  without surfacing transient or unsupported-server errors. Decoupled
-  `localmodels` kit updates live entirely inside lazy-loaded
-  `local-models-kit-update.tsx` (adding zero bytes to the initial bundle) and
-  surface exclusively inside `AdvancedDialog` (Settings › Models › Details) via
-  `LocalModelsKitDetailsSection` — Settings › Models stays free of standalone
-  top-of-page update banners or bottom-of-page update cards. Inside
-  `AdvancedDialog`, `LocalModelsKitDetailsSection` shows the current runtime
-  version and recent sync status (`Up to date`, `Automatically updated to
-  vX.Y.Z`, `Update vX.Y.Z available`, live download progress, `rolled_back`,
-  `failed`, `incompatible`, or backoff/failure-suppressed skip hints), an
-  `Automatic runtime updates` switch (default ON, transparent zero-upload
-  privacy copy, `LINGER_LOCALMODELS_KIT_AUTO_UPDATE` lock indicator, and
-  gracefully omitted when an older Daemon omits `auto_update_enabled`), safe
-  public-HTTPS `Release notes` link when provided by the manifest, `Roll back`
-  whenever `rollback_available` is true, and contextual `Check for updates` /
-  `Update` / `Retry` (`force_retry: true` on `smoke_test_failed`,
-  `unpack_verify_failed`, `kit_migrate_failed`, `failure_suppressed`, or
-  automatic rollback) actions. A check, update, or rollback the Computer
-  accepted stays under way until a snapshot newer than the one it was sent
-  against (`observed_at`) settles, so a stale snapshot never reads as the
-  result. Its
-  query key nests under `localModelsQueryKey(tenantId, computerId)` so existing
-  `local-models` and `computers` SSE hints refresh it automatically. Per-model
+  without surfacing transient or unsupported-server errors. `localmodels`
+  runtime package updates are unified into the Desktop 3+1 package update
+  pipeline rather than surfaced separately inside Settings › Models:
+  `AdvancedDialog` (Settings › Models › Details) shows only Memory and Hardware
+  facts, and Settings › Models never renders standalone kit update banners,
+  runtime update toggles, check/apply/rollback controls, or `/kit-update`
+  queries. Per-model
   in-place inference engine upgrades live in lazy-loaded
   `local-model-engine-upgrade.tsx` (`0 B` initial bundle impact): expanded
   details mount `LocalModelEngineUpgradeSection` (incremental download size,
@@ -516,15 +500,23 @@ computer` group. An absent model is downloadable unless the Computer refuses
   including deliberate repetition. Older runtimes may omit the field and
   send cumulative transcripts. Keep unsaved Live replies in spoken order
   before the next queued or saved turn in Chat, as in the voice window.
-  Display a localized timeout notice when Live
-  cannot play it, distinguishing an unstarted action from an uncertain result.
+  The 20-second save deadline does not end the thinking indicator. Clear it on
+  reply, interruption or exit. Send Standard Live the interface language for
+  spoken notices on connection and language changes. Show an unplayed
+  `timeout_notice` once, falling back to localizing the code for older runtimes.
+  Distinguish an unstarted action from an uncertain result.
 - Switching between Meeting and Voice Mode ends the previous session and
   releases its microphone before the new mode starts. Meeting saving can
   continue in the background. The sidebar Meeting entry spins only while a
-  Stop or save is under way: a transcript recovery shows its attempt
-  ("Recovering 2/8"), and a Stop that failed three times or a failed recovery
-  shows a red dot and opens the window on its Retry without starting a new
-  recording. If browser activation expires during the switch in a browser,
+  Stop or save is under way. Once TeamHub reports the audio saved, both
+  recovery and final delivery end the recording UI. Close the window and
+  restore the ordinary Meeting entry. Only the meeting notes footer follows
+  archive recovery. It discloses gaps if the final notes use a partial
+  transcript. On microphone reconnect, ignore an unrelated saved Capture
+  even if it is still recovering. Keep recording files marked with a
+  `capture_id` in chat without automatically opening the side panel.
+  A Stop that failed three times still opens on Retry because the
+  microphone may be recording. If browser activation expires during the switch in a browser,
   the new mode opens in the page; the desktop app needs no activation.
   During Live, the Meeting entry offers to start a new Meeting even while an
   earlier one is saving. Both in-page voice windows retain a visible, draggable

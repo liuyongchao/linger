@@ -1103,6 +1103,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/agent/v1/apps/confirmations/withdraw": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Withdraw a pending connected-app confirmation or authorization card created by this Agent context. */
+    post: operations["withdrawConnectorConfirmation"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/agent/v1/apps/auto-reminders/list": {
     parameters: {
       query?: never;
@@ -1578,6 +1595,8 @@ export interface components {
       content: string;
       /** @description Stable unified Document ID. The referenced Document must have an active Context Binding or Room/message share source for this Room; the reference never grants access by itself. */
       document_id: components["schemas"]["Id"];
+      /** @description TeamHub-only recording delivery marker on a Document card. Keep these files in the conversation without opening the side panel, even if notes arrived earlier. */
+      capture_id?: components["schemas"]["Id"];
       /**
        * @description Optional presentation intent. inline preserves an in-text @Document reference; card presents a delivered Document with the shared Human/Agent Document card; canvas presents the card and asks clients viewing the Room live to open the Document in the side panel. Omitted values remain inline for historical compatibility.
        * @enum {string}
@@ -1631,7 +1650,7 @@ export interface components {
       entry_document_version_id?: components["schemas"]["Id"];
       preview_items?: components["schemas"]["ArtifactTreePreviewItem"][];
     } & (unknown | unknown);
-    /** @description A finished recording's quick notes, which TeamHub writes from its transcript after posting the recording and transcript. Clients read them from the Capture's quick_notes. Only TeamHub creates it. */
+    /** @description A recording's quick notes. TeamHub may post this segment before the recording and transcript when recovering speech. Clients read the Capture's quick_notes. Only TeamHub creates it. */
     MeetingNotesSegment: {
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -1780,6 +1799,7 @@ export interface components {
       | "unauthenticated"
       | "forbidden"
       | "not_found"
+      | "conflict"
       | "version_conflict"
       | "artifact_path_conflict"
       | "artifact_version_conflict"
@@ -5317,6 +5337,78 @@ export interface operations {
         content?: never;
       };
       /** @description An authorization dependency is unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  withdrawConnectorConfirmation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          interaction_id: string;
+        };
+      };
+    };
+    responses: {
+      /** @description The pending card was withdrawn (or was already withdrawn by the Agent). */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            status: "withdrawn";
+            interaction_id: string;
+          };
+        };
+      };
+      /** @description Invalid withdrawal request */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Invalid Agent identity */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Card belongs to another Agent, Room, or Task context */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Interaction not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Interaction is no longer pending */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Confirmation withdrawal temporarily unavailable */
       503: {
         headers: {
           [name: string]: unknown;
