@@ -1688,7 +1688,7 @@ export interface paths {
     put?: never;
     /**
      * Report that the current Human is in this Room.
-     * @description Best-effort hint that pre-activates, on their online Local Computers, the Meta Contexts that this Room's next message would wake, so the Provider process is ready before the message is sent. Nothing is persisted, repeated calls inside the per-process throttle window are ignored, and a dropped hint only means the next message starts the Runtime as usual.
+     * @description Best-effort hint that pre-activates, on their online Local Computers, the Meta Contexts that this Room's next message would wake, so the Provider process is ready before the message is sent. When intent is compose, single-Agent Rooms may also request ephemeral prefix warm-up on supporting Local Computers. Nothing is persisted, repeated calls inside the per-process throttle window are ignored, and a dropped hint only means the next message starts the Runtime as usual.
      */
     post: operations["notifyRoomPresence"];
     delete?: never;
@@ -7689,6 +7689,8 @@ export interface components {
       routine_name?: string;
       /** @description Formal Message in this Room that this Message directly answers. */
       reply_to_message_id?: components["schemas"]["Id"];
+      /** @description Present and true on an interim Agent progress Message while the Agent is still working (such as --continuing updates or throttled Computer Use progress screenshots); Web keeps these attachments inline instead of auto-opening the side panel. */
+      continues?: boolean;
       /** @description Shared Thread rooted at this parent-timeline Message. Omitted until the Thread room exists. */
       thread?: components["schemas"]["MessageThreadSummary"];
       /** @description Public emoji Reactions grouped by Reaction ID in first-reacted order. Omitted when the Message has none or does not support Reactions. */
@@ -13876,7 +13878,17 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": {
+          /**
+           * @default browse
+           * @enum {string}
+           */
+          intent?: "browse" | "compose";
+        };
+      };
+    };
     responses: {
       /** @description Hint accepted, throttled, or nothing to pre-activate. */
       204: {
@@ -13885,6 +13897,7 @@ export interface operations {
         };
         content?: never;
       };
+      400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
       404: components["responses"]["NotFound"];
     };

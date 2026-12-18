@@ -231,6 +231,7 @@ func run(args []string) (resultErr error) {
 		}
 	}
 	var localDaemon *daemon.Daemon
+	var activeDaemon atomic.Pointer[daemon.Daemon]
 	var controller *controlController
 	var localModelsTool *localmodels.Tool
 	if tool := computer.LocalModels; tool != nil {
@@ -261,8 +262,14 @@ func run(args []string) (resultErr error) {
 		WithPiSettingsSync:  withPiSettingsSync,
 		// The library publishes only from Act and Refresh, which the Daemon
 		// calls once it runs.
-		Publish:        func(snapshot wire.LocalModelsSnapshot) { localDaemon.PublishLocalModels(snapshot) },
-		RuntimeChanged: requestRuntimeRefresh,
+		Publish: func(snapshot wire.LocalModelsSnapshot) { localDaemon.PublishLocalModels(snapshot) },
+		BeforeModelTeardown: func() {
+			activeDaemon.Load().InvalidateRoomPrefixWarmups()
+		},
+		RuntimeChanged: func() {
+			activeDaemon.Load().InvalidateRoomPrefixWarmups()
+			requestRuntimeRefresh()
+		},
 		CatalogChanged: requestRuntimeRefresh,
 		WarmupPrefix: func(warmupCtx context.Context, target localmodels.PrefixWarmupTarget) (bool, error) {
 			if warmupPrefixFn == nil {
@@ -474,7 +481,8 @@ func run(args []string) (resultErr error) {
 			ComputerID: computer.ComputerID, DisplayName: computer.DisplayName,
 			NativeHostExecutable: localtools.ResolveNativeHostExecutable(executable),
 			CuaEmbedded:          cuaSocket != "", CuaSocket: cuaSocket,
-			UIFeatures: &uiFeatures,
+			UIFeatures:     &uiFeatures,
+			CLICredentials: cliCredentials,
 		})
 		if err != nil {
 			return err
@@ -521,7 +529,7 @@ func run(args []string) (resultErr error) {
 	if toolManager != nil && resolver.ToolGuide != "" {
 		warmupMCPServers = localtools.OpenWarmupComputerMCP
 	}
-	warmupPrefixFn = (&daemon.PrefixWarmupRunner{
+	prefixWarmupRunner := &daemon.PrefixWarmupRunner{
 		ContentURL: func() string {
 			if localDaemon == nil {
 				return ""
@@ -545,7 +553,8 @@ func run(args []string) (resultErr error) {
 		},
 		TempBase:         operationTempBase,
 		WarmupMCPServers: warmupMCPServers,
-	}).Warmup
+	}
+	warmupPrefixFn = prefixWarmupRunner.Warmup
 	localSpeech := localmodels.NewSpeech(localmodels.SpeechOptions{
 		ToolHandle:   localModelsToolHandle,
 		Environment:  baseProviderEnvironment,
@@ -579,6 +588,7 @@ func run(args []string) (resultErr error) {
 		)
 	}
 	onModelSourceApplied = func(applyCtx context.Context) map[string][]localmodels.RuntimeModelOption {
+		activeDaemon.Load().InvalidateRoomPrefixWarmups()
 		localModels.RefreshAsync()
 		var catalogs map[string][]localmodels.RuntimeModelOption
 		if next, discoverErr := discover(applyCtx, currentDiscoveryOptions()); discoverErr == nil {
@@ -701,6 +711,15 @@ func run(args []string) (resultErr error) {
 		LocalTts:                 localTts,
 		ModelSource:              modelSource,
 		RuntimeSetup:             runtimeSetup,
+		WarmupRoomPrefix:         prefixWarmupRunner.WarmupRoomPrefix,
+		ProbeRoomWarmupCapabilities: func(probeCtx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
+			baseURL, apiKey, ok := localModels.PolyStrataWarmupEndpoint(model)
+			if !ok {
+				return localmodels.PolyStrataWarmupCapabilities{}
+			}
+			return localmodels.ProbePolyStrataWarmupCapabilities(probeCtx, nil, baseURL, apiKey)
+		},
+		HostRAMBytes: localModels.HostRAMBytes,
 		ModelInvoker: provider.ModelInvoker{
 			TempBase:            operationTempBase,
 			StableWorkDir:       filepath.Join(computer.StateDirectory, "model-invoke", "work"),
@@ -723,6 +742,7 @@ func run(args []string) (resultErr error) {
 	if err != nil {
 		return err
 	}
+	activeDaemon.Store(localDaemon)
 	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancel := context.WithCancel(signalCtx)
