@@ -1,5 +1,9 @@
 import { createRequire } from "node:module";
 import { log } from "@livekit/agents";
+import {
+  getNativeInferenceSupport,
+  logNativeInferenceFallbackOnce,
+} from "./native-inference.js";
 import { weightedSpeechLength } from "./tts-text.js";
 import type { SpeechActivity } from "./voice-activity.js";
 
@@ -34,6 +38,14 @@ export interface EndOfTurnDetector {
  */
 export class LocalInferenceEotDetector implements EndOfTurnDetector {
   static prewarm(): void {
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      logNativeInferenceFallbackOnce(
+        "local_eot",
+        support.reason ?? "native inference is unsupported",
+      );
+      return;
+    }
     try {
       const native = requireNative(
         "@livekit/local-inference",
@@ -45,6 +57,12 @@ export class LocalInferenceEotDetector implements EndOfTurnDetector {
   }
 
   static open(): LocalInferenceEotDetector {
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      const reason = support.reason ?? "native inference is unsupported";
+      logNativeInferenceFallbackOnce("local_eot", reason);
+      throw new Error(`Local EOT native inference unavailable: ${reason}`);
+    }
     const native = requireNative(
       "@livekit/local-inference",
     ) as typeof import("@livekit/local-inference");

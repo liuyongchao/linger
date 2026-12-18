@@ -1,7 +1,15 @@
 import { createRequire } from "node:module";
+import {
+  getNativeInferenceSupport,
+  logNativeInferenceFallbackOnce,
+} from "./native-inference.js";
 
 const requireNative = createRequire(import.meta.url);
 let prewarmed: Promise<SpeechActivityDetector> | undefined;
+
+const RMS_WINDOW_SAMPLES = 512;
+const RMS_SPEECH_ONSET_DB = -40;
+const RMS_SPEECH_HOLD_DB = -46;
 
 export interface SpeechActivity {
   throughSample: number;
@@ -24,6 +32,47 @@ interface SileroModel {
   reset(): void;
 }
 
+/** Energy-based pure-JS fallback VAD used when native Silero is unavailable. */
+export class RmsSpeechActivityDetector implements SpeechActivityDetector {
+  private readonly window = new Int16Array(RMS_WINDOW_SAMPLES);
+  private pending = 0;
+  private throughSample = 0;
+  private speech = false;
+  private closed = false;
+
+  async pushPCM(frame: Int16Array): Promise<SpeechActivity[]> {
+    if (this.closed) throw new Error("Local ASR VAD is closed");
+    const activities: SpeechActivity[] = [];
+    let offset = 0;
+    while (offset < frame.length) {
+      const count = Math.min(
+        frame.length - offset,
+        this.window.length - this.pending,
+      );
+      this.window.set(frame.subarray(offset, offset + count), this.pending);
+      this.pending += count;
+      offset += count;
+      if (this.pending < this.window.length) continue;
+      const db = levelDb(this.window);
+      this.speech =
+        db >= (this.speech ? RMS_SPEECH_HOLD_DB : RMS_SPEECH_ONSET_DB);
+      this.throughSample += this.window.length;
+      activities.push({
+        throughSample: this.throughSample,
+        speech: this.speech,
+        levelDb: db,
+      });
+      this.pending = 0;
+    }
+    return activities;
+  }
+
+  close(): void {
+    this.closed = true;
+    this.window.fill(0);
+  }
+}
+
 export class SileroSpeechActivityDetector implements SpeechActivityDetector {
   private readonly window: Int16Array;
   private pending = 0;
@@ -41,6 +90,12 @@ export class SileroSpeechActivityDetector implements SpeechActivityDetector {
   }
 
   static async open(): Promise<SpeechActivityDetector> {
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      const reason = support.reason ?? "native inference is unsupported";
+      logNativeInferenceFallbackOnce("silero_vad", reason);
+      throw new Error(`Silero VAD native inference unavailable: ${reason}`);
+    }
     // This is the same native Silero shipped by @livekit/agents 1.7.1. Loading
     // it directly fails closed if the platform binding/model is unavailable;
     // the SDK's convenience VAD otherwise silently falls back to zero scores.
@@ -60,11 +115,28 @@ export class SileroSpeechActivityDetector implements SpeechActivityDetector {
    * The first opener takes it; subsequent openers also warm before readiness.
    */
   static prewarm(): void {
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      logNativeInferenceFallbackOnce(
+        "silero_vad",
+        support.reason ?? "native inference is unsupported",
+      );
+      return;
+    }
     prewarmed ??= SileroSpeechActivityDetector.openWarmed();
     prewarmed.catch(() => undefined);
   }
 
   static openPrewarmed(): Promise<SpeechActivityDetector> {
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      logNativeInferenceFallbackOnce(
+        "silero_vad",
+        support.reason ?? "native inference is unsupported",
+      );
+      prewarmed = undefined;
+      return Promise.resolve(new RmsSpeechActivityDetector());
+    }
     const detector = prewarmed ?? SileroSpeechActivityDetector.openWarmed();
     prewarmed = undefined;
     return detector;
