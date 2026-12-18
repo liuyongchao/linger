@@ -15,7 +15,7 @@ func TestFreeHandWindowsDiscoveryDoesNotExecute(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	diagnostic := result.Diagnostics[0]
-	if diagnostic.Status != "incompatible" || diagnostic.Error == nil || diagnostic.Error.Code != "RUNTIME_PLATFORM_UNSUPPORTED" || diagnostic.ExecutablePath != "" {
+	if diagnostic.Status != "incompatible" || diagnostic.Error == nil || diagnostic.Error.Code != "RUNTIME_INCOMPATIBLE" || diagnostic.ExecutablePath != "" {
 		t.Fatalf("diagnostic=%+v", diagnostic)
 	}
 }

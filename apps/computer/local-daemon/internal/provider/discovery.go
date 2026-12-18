@@ -277,7 +277,7 @@ func diagnose(ctx context.Context, kind, executable, protocol string, options Di
 	}
 	if kind == "freehand" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		base.Status = "incompatible"
-		base.Error = &DiagnosticError{Code: "RUNTIME_PLATFORM_UNSUPPORTED", Message: "FreeHand supports macOS and Linux only"}
+		base.Error = &DiagnosticError{Code: "RUNTIME_INCOMPATIBLE", Message: "FreeHand supports macOS and Linux only"}
 		return base
 	}
 	candidates := resolveExecutableCandidates(ctx, kind, executable, options)
