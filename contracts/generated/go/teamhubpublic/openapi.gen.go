@@ -7546,6 +7546,9 @@ type ConnectionAuthDecisionView struct {
 	Account *string `json:"account,omitempty"`
 	AppKey  string  `json:"app_key"`
 
+	// CanRememberActive Whether approving an already-active connection on this card may also save "always_allow" for future non-destructive workspace writes.
+	CanRememberActive *bool `json:"can_remember_active,omitempty"`
+
 	// ConnectionId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	ConnectionId *Id `json:"connection_id,omitempty"`
 }
@@ -7748,7 +7751,7 @@ type DecisionRequest struct {
 	ExpectedVersion int64                   `json:"expected_version"`
 	Links           *[]string               `json:"links,omitempty"`
 
-	// Remember Save "always_allow" for non-destructive writes on this connection; only valid with approve on a connector_write card with can_remember=true.
+	// Remember Save "always_allow" for non-destructive writes on this connection; valid with approve on a connector_write card with can_remember=true, or on a connection_auth card with can_remember_active=true when approving an already-active connection.
 	Remember *bool `json:"remember,omitempty"`
 }
 
@@ -7795,6 +7798,9 @@ type DecisionRequestedMessageCard struct {
 
 	// Outcome What the run returned or why it did not run, after it finished.
 	Outcome *string `json:"outcome,omitempty"`
+
+	// OutcomeCode Optional structured terminal reason code when status is expired (for example withdrawn_by_agent or stopped_by_user).
+	OutcomeCode *string `json:"outcome_code,omitempty"`
 
 	// ProfileSetup The view of an AnotherMe setup decision. A profile_setup_apps card lists the Connected App keys it offers; a profile_setup_web_search card lists the recommended web search backends; a profile_setup_sources card has no fields.
 	ProfileSetup *ProfileSetupDecisionView `json:"profile_setup,omitempty"`
@@ -8505,6 +8511,9 @@ type DocumentSearchMatchBodyIndexStatus string
 
 // DocumentSegment defines model for DocumentSegment.
 type DocumentSegment struct {
+	// CaptureId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	CaptureId *Id `json:"capture_id,omitempty"`
+
 	// Content User-visible Document label included in raw_message.
 	Content string `json:"content"`
 
@@ -10420,7 +10429,7 @@ type MeetingFiles struct {
 	TranscriptVersionId  string  `json:"transcript_version_id"`
 }
 
-// MeetingNotesSegment A finished recording's quick notes, which TeamHub writes from its transcript after posting the recording and transcript. Clients read them from the Capture's quick_notes. Only TeamHub creates it.
+// MeetingNotesSegment A recording's quick notes. TeamHub may post this segment before the recording and transcript when recovering speech. Clients read the Capture's quick_notes. Only TeamHub creates it.
 type MeetingNotesSegment struct {
 	// CaptureId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	CaptureId Id `json:"capture_id"`
@@ -12803,7 +12812,7 @@ type VoiceCapture struct {
 	Id              Id      `json:"id"`
 	LastFailureCode *string `json:"last_failure_code,omitempty"`
 
-	// QuickNotes Quick notes written from the transcript seconds after the completion Message, which promised them. title and sections are present once state is ready; failed means the Message keeps only the recording and transcript.
+	// QuickNotes Quick notes use available live speech during archive recovery and may arrive before the recording and transcript. Title and sections appear when ready. Failure does not block delivery of the files or generation of final meeting notes.
 	QuickNotes *VoiceCaptureQuickNotes `json:"quick_notes,omitempty"`
 
 	// RequestedStartOffsetMs Original Capture start request on the VoiceSession audio timeline. Stable across media startup alignment; scopes transient ASR previews, not archived audio trimming.
@@ -12822,7 +12831,7 @@ type VoiceCapture struct {
 	// TranscriptRecoveryAttempt The recovery attempt that is running or due next; once recovery failed, the attempts already made. Present with transcript_recovery_status.
 	TranscriptRecoveryAttempt *int64 `json:"transcript_recovery_attempt,omitempty"`
 
-	// TranscriptRecoveryMaxAttempts Attempts a recovery makes before it fails and waits for the account's retry.
+	// TranscriptRecoveryMaxAttempts Maximum automatic attempts before delivering the available transcript with a gap notice.
 	TranscriptRecoveryMaxAttempts *int64                                `json:"transcript_recovery_max_attempts,omitempty"`
 	TranscriptRecoveryProgressMs  *int64                                `json:"transcript_recovery_progress_ms,omitempty"`
 	TranscriptRecoveryStatus      *VoiceCaptureTranscriptRecoveryStatus `json:"transcript_recovery_status,omitempty"`
@@ -12883,7 +12892,7 @@ type VoiceCaptureQuestionSource struct {
 	Text          string `json:"text"`
 }
 
-// VoiceCaptureQuickNotes Quick notes written from the transcript seconds after the completion Message, which promised them. title and sections are present once state is ready; failed means the Message keeps only the recording and transcript.
+// VoiceCaptureQuickNotes Quick notes use available live speech during archive recovery and may arrive before the recording and transcript. Title and sections appear when ready. Failure does not block delivery of the files or generation of final meeting notes.
 type VoiceCaptureQuickNotes struct {
 	Sections *[]struct {
 		Bullets []string `json:"bullets"`
