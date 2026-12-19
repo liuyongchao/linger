@@ -1661,6 +1661,7 @@ export interface ProviderPrepare {
   session_options: SessionOptions;
   session: OpaqueObject;
   run_context?: ProviderPrepareRunContext;
+  warm_prefix?: boolean;
   target: "provider";
 }
 export interface ProviderPrepareRunContext {

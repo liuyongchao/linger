@@ -726,6 +726,17 @@ export class RunnerConnections {
       return;
     }
     if (envelope.type === "runner.heartbeat") {
+      if (connection.awaitingFreehandOperations) {
+        // Stock >=0.80.0 daemons without the FreeHand customization never send
+        // runner.active_operations; reaching the heartbeat loop proves none is
+        // pending, so finish operation reconciliation without blocking liveness.
+        connection.awaitingFreehandOperations = false;
+        if (connection.agentRunnerReconciliation.ready) {
+          await this.owners
+            .operations()
+            .completeOperationReconciliation(connection);
+        }
+      }
       if (connection.operationReconciled) {
         const now = Date.now();
         try {

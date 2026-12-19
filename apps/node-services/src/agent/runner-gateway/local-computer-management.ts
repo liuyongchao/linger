@@ -197,6 +197,21 @@ export const FIRST_RUNTIME_SETUP_COMPUTER_VERSION = "0.79.0";
 // FreeHand runtime values must not reach older strict Computer decoders.
 export const FIRST_FREEHAND_COMPUTER_VERSION = "0.80.0";
 
+// The first release that decodes `warm_prefix` on `prepare` (`target: provider`)
+// for typing-intent Layer-2 cold-Room prefix warm-up. Older Computers enforce
+// additionalProperties: false and close the connection on unknown fields.
+export const FIRST_ROOM_PREFIX_WARMUP_COMPUTER_VERSION = "0.80.0";
+
+/** Reports whether the Computer Daemon decodes `warm_prefix` on `provider.prepare`. */
+export function supportsProviderPrepareWarmPrefix(
+  daemonVersion: string | undefined,
+): boolean {
+  return isComputerVersionAtLeast(
+    daemonVersion,
+    FIRST_ROOM_PREFIX_WARMUP_COMPUTER_VERSION,
+  );
+}
+
 const COMPUTER_RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /** Source builds report `dev` and follow the current wire contract. */

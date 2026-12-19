@@ -6656,6 +6656,24 @@ func (e ListLibraryDocumentsParamsView) Valid() bool {
 	}
 }
 
+// Defines values for NotifyRoomPresenceJSONBodyIntent.
+const (
+	Browse  NotifyRoomPresenceJSONBodyIntent = "browse"
+	Compose NotifyRoomPresenceJSONBodyIntent = "compose"
+)
+
+// Valid indicates whether the value is a known member of the NotifyRoomPresenceJSONBodyIntent enum.
+func (e NotifyRoomPresenceJSONBodyIntent) Valid() bool {
+	switch e {
+	case Browse:
+		return true
+	case Compose:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListWorkItemsParamsScope.
 const (
 	ListWorkItemsParamsScopePersonal ListWorkItemsParamsScope = "personal"
@@ -10497,6 +10515,9 @@ type Message struct {
 	// ContextMessages Ordered immutable Room Messages explicitly selected as context for this top-level Message. This is not a Thread or reply hierarchy. Omitted on historical payloads.
 	ContextMessages *[]MessageContext `json:"context_messages,omitempty"`
 
+	// Continues Present and true on an interim Agent progress Message while the Agent is still working (such as --continuing updates or throttled Computer Use progress screenshots); Web keeps these attachments inline instead of auto-opening the side panel.
+	Continues *bool `json:"continues,omitempty"`
+
 	// CreatedAt UTC timestamp in RFC 3339 format with an explicit offset.
 	CreatedAt Timestamp `json:"created_at"`
 
@@ -14108,6 +14129,14 @@ type ForwardRoomMessageParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// NotifyRoomPresenceJSONBody defines parameters for NotifyRoomPresence.
+type NotifyRoomPresenceJSONBody struct {
+	Intent *NotifyRoomPresenceJSONBodyIntent `json:"intent,omitempty"`
+}
+
+// NotifyRoomPresenceJSONBodyIntent defines parameters for NotifyRoomPresence.
+type NotifyRoomPresenceJSONBodyIntent string
+
 // ListRoomRoutinesParams defines parameters for ListRoomRoutines.
 type ListRoomRoutinesParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -14538,6 +14567,9 @@ type SetRoomParticipationJSONRequestBody = RoomParticipationRequest
 
 // UpdateRoomPinJSONRequestBody defines body for UpdateRoomPin for application/json ContentType.
 type UpdateRoomPinJSONRequestBody = RoomPinUpdateRequest
+
+// NotifyRoomPresenceJSONRequestBody defines body for NotifyRoomPresence for application/json ContentType.
+type NotifyRoomPresenceJSONRequestBody NotifyRoomPresenceJSONBody
 
 // UpdateRoomReadStateJSONRequestBody defines body for UpdateRoomReadState for application/json ContentType.
 type UpdateRoomReadStateJSONRequestBody = RoomReadStateUpdateRequest

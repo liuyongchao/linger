@@ -1324,6 +1324,7 @@ const STRATA_PIN_ALLOWED_KEYS = new Set([
   "prefill_only",
   "resident",
   "anchor",
+  "require_transactional",
 ]);
 
 /**
@@ -1355,7 +1356,11 @@ export function parseStrataPinConfig(raw) {
     throw new Error("Invalid strata_pin.prefill_only");
   }
   const resident = parsed.resident ?? "ram";
-  if (resident !== "ram" && resident !== "disk") {
+  if (
+    resident !== "ram" &&
+    resident !== "disk" &&
+    !(resident === "cache" && parsed.prefill_only === true)
+  ) {
     throw new Error("Invalid strata_pin.resident");
   }
   if (
@@ -1364,11 +1369,23 @@ export function parseStrataPinConfig(raw) {
   ) {
     throw new Error("Invalid strata_pin.anchor");
   }
+  if (
+    parsed.require_transactional !== undefined &&
+    typeof parsed.require_transactional !== "boolean"
+  ) {
+    throw new Error("Invalid strata_pin.require_transactional");
+  }
+  if (parsed.require_transactional === true && resident !== "cache") {
+    throw new Error("Invalid strata_pin.require_transactional");
+  }
   return {
     name: parsed.name,
     prefill_only: parsed.prefill_only,
     resident,
     ...(parsed.anchor !== undefined ? { anchor: parsed.anchor } : {}),
+    ...(parsed.require_transactional === true
+      ? { require_transactional: true }
+      : {}),
   };
 }
 

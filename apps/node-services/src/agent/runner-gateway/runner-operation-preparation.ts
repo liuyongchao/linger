@@ -17,6 +17,7 @@ import {
   LocalRuntimeAuthenticationRequiredError,
   resolveRuntimeModel,
   runtimeModelCatalogForComputer,
+  supportsProviderPrepareWarmPrefix,
   type LocalRuntimeModelCatalog,
   type LocalRuntimeModelDefinition,
 } from "./local-computer-management.js";
@@ -270,6 +271,11 @@ export class RunnerOperationPreparation {
       session_options: options.sessionOptions,
       session: options.session,
       ...(runContext !== undefined ? { run_context: runContext } : {}),
+      ...(options.warmPrefix &&
+      runtime.type === "pi" &&
+      supportsProviderPrepareWarmPrefix(connection.hello.daemon_version)
+        ? { warm_prefix: true }
+        : {}),
     });
     if (command.type !== "prepare" || command.target !== "provider") {
       throw new RunnerGatewayProtocolError("Invalid Provider prepare command");
