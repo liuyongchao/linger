@@ -634,6 +634,7 @@ func (a *App) registerPersonalData(cfg config.Config, deps Deps, models *roomage
 		External: a.externalSources, AppImportProviderCallBudget: cfg.ExternalApps.AppImportProviderCallBudget,
 		Wiki:                   a.documents,
 		EnqueuePersonalInsight: a.personalInsights.Enqueue,
+		TranslationEnabled:     cfg.PersonalProfileTranslation,
 	}
 	a.personalProfile = personalprofile.New(a.pool, a.artifacts, personalProfileGenerator, profileOptions)
 	a.externalSources.SetMailImport(func(ctx context.Context, source externalsource.MailWikiSource) error {

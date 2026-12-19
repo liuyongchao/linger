@@ -10440,6 +10440,14 @@ export interface components {
       source_apps?: string[];
       created_at: components["schemas"]["Timestamp"];
     };
+    /** @enum {string} */
+    PersonalProfileTranslationStatus: "ready" | "pending" | "unavailable";
+    PersonalProfileTranslation: {
+      language: string;
+      status: components["schemas"]["PersonalProfileTranslationStatus"];
+      revision_id: components["schemas"]["Id"];
+      profile?: components["schemas"]["PersonalProfileDocument"];
+    };
     PersonalProfile: {
       current?: components["schemas"]["PersonalProfileRevision"];
       history: components["schemas"]["PersonalProfileRevision"][];
@@ -10449,6 +10457,7 @@ export interface components {
        * @description Set while the Profile is being written, by an Agent's build or a queued or running generation; when it started.
        */
       building_since?: string;
+      translation?: components["schemas"]["PersonalProfileTranslation"];
     };
     PersonalProfileReplaceRequest: {
       /** @description The current Revision the edit started from; a different current Revision is a conflict. */
@@ -18678,7 +18687,10 @@ export interface operations {
   };
   getPersonalProfile: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled. */
+        lang?: string;
+      };
       header?: never;
       path: {
         tenantId: components["parameters"]["TenantId"];

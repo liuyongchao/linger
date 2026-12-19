@@ -4505,6 +4505,27 @@ func (e PersonalProfileTimelineEntryKind) Valid() bool {
 	}
 }
 
+// Defines values for PersonalProfileTranslationStatus.
+const (
+	PersonalProfileTranslationStatusPending     PersonalProfileTranslationStatus = "pending"
+	PersonalProfileTranslationStatusReady       PersonalProfileTranslationStatus = "ready"
+	PersonalProfileTranslationStatusUnavailable PersonalProfileTranslationStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the PersonalProfileTranslationStatus enum.
+func (e PersonalProfileTranslationStatus) Valid() bool {
+	switch e {
+	case PersonalProfileTranslationStatusPending:
+		return true
+	case PersonalProfileTranslationStatusReady:
+		return true
+	case PersonalProfileTranslationStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonalWikiFailureReason.
 const (
 	ComputerOffline     PersonalWikiFailureReason = "computer_offline"
@@ -5977,19 +5998,19 @@ func (e VoiceTtsEngine) Valid() bool {
 
 // Defines values for WeChatBotAuthorizationState.
 const (
-	WeChatBotAuthorizationStateActive   WeChatBotAuthorizationState = "active"
-	WeChatBotAuthorizationStateInactive WeChatBotAuthorizationState = "inactive"
-	WeChatBotAuthorizationStatePending  WeChatBotAuthorizationState = "pending"
+	Active   WeChatBotAuthorizationState = "active"
+	Inactive WeChatBotAuthorizationState = "inactive"
+	Pending  WeChatBotAuthorizationState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotAuthorizationState enum.
 func (e WeChatBotAuthorizationState) Valid() bool {
 	switch e {
-	case WeChatBotAuthorizationStateActive:
+	case Active:
 		return true
-	case WeChatBotAuthorizationStateInactive:
+	case Inactive:
 		return true
-	case WeChatBotAuthorizationStatePending:
+	case Pending:
 		return true
 	default:
 		return false
@@ -11058,10 +11079,11 @@ type PersonalInsightList struct {
 // PersonalProfile defines model for PersonalProfile.
 type PersonalProfile struct {
 	// BuildingSince Set while the Profile is being written, by an Agent's build or a queued or running generation; when it started.
-	BuildingSince *time.Time                `json:"building_since,omitempty"`
-	Current       *PersonalProfileRevision  `json:"current,omitempty"`
-	HasMore       bool                      `json:"has_more"`
-	History       []PersonalProfileRevision `json:"history"`
+	BuildingSince *time.Time                  `json:"building_since,omitempty"`
+	Current       *PersonalProfileRevision    `json:"current,omitempty"`
+	HasMore       bool                        `json:"has_more"`
+	History       []PersonalProfileRevision   `json:"history"`
+	Translation   *PersonalProfileTranslation `json:"translation,omitempty"`
 }
 
 // PersonalProfileBackground The Background module; may be empty on partial profiles when another module carries content.
@@ -11241,6 +11263,21 @@ type PersonalProfileTimelineEntry struct {
 
 // PersonalProfileTimelineEntryKind Whether a timeline entry represents formal employment (jobs, internships, founding or running a company, faculty or research appointments, or ongoing consulting/independent practice — never individual papers, projects, or conference reviewing/submissions) or education (schools, degrees, academic programs).
 type PersonalProfileTimelineEntryKind string
+
+// PersonalProfileTranslation defines model for PersonalProfileTranslation.
+type PersonalProfileTranslation struct {
+	Language string `json:"language"`
+
+	// Profile The structured Personal Profile. Text fields are plain text: no line may start with "#", and scripts and images are rejected. Individual modules may be empty, while at least one module must carry content. TeamHub renders the Markdown (omitting empty modules). Invalid documents are rejected with profile_document_invalid or profile_module_empty and an issue naming the field.
+	Profile *PersonalProfileDocument `json:"profile,omitempty"`
+
+	// RevisionId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	RevisionId Id                               `json:"revision_id"`
+	Status     PersonalProfileTranslationStatus `json:"status"`
+}
+
+// PersonalProfileTranslationStatus defines model for PersonalProfileTranslationStatus.
+type PersonalProfileTranslationStatus string
 
 // PersonalWiki defines model for PersonalWiki.
 type PersonalWiki struct {
@@ -14230,6 +14267,12 @@ type SearchTenantMessagesParams struct {
 	Q      string  `form:"q" json:"q"`
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetPersonalProfileParams defines parameters for GetPersonalProfile.
+type GetPersonalProfileParams struct {
+	// Lang Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled.
+	Lang *string `form:"lang,omitempty" json:"lang,omitempty"`
 }
 
 // ListPersonalWikiDocumentsParams defines parameters for ListPersonalWikiDocuments.

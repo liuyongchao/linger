@@ -5684,6 +5684,16 @@ paths:
       tags: [Personal Profile]
       operationId: getPersonalProfile
       summary: Read the authenticated Human's current private Profile Revision.
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled.
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 32
+            pattern: '^[A-Za-z0-9-]+$'
       responses:
         '200':
           description: Current Revision and bounded history.

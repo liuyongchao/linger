@@ -224,7 +224,7 @@ func (s *Service) commitBackfilledTimeline(ctx context.Context, args TimelineBac
 	if err != nil || bytes.Equal(CanonicalJSON(current.Profile), CanonicalJSON(normalized)) {
 		return err
 	}
-	if _, published, err := publishRevisionWithOptions(ctx, tx, args.TenantID, args.OwnerActorID, currentID, normalized, PromptVersion, "", current.SourceApps, false); err != nil || !published {
+	if _, published, err := s.publishRevisionWithOptions(ctx, tx, args.TenantID, args.OwnerActorID, currentID, normalized, PromptVersion, "", current.SourceApps, false); err != nil || !published {
 		return err
 	}
 	return tx.Commit(ctx)
