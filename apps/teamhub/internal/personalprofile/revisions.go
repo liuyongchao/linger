@@ -79,7 +79,7 @@ func (s *Service) WriteRevision(ctx context.Context, tenantID, ownerActorID, key
 		}
 		if currentID == "" || !bytes.Equal(CanonicalJSON(current.Profile), canonical) || !reflect.DeepEqual(current.SourceApps, sourceApps) {
 			var published bool
-			revisionID, published, err = publishRevision(ctx, tx, tenantID, ownerActorID, baseRevisionID, doc, "", sourceApps)
+			revisionID, published, err = s.publishRevision(ctx, tx, tenantID, ownerActorID, baseRevisionID, doc, "", sourceApps)
 			if err != nil {
 				return Revision{}, err
 			}
@@ -138,7 +138,7 @@ func (s *Service) ReplaceRevision(ctx context.Context, accountID, tenantID, base
 	revisionID := currentID
 	if !bytes.Equal(CanonicalJSON(current.Profile), CanonicalJSON(doc)) {
 		var published bool
-		revisionID, published, err = publishRevisionWithOptions(ctx, tx, tenantID, actorID, baseRevisionID, doc, HumanEditPromptVersion, "", current.SourceApps, true)
+		revisionID, published, err = s.publishRevisionWithOptions(ctx, tx, tenantID, actorID, baseRevisionID, doc, HumanEditPromptVersion, "", current.SourceApps, true)
 		if err != nil {
 			return Revision{}, err
 		}
@@ -171,11 +171,11 @@ func lockCurrentRevision(ctx context.Context, tx pgx.Tx, tenantID, actorID strin
 // makes it current only while the current Revision is still baseRevisionID;
 // false means it was not published. A published Revision schedules memory.md
 // to take it in.
-func publishRevision(ctx context.Context, tx pgx.Tx, tenantID, actorID, baseRevisionID string, doc Document, sourceProfileGenerationID string, sourceApps []string) (string, bool, error) {
-	return publishRevisionWithOptions(ctx, tx, tenantID, actorID, baseRevisionID, doc, PromptVersion, sourceProfileGenerationID, sourceApps, true)
+func (s *Service) publishRevision(ctx context.Context, tx pgx.Tx, tenantID, actorID, baseRevisionID string, doc Document, sourceProfileGenerationID string, sourceApps []string) (string, bool, error) {
+	return s.publishRevisionWithOptions(ctx, tx, tenantID, actorID, baseRevisionID, doc, PromptVersion, sourceProfileGenerationID, sourceApps, true)
 }
 
-func publishRevisionWithOptions(ctx context.Context, tx pgx.Tx, tenantID, actorID, baseRevisionID string, doc Document, promptVersion, sourceProfileGenerationID string, sourceApps []string, syncMemory bool) (string, bool, error) {
+func (s *Service) publishRevisionWithOptions(ctx context.Context, tx pgx.Tx, tenantID, actorID, baseRevisionID string, doc Document, promptVersion, sourceProfileGenerationID string, sourceApps []string, syncMemory bool) (string, bool, error) {
 	revisionID := idgen.New("personal_profile_revision")
 	if _, err := tx.Exec(ctx, `INSERT INTO personal_profile_revisions(id,tenant_id,owner_actor_id,prompt_version,markdown,profile,source_profile_generation_id,source_apps) VALUES($1,$2,$3,$4,$5,$6,nullif($7,''),$8)`, revisionID, tenantID, actorID, promptVersion, renderProfileMarkdown(doc), CanonicalJSON(doc), sourceProfileGenerationID, sourceApps); err != nil {
 		return "", false, err
@@ -186,6 +186,12 @@ func publishRevisionWithOptions(ctx context.Context, tx pgx.Tx, tenantID, actorI
 	}
 	if tag.RowsAffected() == 0 {
 		return revisionID, false, nil
+	}
+	if err := pruneFieldTranslationsTx(ctx, tx, tenantID, actorID, doc); err != nil {
+		return "", false, err
+	}
+	if err := s.enqueueSavedProfileTranslationsTx(ctx, tx, tenantID, actorID, revisionID); err != nil {
+		return "", false, err
 	}
 	if syncMemory {
 		if err := enqueueProfileMemorySyncTx(ctx, tx, tenantID, actorID); err != nil {

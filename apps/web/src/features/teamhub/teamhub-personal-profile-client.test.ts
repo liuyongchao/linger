@@ -8,12 +8,16 @@ describe("TeamHub Personal Profile client", () => {
     const fetchRequest = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({ history: [], has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ history: [], has_more: false }))
+      .mockResolvedValueOnce(jsonResponse({ history: [], has_more: false }))
       .mockResolvedValueOnce(jsonResponse({ id: "generation/a" }, 202));
     const client = createHttpTeamHubClient({
       baseUrl: "https://teamhub.example.test",
       fetchRequest,
     });
     await client.getPersonalProfile("tenant/a");
+    await client.getPersonalProfile("tenant/a", "en");
+    await client.getPersonalProfile("tenant/a", "zh-CN");
     await client.createPersonalProfileGeneration("tenant/a", {
       sources: [{ kind: "connection", connection_id: "connection/a" }],
     });
@@ -30,6 +34,18 @@ describe("TeamHub Personal Profile client", () => {
         key: null,
         method: "GET",
         url: "https://teamhub.example.test/v0/tenants/tenant%2Fa/personal-profile",
+      },
+      {
+        body: undefined,
+        key: null,
+        method: "GET",
+        url: "https://teamhub.example.test/v0/tenants/tenant%2Fa/personal-profile",
+      },
+      {
+        body: undefined,
+        key: null,
+        method: "GET",
+        url: "https://teamhub.example.test/v0/tenants/tenant%2Fa/personal-profile?lang=zh-CN",
       },
       {
         body: {

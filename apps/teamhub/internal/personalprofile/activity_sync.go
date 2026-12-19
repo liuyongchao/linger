@@ -725,7 +725,7 @@ func (s *Service) commitActivitySync(
 			return normErr
 		}
 		if currentID == "" || !bytes.Equal(CanonicalJSON(currentProfile), CanonicalJSON(normalized)) {
-			publishedID, published, pubErr := publishRevisionWithOptions(
+			publishedID, published, pubErr := s.publishRevisionWithOptions(
 				ctx, tx, args.TenantID, args.OwnerActorID, currentID, normalized,
 				ActivitySyncPromptVersion, "", sourceApps, false,
 			)

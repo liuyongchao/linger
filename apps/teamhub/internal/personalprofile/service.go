@@ -47,6 +47,12 @@ type Options struct {
 	// into an existing Profile. When nil and generator implements ActivitySyncer,
 	// New uses generator.
 	ActivitySyncer ActivitySyncer
+	// Translator translates Personal Profile fields for non-English display.
+	// When nil and generator implements Translator, New uses generator.
+	Translator Translator
+	// TranslationEnabled enables server-side display translation of Personal
+	// Profile fields. Defaults to false.
+	TranslationEnabled bool
 }
 
 type PersonalInputLookup interface {
@@ -59,6 +65,8 @@ type Service struct {
 	generator          Generator
 	timelineBackfiller TimelineBackfiller
 	activitySyncer     ActivitySyncer
+	translator         Translator
+	translationEnabled bool
 	external           *externalsource.Service
 	wiki               PersonalInputLookup
 	options            Options
@@ -91,6 +99,8 @@ func New(pool *pgxpool.Pool, objects artifactstore.ObjectStore, generator Genera
 		options.EnqueuePersonalInsight = value.EnqueuePersonalInsight
 		options.TimelineBackfiller = value.TimelineBackfiller
 		options.ActivitySyncer = value.ActivitySyncer
+		options.Translator = value.Translator
+		options.TranslationEnabled = value.TranslationEnabled
 	}
 	if options.AppImportProviderCallBudget == 0 {
 		options.AppImportProviderCallBudget = 100
@@ -103,7 +113,11 @@ func New(pool *pgxpool.Pool, objects artifactstore.ObjectStore, generator Genera
 	if activitySyncer == nil {
 		activitySyncer, _ = generator.(ActivitySyncer)
 	}
-	return &Service{pool: pool, objects: objects, generator: generator, timelineBackfiller: backfiller, activitySyncer: activitySyncer, external: options.External, wiki: options.Wiki, options: options}
+	translator := options.Translator
+	if translator == nil {
+		translator, _ = generator.(Translator)
+	}
+	return &Service{pool: pool, objects: objects, generator: generator, timelineBackfiller: backfiller, activitySyncer: activitySyncer, translator: translator, translationEnabled: options.TranslationEnabled, external: options.External, wiki: options.Wiki, options: options}
 }
 
 // CreateGeneration queues a Profile generation from the given sources; each

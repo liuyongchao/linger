@@ -78,6 +78,9 @@ type Profile struct {
 	HasMore bool
 	// BuildingSince is set while the Profile is being written.
 	BuildingSince *time.Time
+	// Translation carries the optional display translation for Current when a
+	// non-English language is requested and enabled.
+	Translation *ProfileTranslation
 }
 
 type Generation struct {

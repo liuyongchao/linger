@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   useProfileSources,
   WikiProfileSourcesRow,
@@ -22,7 +23,7 @@ import type {
 } from "@/features/teamhub/teamhub-types";
 import { commonMessages } from "@/i18n/common.messages";
 import type { Translate } from "@/i18n/language";
-import { useT } from "@/i18n/use-translation";
+import { useTranslation } from "@/i18n/use-translation";
 import { WikiProfileIntro } from "./wiki-get-started";
 import {
   useAnotherMeActorId,
@@ -188,9 +189,11 @@ function ProfileTimeline({ groups }: { groups: TimelineGroup[] }) {
 export function WikiProfilePage() {
   const { tenantId = "" } = useParams();
   const { client } = useTeamHubRuntime();
-  const t = useT();
+  const { language, t } = useTranslation();
   const sourcePicker = useProfileSources(client);
-  const profile = useQuery(personalProfileQueryOptions(client, tenantId));
+  const profile = useQuery(
+    personalProfileQueryOptions(client, tenantId, language),
+  );
   const account = useQuery(accountProfileQueryOptions(client, tenantId));
   // The Actor ID seeds the initials tint, so this avatar matches the rail's.
   const actorId = useQuery(
@@ -199,6 +202,7 @@ export function WikiProfilePage() {
   const anotherMe = useAnotherMeActorId(tenantId);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [showOriginal, setShowOriginal] = useState(false);
   const editing = searchParams.get("edit") === "1";
   const setEditing = (next: boolean) =>
     setSearchParams(next ? { edit: "1" } : {});
@@ -244,7 +248,27 @@ export function WikiProfilePage() {
   const current = profile.data.current;
   const building = Boolean(profile.data.building_since);
   const person = account.data;
-  const parts = current ? profileArticleParts(current.profile, t) : [];
+  const translation =
+    current &&
+    profile.data.translation &&
+    profile.data.translation.revision_id === current.id
+      ? profile.data.translation
+      : undefined;
+  const translatedDocument = translation?.profile;
+  const showingTranslation = Boolean(
+    translatedDocument && !showOriginal && translation?.status === "ready",
+  );
+  const displayedDocument =
+    showingTranslation && translatedDocument
+      ? translatedDocument
+      : current?.profile;
+  const parts = displayedDocument
+    ? profileArticleParts(displayedDocument, t)
+    : [];
+  const referenceParts =
+    editing && language !== "en" && translatedDocument
+      ? profileArticleParts(translatedDocument, t)
+      : [];
   // The infobox title already names the person.
   const details = [
     { key: "organization", label: m.organization, value: person.organization },
@@ -297,39 +321,105 @@ export function WikiProfilePage() {
             />
           ) : null}
           {current && editing ? (
-            <WikiProfileEditor
-              error={saveError}
-              markdown={current.markdown}
-              onCancel={() => {
-                save.reset();
-                setEditing(false);
-              }}
-              onSave={(markdown) =>
-                save.mutate({ base_revision_id: current.id, markdown })
-              }
-              pending={save.isPending}
-            />
-          ) : parts.length ? (
             <div
-              aria-label={t(m.profileContent)}
-              className="wiki-profile-article"
-              data-editable="false"
-              role="article"
+              className={
+                referenceParts.length ? "wiki-profile-edit-split" : undefined
+              }
             >
-              {parts.map((part) =>
-                part.kind === "timeline" ? (
-                  <ProfileTimeline groups={part.groups} key={part.key} />
-                ) : (
-                  <ReadOnlyBlockNoteDocument
-                    ariaLabel={t(m.profileSection)}
-                    key={part.key}
-                    markdown={part.markdown}
-                    presentation="knowledge"
-                    documentTitle={t(m.profileTab)}
-                  />
-                ),
-              )}
+              <WikiProfileEditor
+                error={saveError}
+                markdown={current.markdown}
+                onCancel={() => {
+                  save.reset();
+                  setEditing(false);
+                }}
+                onSave={(markdown) =>
+                  save.mutate({ base_revision_id: current.id, markdown })
+                }
+                pending={save.isPending}
+              />
+              {referenceParts.length ? (
+                <aside
+                  aria-label={t(m.translationReference)}
+                  className="wiki-profile-translation-reference"
+                >
+                  <p className="wiki-profile-translation-reference-heading">
+                    {t(m.translationReference)}
+                  </p>
+                  <div className="wiki-profile-article" data-editable="false">
+                    {referenceParts.map((part) =>
+                      part.kind === "timeline" ? (
+                        <ProfileTimeline groups={part.groups} key={part.key} />
+                      ) : (
+                        <ReadOnlyBlockNoteDocument
+                          ariaLabel={t(m.profileSection)}
+                          key={part.key}
+                          markdown={part.markdown}
+                          presentation="knowledge"
+                          documentTitle={t(m.profileTab)}
+                        />
+                      ),
+                    )}
+                  </div>
+                </aside>
+              ) : null}
             </div>
+          ) : parts.length ? (
+            <>
+              {current && language !== "en" && translation ? (
+                <div className="wiki-profile-translation-bar" role="status">
+                  {translation.status === "ready" && translatedDocument ? (
+                    showingTranslation ? (
+                      <>
+                        <span>{t(m.machineTranslated)}</span>
+                        <button
+                          className="wiki-profile-translation-toggle"
+                          onClick={() => setShowOriginal(true)}
+                          type="button"
+                        >
+                          {t(m.showOriginal)}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="wiki-profile-translation-toggle"
+                        onClick={() => setShowOriginal(false)}
+                        type="button"
+                      >
+                        {t(m.showTranslation)}
+                      </button>
+                    )
+                  ) : translation.status === "pending" ? (
+                    <>
+                      <Spinner size={14} />
+                      <span>{t(m.translatingProfile)}</span>
+                    </>
+                  ) : (
+                    <span>{t(m.translationUnavailable)}</span>
+                  )}
+                </div>
+              ) : null}
+              <div
+                aria-label={t(m.profileContent)}
+                className="wiki-profile-article"
+                data-editable="false"
+                role="article"
+              >
+                {parts.map((part) =>
+                  part.kind === "timeline" ? (
+                    <ProfileTimeline groups={part.groups} key={part.key} />
+                  ) : (
+                    <ReadOnlyBlockNoteDocument
+                      ariaLabel={t(m.profileSection)}
+                      key={part.key}
+                      markdown={part.markdown}
+                      presentation="knowledge"
+                      documentTitle={t(m.profileTab)}
+                    />
+                  ),
+                )}
+              </div>
+            </>
           ) : building ? (
             <WikiWorkingCenter
               actorId={anotherMe}

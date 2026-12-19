@@ -181,6 +181,24 @@ components:
             pattern: "^[a-z0-9][a-z0-9_-]{0,119}$"
         created_at:
           $ref: "./common.yaml#/components/schemas/Timestamp"
+    PersonalProfileTranslationStatus:
+      type: string
+      enum: [ready, pending, unavailable]
+    PersonalProfileTranslation:
+      type: object
+      additionalProperties: false
+      required: [language, status, revision_id]
+      properties:
+        language:
+          type: string
+          minLength: 2
+          maxLength: 32
+        status:
+          $ref: "#/components/schemas/PersonalProfileTranslationStatus"
+        revision_id:
+          $ref: "./common.yaml#/components/schemas/Id"
+        profile:
+          $ref: "#/components/schemas/PersonalProfileDocument"
     PersonalProfile:
       type: object
       additionalProperties: false
@@ -201,6 +219,8 @@ components:
           description: >-
             Set while the Profile is being written, by an Agent's build or a queued
             or running generation; when it started.
+        translation:
+          $ref: "#/components/schemas/PersonalProfileTranslation"
     PersonalProfileGenerationStatus:
       type: string
       enum: [queued, running, succeeded, failed]
