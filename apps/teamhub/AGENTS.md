@@ -769,6 +769,19 @@ registrable domain)` in `web_site_authorizations` (migration `00928`):
   header, and defers River background workers until the fence file is cleared so
   pre-commit rollbacks can restore a consistent database snapshot with zero
   lost writes.
+- Personal Profile display translation defaults to off. Set
+  `TEAMHUB_PERSONAL_PROFILE_TRANSLATION=true` to let the owner's
+  `GET /v0/tenants/:tenantId/personal-profile?lang=zh-CN` request a
+  translation. English and omitted languages use the original response.
+  The optional `translation` belongs to the current revision. Its status
+  is `pending`, `ready`, or `unavailable`. The canonical profile, editor
+  Markdown, and memory sync continue to use the original revision.
+  The `personal_profile.translate` worker sends up to 20 missing fields per
+  call to the owner's profile model with titles from their Wiki. It saves
+  each batch by tenant, owner, language, and source hash. A new revision
+  prunes removed fields and queues previously requested languages. A late
+  reply cannot write to a newer revision. After a failed translation, a
+  read can retry the same revision after ten minutes.
 - Temporary legacy Personal Profile timeline backfill
   (`internal/personalprofile/timeline_backfill.go`) runs a 10-minute sweep over
   online Another Me owners whose current revision has untyped timeline entries

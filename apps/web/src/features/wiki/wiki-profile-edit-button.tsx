@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { personalProfileQueryOptions } from "@/features/settings/personal-profile-queries";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
-import { useT } from "@/i18n/use-translation";
+import { useTranslation } from "@/i18n/use-translation";
 
 import { wikiMessages as m } from "./wiki.messages";
 
@@ -13,9 +13,11 @@ import { wikiMessages as m } from "./wiki.messages";
  * page shows its form while the URL carries `edit=1`. */
 export function WikiProfileEditButton({ tenantId }: { tenantId: string }) {
   const { client } = useTeamHubRuntime();
-  const profile = useQuery(personalProfileQueryOptions(client, tenantId));
+  const { language, t } = useTranslation();
+  const profile = useQuery(
+    personalProfileQueryOptions(client, tenantId, language),
+  );
   const [searchParams, setSearchParams] = useSearchParams();
-  const t = useT();
   if (!profile.data?.current || searchParams.get("edit") === "1") return null;
   const building = Boolean(profile.data.building_since);
   return (

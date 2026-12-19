@@ -48,11 +48,12 @@ func (GenerationArgs) InsertOpts() river.InsertOpts {
 }
 
 // AddJobWorkers registers the Personal Profile generation, legacy timeline
-// backfill, and dual-channel activity sync workers.
+// backfill, dual-channel activity sync, and display translation workers.
 func AddJobWorkers(workers *river.Workers, service *Service) {
 	river.AddWorker(workers, &generationWorker{service: service})
 	AddTimelineBackfillWorker(workers, service)
 	AddActivitySyncWorker(workers, service)
+	AddTranslationWorker(workers, service)
 }
 
 type generationWorker struct {
@@ -446,7 +447,7 @@ func (s *Service) finishSucceeded(ctx context.Context, claimed claimedGeneration
 	revisionID := currentID
 	if currentID == "" || string(CanonicalJSON(result.Profile)) != claimed.BaselineProfile {
 		var published bool
-		revisionID, published, err = publishRevision(ctx, tx, claimed.TenantID, claimed.ActorID, claimed.BaseRevisionID, result.Profile, claimed.ID, nil)
+		revisionID, published, err = s.publishRevision(ctx, tx, claimed.TenantID, claimed.ActorID, claimed.BaseRevisionID, result.Profile, claimed.ID, nil)
 		if err != nil {
 			return err
 		}

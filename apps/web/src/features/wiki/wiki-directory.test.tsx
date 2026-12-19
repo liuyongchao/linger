@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -9,8 +10,13 @@ import {
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LibraryLayout } from "@/features/library/library-layout";
+import { accountProfileQueryKey } from "@/features/settings/account-profile-queries";
+import { personalProfileQueryKey } from "@/features/settings/personal-profile-queries";
 import { TeamHubRuntimeProvider } from "@/features/teamhub/teamhub-runtime";
+import { setLanguage } from "@/i18n/language";
+import zhCN from "@/i18n/locales/zh-CN.json";
 import {
+  deferred,
   loggedInWikiRuntime,
   serveWikiDocuments,
   wikiDocument,
@@ -19,7 +25,10 @@ import { WikiCollectionPage } from "./wiki-collection-page";
 import { WikiGraphPage } from "@/features/memory/wiki-graph-page";
 import { filterWikiGraph, wikiPageKey } from "./wiki-display-state";
 import type { WikiGraphData } from "@/features/memory/wiki-graph-model";
-import type { TeamHubPersonalProfileDocument } from "@/features/teamhub/teamhub-types";
+import type {
+  TeamHubPersonalProfile,
+  TeamHubPersonalProfileDocument,
+} from "@/features/teamhub/teamhub-types";
 
 // Exercise Profile navigation and content with the real renderer, independently
 // of the test server's first transform of the lazy Profile module.
@@ -135,6 +144,254 @@ async function setup(
   );
   return { ...view, router, runtime, queryClient, pages };
 }
+describe("Wiki Profile translation", () => {
+  const current = {
+    id: "revision-1",
+    tenant_id: "tenant-northstar",
+    profile: profileDocument(),
+    markdown: "# Jenny Bin\n\n## Background\n\nExisting personal profile",
+    created_at: "2026-12-01T00:00:00Z",
+    prompt_version: "v1",
+  };
+  const translated = {
+    revision_id: current.id,
+    language: "zh-CN",
+    status: "ready",
+    profile: profileDocument({
+      background: { overview: "Translated overview", points: [], timeline: [] },
+    }),
+  } as const;
+  const words = zhCN.wiki;
+
+  async function openProfile(
+    translation?: TeamHubPersonalProfile["translation"],
+  ) {
+    await setLanguage("zh-CN");
+    return setup(undefined, undefined, {}, { current, translation });
+  }
+
+  async function startEditing() {
+    fireEvent.click(
+      await screen.findByRole("button", { name: words.editProfile }),
+    );
+    return screen.findByRole("textbox", { name: words.profileMarkdown });
+  }
+
+  it("reads one localized Profile for both the page and its Edit action", async () => {
+    const { runtime } = await openProfile(translated);
+    expect(await screen.findByText("Translated overview")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: words.editProfile }),
+    ).toBeEnabled();
+    expect(runtime.client.getPersonalProfile).toHaveBeenCalledExactlyOnceWith(
+      current.tenant_id,
+      "zh-CN",
+    );
+    await act(() => setLanguage("en"));
+    expect(await screen.findByText("Existing personal profile")).toBeVisible();
+    expect(screen.queryByText("Translated overview")).toBeNull();
+  });
+
+  it("toggles the reading view but only edits and saves the original Markdown", async () => {
+    const { runtime } = await openProfile(translated);
+    const save = vi
+      .spyOn(runtime.client, "replacePersonalProfile")
+      .mockResolvedValue(current);
+    expect(await screen.findByText(words.machineTranslated)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: words.showOriginal }));
+    expect(await screen.findByText("Existing personal profile")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: words.showTranslation }),
+    );
+    expect(await screen.findByText("Translated overview")).toBeVisible();
+    const input = await startEditing();
+    expect(input).toHaveValue(current.markdown);
+    expect(
+      screen.getByRole("complementary", { name: words.translationReference }),
+    ).toHaveTextContent("Translated overview");
+    const markdown = current.markdown + " updated";
+    fireEvent.change(input, { target: { value: markdown } });
+    vi.mocked(runtime.client.getPersonalProfile).mockResolvedValue({
+      current: { ...current, id: "revision-2", markdown },
+      translation: {
+        ...translated,
+        revision_id: "revision-2",
+        status: "pending",
+        profile: undefined,
+      },
+      history: [],
+      has_more: false,
+    });
+    fireEvent.click(screen.getByRole("button", { name: zhCN.common.save }));
+    expect(await screen.findByText(words.translatingProfile)).toBeVisible();
+    expect(save).toHaveBeenCalledWith(current.tenant_id, {
+      base_revision_id: current.id,
+      markdown,
+    });
+  });
+
+  it.each([
+    ["disabled", undefined],
+    ["stale revision", { ...translated, revision_id: "old" }],
+    ["different language", { ...translated, language: "fr" }],
+  ] as const)("ignores a translation for %s", async (_, translation) => {
+    await openProfile(translation);
+    expect(
+      await screen.findByRole("article", { name: words.profileContent }),
+    ).toHaveTextContent("Existing personal profile");
+    expect(screen.queryByText(words.machineTranslated)).toBeNull();
+    expect(await startEditing()).toHaveValue(current.markdown);
+    expect(screen.queryByText(words.translationReference)).toBeNull();
+  });
+
+  it.each([
+    ["pending", words.translatingProfile],
+    ["unavailable", words.translationUnavailable],
+  ] as const)(
+    "keeps the original while translation is %s",
+    async (status, text) => {
+      await openProfile({ ...translated, status, profile: undefined });
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(
+        await screen.findByText("Existing personal profile"),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: words.showOriginal }),
+      ).toBeNull();
+    },
+  );
+
+  it("keeps a draft bound to its starting revision if polling finds a newer Profile", async () => {
+    const { runtime, queryClient } = await openProfile(translated);
+    const save = vi
+      .spyOn(runtime.client, "replacePersonalProfile")
+      .mockResolvedValue(current);
+    const input = await startEditing();
+    const markdown = current.markdown + " updated";
+    fireEvent.change(input, { target: { value: markdown } });
+    vi.mocked(runtime.client.getPersonalProfile).mockResolvedValue({
+      current: { ...current, id: "revision-2", markdown: "Newer profile" },
+      translation: { ...translated, revision_id: "revision-2" },
+      history: [],
+      has_more: false,
+    });
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: personalProfileQueryKey(current.tenant_id),
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(words.translationReference)).toBeNull(),
+    );
+    expect(input).toHaveValue(markdown);
+    fireEvent.click(screen.getByRole("button", { name: zhCN.common.save }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(current.tenant_id, {
+        base_revision_id: current.id,
+        markdown,
+      }),
+    );
+  });
+
+  it("keeps unsaved edits while a language switch loads the translation", async () => {
+    const { runtime } = await setup(undefined, undefined, {}, { current });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit profile" }),
+    );
+    const input = await screen.findByRole("textbox", {
+      name: "Profile Markdown",
+    });
+    const draft = current.markdown + " in progress";
+    fireEvent.change(input, { target: { value: draft } });
+    const response = deferred<TeamHubPersonalProfile>();
+    vi.mocked(runtime.client.getPersonalProfile).mockReturnValue(
+      response.promise,
+    );
+    await act(() => setLanguage("zh-CN"));
+    expect(
+      screen.getByRole("textbox", { name: words.profileMarkdown }),
+    ).toHaveValue(draft);
+    response.resolve({
+      current,
+      translation: translated,
+      history: [],
+      has_more: false,
+    });
+    expect(await screen.findByText("Translated overview")).toBeVisible();
+    expect(
+      screen.getByRole("textbox", { name: words.profileMarkdown }),
+    ).toHaveValue(draft);
+  });
+
+  it.each(["language switch", "poll"])(
+    "preserves the draft and its base after a failed %s",
+    async (trigger) => {
+      const { runtime, queryClient } = await openProfile(translated);
+      const save = vi
+        .spyOn(runtime.client, "replacePersonalProfile")
+        .mockResolvedValue(current);
+      const input = await startEditing();
+      const markdown = current.markdown + " in progress";
+      fireEvent.change(input, { target: { value: markdown } });
+      vi.mocked(runtime.client.getPersonalProfile).mockRejectedValue(
+        new Error("Fetch failed"),
+      );
+      const switching = trigger === "language switch";
+      await act(async () => {
+        if (switching) await setLanguage("en");
+        else
+          await queryClient.invalidateQueries({
+            queryKey: personalProfileQueryKey(current.tenant_id),
+          });
+      });
+      expect(await screen.findByText("Fetch failed")).toBeVisible();
+      expect(
+        screen.getByRole("textbox", {
+          name: switching ? "Profile Markdown" : words.profileMarkdown,
+        }),
+      ).toHaveValue(markdown);
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: switching ? "Save" : zhCN.common.save,
+        }),
+      );
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(current.tenant_id, {
+          base_revision_id: current.id,
+          markdown,
+        }),
+      );
+    },
+  );
+
+  it("never uses a previous Tenant's Profile while the next one loads", async () => {
+    const { runtime, router, queryClient } = await openProfile(translated);
+    const input = await startEditing();
+    fireEvent.change(input, { target: { value: "Private draft" } });
+    const response = deferred<TeamHubPersonalProfile>();
+    vi.mocked(runtime.client.getPersonalProfile).mockReturnValue(
+      response.promise,
+    );
+    queryClient.setQueryData(accountProfileQueryKey("other"), {
+      name: "Other",
+    });
+    await act(() => router.navigate("/t/other/library/wiki?edit=1"));
+    expect(await screen.findByText(words.loadingProfile)).toBeVisible();
+    expect(
+      screen.queryByRole("textbox", { name: words.profileMarkdown }),
+    ).toBeNull();
+    expect(screen.queryByText("Translated overview")).toBeNull();
+    response.resolve({
+      current: { ...current, tenant_id: "other", markdown: "Other profile" },
+      history: [],
+      has_more: false,
+    });
+    expect(
+      await screen.findByRole("textbox", { name: words.profileMarkdown }),
+    ).toHaveValue("Other profile");
+  });
+});
+
 describe("Wiki directory", () => {
   it("opens Wiki on the Profile tab and switches to the Wiki tab", async () => {
     await setup();

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   useProfileSources,
   WikiProfileSourcesRow,
@@ -19,10 +20,11 @@ import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import type {
   TeamHubPersonalProfileDocument,
   TeamHubPersonalProfileModule,
+  TeamHubPersonalProfileRevision,
 } from "@/features/teamhub/teamhub-types";
 import { commonMessages } from "@/i18n/common.messages";
 import type { Translate } from "@/i18n/language";
-import { useT } from "@/i18n/use-translation";
+import { useTranslation } from "@/i18n/use-translation";
 import { WikiProfileIntro } from "./wiki-get-started";
 import {
   useAnotherMeActorId,
@@ -188,9 +190,22 @@ function ProfileTimeline({ groups }: { groups: TimelineGroup[] }) {
 export function WikiProfilePage() {
   const { tenantId = "" } = useParams();
   const { client } = useTeamHubRuntime();
-  const t = useT();
+  const { language, t } = useTranslation();
   const sourcePicker = useProfileSources(client);
-  const profile = useQuery(personalProfileQueryOptions(client, tenantId));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showOriginal, setShowOriginal] = useState(false);
+  const editing = searchParams.get("edit") === "1";
+  const profile = useQuery(
+    personalProfileQueryOptions(client, tenantId, language),
+  );
+  const current = profile.data?.current;
+  const [editBase, setEditBase] = useState<TeamHubPersonalProfileRevision>();
+  const base = editing
+    ? editBase?.tenant_id === tenantId
+      ? editBase
+      : current
+    : undefined;
+  if (editBase !== base) setEditBase(base);
   const account = useQuery(accountProfileQueryOptions(client, tenantId));
   // The Actor ID seeds the initials tint, so this avatar matches the rail's.
   const actorId = useQuery(
@@ -198,8 +213,6 @@ export function WikiProfilePage() {
   ).data?.actors.find((actor) => actor.tenant_id === tenantId)?.id;
   const anotherMe = useAnotherMeActorId(tenantId);
   const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const editing = searchParams.get("edit") === "1";
   const setEditing = (next: boolean) =>
     setSearchParams(next ? { edit: "1" } : {});
   const save = useMutation({
@@ -216,7 +229,7 @@ export function WikiProfilePage() {
     save.error instanceof TeamHubError && save.error.status === 409
       ? t(m.profileChanged)
       : (save.error?.message ?? null);
-  if (profile.isPending || account.isPending)
+  if ((!base && profile.isPending) || account.isPending)
     return (
       <p
         className="flex items-center gap-2 text-sm text-app-muted"
@@ -226,10 +239,11 @@ export function WikiProfilePage() {
         {t(m.loadingProfile)}
       </p>
     );
-  if (profile.error || account.error)
+  const loadError = profile.error ?? account.error;
+  if ((!base && loadError) || !account.data)
     return (
       <div role="alert">
-        <p>{profile.error?.message ?? account.error?.message}</p>
+        <p>{loadError?.message}</p>
         <Button
           tone="secondary"
           onClick={() => {
@@ -241,10 +255,46 @@ export function WikiProfilePage() {
         </Button>
       </div>
     );
-  const current = profile.data.current;
-  const building = Boolean(profile.data.building_since);
+  const building = Boolean(profile.data?.building_since);
   const person = account.data;
-  const parts = current ? profileArticleParts(current.profile, t) : [];
+  const translation =
+    language !== "en" &&
+    current &&
+    profile.data?.translation?.language === language &&
+    profile.data.translation.revision_id === current.id
+      ? profile.data.translation
+      : undefined;
+  const translatedDocument =
+    translation?.status === "ready" ? translation.profile : undefined;
+  const displayedDocument =
+    translatedDocument && (editing || !showOriginal)
+      ? translatedDocument
+      : current?.profile;
+  const parts = displayedDocument
+    ? profileArticleParts(displayedDocument, t)
+    : [];
+  const article = parts.length ? (
+    <div
+      aria-label={t(m.profileContent)}
+      className="wiki-profile-article"
+      data-editable="false"
+      role="article"
+    >
+      {parts.map((part) =>
+        part.kind === "timeline" ? (
+          <ProfileTimeline groups={part.groups} key={part.key} />
+        ) : (
+          <ReadOnlyBlockNoteDocument
+            ariaLabel={t(m.profileSection)}
+            key={part.key}
+            markdown={part.markdown}
+            presentation="knowledge"
+            documentTitle={t(m.profileTab)}
+          />
+        ),
+      )}
+    </div>
+  ) : null;
   // The infobox title already names the person.
   const details = [
     { key: "organization", label: m.organization, value: person.organization },
@@ -296,40 +346,48 @@ export function WikiProfilePage() {
               text={t(m.updatingProfile)}
             />
           ) : null}
-          {current && editing ? (
+          {base ? (
             <WikiProfileEditor
-              error={saveError}
-              markdown={current.markdown}
+              key={tenantId}
+              error={saveError ?? loadError?.message}
+              revision={base}
+              reference={
+                translatedDocument && base.id === current?.id ? article : null
+              }
               onCancel={() => {
                 save.reset();
                 setEditing(false);
               }}
-              onSave={(markdown) =>
-                save.mutate({ base_revision_id: current.id, markdown })
-              }
+              onSave={save.mutate}
               pending={save.isPending}
             />
-          ) : parts.length ? (
-            <div
-              aria-label={t(m.profileContent)}
-              className="wiki-profile-article"
-              data-editable="false"
-              role="article"
-            >
-              {parts.map((part) =>
-                part.kind === "timeline" ? (
-                  <ProfileTimeline groups={part.groups} key={part.key} />
-                ) : (
-                  <ReadOnlyBlockNoteDocument
-                    ariaLabel={t(m.profileSection)}
-                    key={part.key}
-                    markdown={part.markdown}
-                    presentation="knowledge"
-                    documentTitle={t(m.profileTab)}
-                  />
-                ),
-              )}
-            </div>
+          ) : article ? (
+            <>
+              {translation ? (
+                <div className="wiki-profile-translation-bar" role="status">
+                  {translatedDocument ? (
+                    <>
+                      {!showOriginal && <span>{t(m.machineTranslated)}</span>}
+                      <button
+                        className="wiki-profile-translation-toggle"
+                        onClick={() => setShowOriginal(!showOriginal)}
+                        type="button"
+                      >
+                        {t(showOriginal ? m.showTranslation : m.showOriginal)}
+                      </button>
+                    </>
+                  ) : translation.status === "pending" ? (
+                    <>
+                      <Spinner size={14} />
+                      <span>{t(m.translatingProfile)}</span>
+                    </>
+                  ) : (
+                    <span>{t(m.translationUnavailable)}</span>
+                  )}
+                </div>
+              ) : null}
+              {article}
+            </>
           ) : building ? (
             <WikiWorkingCenter
               actorId={anotherMe}

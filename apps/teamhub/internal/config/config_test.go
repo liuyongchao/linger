@@ -10,6 +10,7 @@ import (
 )
 
 var teamhubEnvironment = []string{
+	"TEAMHUB_PERSONAL_PROFILE_TRANSLATION",
 	"TEAMHUB_PERMISSION_REVIEW",
 	"TEAMHUB_MOBILE_LAN_ADDRESS",
 	"TEAMHUB_MOBILE_RELAY_URL",
@@ -250,6 +251,26 @@ func TestLoadComposioBaseURLPointsAtACompatibleOrigin(t *testing.T) {
 		c.ExternalApps.ComposioBaseURL = "ftp://composio.selfhosted.example"
 	}); err == nil || !strings.Contains(err.Error(), "TEAMHUB_COMPOSIO_BASE_URL must be an absolute http or https URL") {
 		t.Fatalf("expected an invalid edit to be refused, got %v", err)
+	}
+}
+
+func TestLoadPersonalProfileTranslation(t *testing.T) {
+	clearTeamHubEnvironment(t)
+	t.Setenv("TEAMHUB_DATABASE_URL", "postgres://environment.example/teamhub")
+	const key = "TEAMHUB_PERSONAL_PROFILE_TRANSLATION"
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{"", false}, {"true", true}, {"false", false}} {
+		t.Setenv(key, tc.value)
+		cfg, err := Load()
+		if err != nil || cfg.PersonalProfileTranslation != tc.want {
+			t.Fatalf("%s=%q enabled=%v err=%v", key, tc.value, cfg.PersonalProfileTranslation, err)
+		}
+	}
+	t.Setenv(key, "maybe")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+		t.Fatalf("invalid translation setting returned %v", err)
 	}
 }
 

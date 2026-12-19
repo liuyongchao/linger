@@ -1,6 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FormFeedback } from "@/components/ui/form-feedback";
+import type {
+  TeamHubPersonalProfileReplaceInput,
+  TeamHubPersonalProfileRevision,
+} from "@/features/teamhub/teamhub-types";
 import { commonMessages } from "@/i18n/common.messages";
 import { RichMessage, useT } from "@/i18n/use-translation";
 
@@ -10,59 +14,74 @@ import { wikiMessages as m } from "./wiki.messages";
  * Profile's sections, so the layout hint names what the headings mean. */
 export function WikiProfileEditor({
   error,
-  markdown,
+  revision,
+  reference,
   onCancel,
   onSave,
   pending,
 }: {
   error?: string | null;
-  markdown: string;
+  revision: Pick<TeamHubPersonalProfileRevision, "id" | "markdown">;
+  reference?: ReactNode;
   onCancel: () => void;
-  onSave: (markdown: string) => void;
+  onSave: (input: TeamHubPersonalProfileReplaceInput) => void;
   pending: boolean;
 }) {
-  const [draft, setDraft] = useState(markdown);
+  const [draft, setDraft] = useState(revision.markdown);
   const t = useT();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    onSave(draft);
+    onSave({ base_revision_id: revision.id, markdown: draft });
   };
   return (
-    <form
-      aria-label={t(m.editProfileForm)}
-      className="wiki-profile-edit"
-      onSubmit={submit}
-    >
-      <p className="wiki-profile-edit-hint">
-        <RichMessage
-          message={m.editHint}
-          tags={{ code: (text) => <code>{text}</code> }}
+    <div className={reference ? "wiki-profile-edit-split" : undefined}>
+      <form
+        aria-label={t(m.editProfileForm)}
+        className="wiki-profile-edit"
+        onSubmit={submit}
+      >
+        <p className="wiki-profile-edit-hint">
+          <RichMessage
+            message={m.editHint}
+            tags={{ code: (text) => <code>{text}</code> }}
+          />
+        </p>
+        <textarea
+          aria-label={t(m.profileMarkdown)}
+          className="wiki-profile-edit-markdown ui-field-control"
+          disabled={pending}
+          onChange={(event) => setDraft(event.target.value)}
+          spellCheck
+          value={draft}
         />
-      </p>
-      <textarea
-        aria-label={t(m.profileMarkdown)}
-        className="wiki-profile-edit-markdown ui-field-control"
-        disabled={pending}
-        onChange={(event) => setDraft(event.target.value)}
-        spellCheck
-        value={draft}
-      />
-      <div className="wiki-profile-edit-actions">
-        {error ? <FormFeedback tone="danger">{error}</FormFeedback> : null}
-        <div className="wiki-profile-edit-buttons">
-          <Button disabled={pending} onClick={onCancel}>
-            {t(commonMessages.cancel)}
-          </Button>
-          <Button
-            disabled={draft === markdown}
-            loading={pending}
-            tone="primary"
-            type="submit"
-          >
-            {t(commonMessages.save)}
-          </Button>
+        <div className="wiki-profile-edit-actions">
+          {error ? <FormFeedback tone="danger">{error}</FormFeedback> : null}
+          <div className="wiki-profile-edit-buttons">
+            <Button disabled={pending} onClick={onCancel}>
+              {t(commonMessages.cancel)}
+            </Button>
+            <Button
+              disabled={draft === revision.markdown}
+              loading={pending}
+              tone="primary"
+              type="submit"
+            >
+              {t(commonMessages.save)}
+            </Button>
+          </div>
         </div>
-      </div>
-    </form>
+      </form>
+      {reference ? (
+        <aside
+          aria-label={t(m.translationReference)}
+          className="wiki-profile-translation-reference"
+        >
+          <p className="wiki-profile-translation-reference-heading">
+            {t(m.translationReference)}
+          </p>
+          {reference}
+        </aside>
+      ) : null}
+    </div>
   );
 }

@@ -10,7 +10,7 @@ function renderEditor(error?: string) {
   render(
     <WikiProfileEditor
       error={error}
-      markdown={markdown}
+      revision={{ id: "revision", markdown }}
       onCancel={onCancel}
       onSave={onSave}
       pending={false}
@@ -29,7 +29,10 @@ describe("WikiProfileEditor", () => {
     const edited = markdown.replace("research", "research and hiring");
     fireEvent.change(text, { target: { value: edited } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(onSave).toHaveBeenCalledWith(edited);
+    expect(onSave).toHaveBeenCalledWith({
+      base_revision_id: "revision",
+      markdown: edited,
+    });
   });
 
   it("cancels and shows the save error", () => {

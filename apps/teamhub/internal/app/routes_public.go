@@ -233,7 +233,7 @@ func (a *App) publicRoutes() []contractRoute {
 		route(http.MethodGet, "/v0/tenants/:tenantId/messages/search", httpapi.SearchTenantMessagesParams{}, session, a.searchTenantMessages),
 		route(http.MethodGet, "/v0/tenants/:tenantId/personal-insights", nil, session, a.listPersonalInsights),
 		route(http.MethodDelete, "/v0/tenants/:tenantId/personal-insights/:personalInsightId", nil, session, a.deletePersonalInsight),
-		route(http.MethodGet, "/v0/tenants/:tenantId/personal-profile", nil, session, a.getPersonalProfile),
+		route(http.MethodGet, "/v0/tenants/:tenantId/personal-profile", httpapi.GetPersonalProfileParams{}, session, a.getPersonalProfile),
 		route(http.MethodPost, "/v0/tenants/:tenantId/personal-profile/revisions", nil, session, a.replacePersonalProfile),
 		route(http.MethodGet, "/v0/tenants/:tenantId/personal-profile-generations", nil, session, a.listPersonalProfileGenerations),
 		route(http.MethodPost, "/v0/tenants/:tenantId/personal-profile-generations", nil, session, a.createPersonalProfileGeneration),

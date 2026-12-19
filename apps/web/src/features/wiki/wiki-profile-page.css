@@ -380,3 +380,57 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.wiki-profile-translation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: var(--app-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.wiki-profile-translation-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--app-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.wiki-profile-translation-toggle:hover {
+  opacity: 0.8;
+}
+
+.wiki-profile-edit-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+@media (min-width: 64rem) {
+  .wiki-profile-edit-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.wiki-profile-translation-reference {
+  padding: 14px 16px;
+  border: 1px solid hsl(var(--town-border));
+  border-radius: var(--app-card-radius);
+  background: var(--app-surface);
+}
+
+.wiki-profile-translation-reference-heading {
+  margin: 0 0 8px;
+  color: var(--app-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}

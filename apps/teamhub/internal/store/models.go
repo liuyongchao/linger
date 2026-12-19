@@ -1360,6 +1360,15 @@ type PersonalProfileCurrent struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type PersonalProfileFieldTranslation struct {
+	TenantID       string             `json:"tenant_id"`
+	OwnerActorID   string             `json:"owner_actor_id"`
+	Language       string             `json:"language"`
+	SourceSha256   string             `json:"source_sha256"`
+	TranslatedText string             `json:"translated_text"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type PersonalProfileGeneration struct {
 	ID                    string             `json:"id"`
 	TenantID              string             `json:"tenant_id"`
@@ -1390,6 +1399,16 @@ type PersonalProfileRevision struct {
 	SourceProfileGenerationID pgtype.Text        `json:"source_profile_generation_id"`
 	SourceApps                []string           `json:"source_apps"`
 	Profile                   []byte             `json:"profile"`
+}
+
+type PersonalProfileTranslationLanguage struct {
+	TenantID       string             `json:"tenant_id"`
+	OwnerActorID   string             `json:"owner_actor_id"`
+	Language       string             `json:"language"`
+	Status         string             `json:"status"`
+	LastRevisionID string             `json:"last_revision_id"`
+	LastErrorCode  string             `json:"last_error_code"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
 type PersonalWiki struct {
