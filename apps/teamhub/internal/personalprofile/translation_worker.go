@@ -16,6 +16,9 @@ const (
 	translationKind        = "personal_profile.translate"
 	translationMaxAttempts = 2
 	translationTimeout     = 5 * time.Minute
+	// translationRetryCooldown is how long a failed translation of the same
+	// Revision stays unavailable before a read queues it again.
+	translationRetryCooldown = 10 * time.Minute
 )
 
 // TranslationArgs asks the background worker to translate any uncached fields
@@ -170,11 +173,20 @@ func (s *Service) resolveProfileTranslation(ctx context.Context, current *Revisi
 	}
 	defer tx.Rollback(ctx)
 	var existingStatus, lastRevisionID string
-	err = tx.QueryRow(ctx, `SELECT status, last_revision_id FROM personal_profile_translation_languages WHERE tenant_id=$1 AND owner_actor_id=$2 AND language=$3 FOR UPDATE`, current.TenantID, current.OwnerActorID, language).Scan(&existingStatus, &lastRevisionID)
+	var coolingDown bool
+	err = tx.QueryRow(ctx, `
+		SELECT status, last_revision_id, updated_at > now() - make_interval(secs => $4)
+		FROM personal_profile_translation_languages
+		WHERE tenant_id=$1 AND owner_actor_id=$2 AND language=$3 FOR UPDATE`,
+		current.TenantID, current.OwnerActorID, language, translationRetryCooldown.Seconds()).Scan(&existingStatus, &lastRevisionID, &coolingDown)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ProfileTranslation{}, err
 	}
-	if existingStatus == string(TranslationStatusUnavailable) && lastRevisionID == current.ID {
+	// A failed translation is usually transient (rate limits, an offline
+	// Computer), so it only stays unavailable for a cool-down before a later
+	// read queues it again. The cool-down keeps page polling from retrying
+	// into the same limit.
+	if existingStatus == string(TranslationStatusUnavailable) && lastRevisionID == current.ID && coolingDown {
 		return ProfileTranslation{
 			Language:   language,
 			Status:     TranslationStatusUnavailable,
