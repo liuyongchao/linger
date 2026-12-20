@@ -194,6 +194,16 @@ components:
         retry_after_seconds:
           type: integer
           minimum: 0
+        max_file_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Maximum bytes in the rejected message file.
+        max_total_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Maximum combined upload bytes for the rejected message.
     AgentApiErrorEnvelope:
       type: object
       description: Standard failure envelope for every TeamHub Agent API operation.

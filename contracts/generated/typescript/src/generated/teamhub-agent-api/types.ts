@@ -1417,6 +1417,7 @@ export interface components {
         filename: string;
         representation_format: string;
         media_type: string;
+        /** Format: int64 */
         size_bytes: number;
         sha256: string;
       }[];
@@ -1525,7 +1526,7 @@ export interface components {
     AgentMessageCommitMultipart: {
       /** @description Strict AgentMessageCommitMetadata JSON, at most 5 MiB, sent before file parts. Uploads identify immutable file parts by upload_id; file part filename is that ID. Local filesystem paths and binary/base64 data do not belong in metadata. Like every Agent command, it carries no execution fields: the CLI names its Local Run in the X-TeamHub-Run-Id header, which TeamHub records on the Message only for a running Run of the same Tenant and Agent whose status shows in the target's collaboration Room. */
       metadata: string;
-      /** @description Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined. */
+      /** @description Repeated opaque upload_id file parts. The default limit is 50 MiB per file and 512 MiB combined. With TEAMHUB_LARGE_MESSAGE_FILES enabled, an original file can be up to 1 GiB and all file parts together can be up to 1 GiB. Count each part once, excluding multipart framing. Folder, native import and fragment limits still apply. */
       file?: string[];
     };
     AgentMessageCommitResponse: {
@@ -1541,6 +1542,146 @@ export interface components {
       resources: components["schemas"]["AgentMessageResource"][];
       duplicate_request: boolean;
       reason?: string;
+    };
+    /**
+     * @description Stable machine-readable failure classification.
+     * @enum {string}
+     */
+    AgentApiErrorCode:
+      | "invalid_request"
+      | "invalid_input"
+      | "artifact_reference_invalid"
+      | "team_md_document_invalid"
+      | "unauthenticated"
+      | "forbidden"
+      | "not_found"
+      | "conflict"
+      | "version_conflict"
+      | "artifact_path_conflict"
+      | "artifact_version_conflict"
+      | "agent_credential_invalid"
+      | "operation_forbidden"
+      | "agent_limit_reached"
+      | "context_identity_invalid"
+      | "agent_configuration_updating"
+      | "idempotency_conflict"
+      | "duplicate_message"
+      | "profile_revision_conflict"
+      | "profile_document_invalid"
+      | "profile_module_empty"
+      | "payload_too_large"
+      | "task_finish_conflict"
+      | "task_limit_reached"
+      | "connection_not_found"
+      | "connection_not_active"
+      | "app_not_connected"
+      | "provider_key_required"
+      | "search_key_requested"
+      | "search_quota_exhausted"
+      | "login_site_requested"
+      | "local_search_disabled"
+      | "tool_not_found"
+      | "invalid_tool_arguments"
+      | "provider_auth_failed"
+      | "provider_rate_limited"
+      | "rate_limited"
+      | "provider_unavailable"
+      | "tool_execution_failed"
+      | "incomplete_response"
+      | "dependency_unavailable"
+      | "internal_error";
+    /** @description One model-safe validation issue. */
+    AgentApiErrorIssue: {
+      path: string;
+      code: string;
+      message: string;
+    };
+    /**
+     * @description Local anonymous headless browser search engine identifier.
+     * @enum {string}
+     */
+    WebLocalSearchEngine:
+      | "google"
+      | "bing"
+      | "baidu"
+      | "brave_web"
+      | "sogou"
+      | "yahoo"
+      | "yandex";
+    /**
+     * @description Built-in keyless free search source run locally in parallel.
+     * @enum {string}
+     */
+    WebFreeSearchSource: "duckduckgo" | "you";
+    WebLocalSearchConfig: {
+      /** @description Whether local and built-in free search fallback is enabled for this Human. */
+      enabled: boolean;
+      /** @description Selected local browser engines (at least 1). */
+      sources: components["schemas"]["WebLocalSearchEngine"][];
+      /** @description Built-in keyless free sources run concurrently with local browser engines. */
+      free_sources: components["schemas"]["WebFreeSearchSource"][];
+      /** @description Default total merged results returned per search (1-20). */
+      limit: number;
+      /** @description All local browser search engines supported by the product. */
+      available_engines: components["schemas"]["WebLocalSearchEngine"][];
+      /** @description All built-in keyless parallel free search sources supported by the product. */
+      available_free_sources: components["schemas"]["WebFreeSearchSource"][];
+      /** @description Maximum number of local browser engines allowed at once. */
+      max_engines: number;
+    };
+    /** @description Machine-readable facts a failure carries for the CLI to act on. A search_key_requested failure names the card it posted and the backend it shows; a quota or rate limit names the backend and the other backends ready now. */
+    AgentApiErrorDetails: {
+      backend?: string;
+      /** @description Registrable domain (eTLD+1) named by a login_site_requested authorization card. */
+      site_domain?: string;
+      /**
+       * @description requested when the command named the backend the card shows; suggested when it named none and TeamHub picked one.
+       * @enum {string}
+       */
+      origin?: "requested" | "suggested";
+      /** @enum {string} */
+      reason?: "missing" | "rejected" | "free_limit";
+      room_id?: string;
+      message_id?: string;
+      /** @description Identifier of the earlier visible Message in the same Run that matched a rejected duplicate_message send. */
+      existing_message_id?: string;
+      interaction_id?: string;
+      ready_backends?: string[];
+      /** @description Requested Skill names outside the calling Agent's effective set. */
+      unknown_skills?: string[];
+      /** @description Effective Skill names the calling Agent can delegate. */
+      available_skills?: string[];
+      /** @description Ordered next actions the Agent or CLI may take after this failure. */
+      next?: ("browser_search" | "provider_open" | "browser_open")[];
+      /** @description True when TeamHub posted a non-blocking search_key tip card for this failure so the Agent does not ask for a key in prose. */
+      tip_posted?: boolean;
+      local_search?: components["schemas"]["WebLocalSearchConfig"];
+      retry_after_seconds?: number;
+      /**
+       * Format: int64
+       * @description Maximum bytes in the rejected message file.
+       */
+      max_file_bytes?: number;
+      /**
+       * Format: int64
+       * @description Maximum combined upload bytes for the rejected message.
+       */
+      max_total_bytes?: number;
+    };
+    /** @description Safe error detail returned by the TeamHub Agent API. */
+    AgentApiError: {
+      code: components["schemas"]["AgentApiErrorCode"];
+      /** @description Human-readable failure summary containing no credential material. */
+      message: string;
+      /** @description Correlation identifier safe to include in logs and support reports. */
+      request_id: string;
+      /** @description Safe field-level validation issues, when the failure has actionable paths. */
+      issues?: components["schemas"]["AgentApiErrorIssue"][];
+      details?: components["schemas"]["AgentApiErrorDetails"];
+    };
+    /** @description Standard failure envelope for every TeamHub Agent API operation. */
+    AgentApiErrorEnvelope: {
+      error: components["schemas"]["AgentApiError"];
     };
     AgentMessageReadRequest: {
       inbox_id?: string;
@@ -1806,136 +1947,6 @@ export interface components {
       scope?: "originals" | "summaries";
       /** @description Result page of the same search; a result with nextPage has more on that page. */
       page?: number;
-    };
-    /**
-     * @description Stable machine-readable failure classification.
-     * @enum {string}
-     */
-    AgentApiErrorCode:
-      | "invalid_request"
-      | "invalid_input"
-      | "artifact_reference_invalid"
-      | "team_md_document_invalid"
-      | "unauthenticated"
-      | "forbidden"
-      | "not_found"
-      | "conflict"
-      | "version_conflict"
-      | "artifact_path_conflict"
-      | "artifact_version_conflict"
-      | "agent_credential_invalid"
-      | "operation_forbidden"
-      | "agent_limit_reached"
-      | "context_identity_invalid"
-      | "agent_configuration_updating"
-      | "idempotency_conflict"
-      | "duplicate_message"
-      | "profile_revision_conflict"
-      | "profile_document_invalid"
-      | "profile_module_empty"
-      | "payload_too_large"
-      | "task_finish_conflict"
-      | "task_limit_reached"
-      | "connection_not_found"
-      | "connection_not_active"
-      | "app_not_connected"
-      | "provider_key_required"
-      | "search_key_requested"
-      | "search_quota_exhausted"
-      | "login_site_requested"
-      | "local_search_disabled"
-      | "tool_not_found"
-      | "invalid_tool_arguments"
-      | "provider_auth_failed"
-      | "provider_rate_limited"
-      | "rate_limited"
-      | "provider_unavailable"
-      | "tool_execution_failed"
-      | "incomplete_response"
-      | "dependency_unavailable"
-      | "internal_error";
-    /** @description One model-safe validation issue. */
-    AgentApiErrorIssue: {
-      path: string;
-      code: string;
-      message: string;
-    };
-    /**
-     * @description Local anonymous headless browser search engine identifier.
-     * @enum {string}
-     */
-    WebLocalSearchEngine:
-      | "google"
-      | "bing"
-      | "baidu"
-      | "brave_web"
-      | "sogou"
-      | "yahoo"
-      | "yandex";
-    /**
-     * @description Built-in keyless free search source run locally in parallel.
-     * @enum {string}
-     */
-    WebFreeSearchSource: "duckduckgo" | "you";
-    WebLocalSearchConfig: {
-      /** @description Whether local and built-in free search fallback is enabled for this Human. */
-      enabled: boolean;
-      /** @description Selected local browser engines (at least 1). */
-      sources: components["schemas"]["WebLocalSearchEngine"][];
-      /** @description Built-in keyless free sources run concurrently with local browser engines. */
-      free_sources: components["schemas"]["WebFreeSearchSource"][];
-      /** @description Default total merged results returned per search (1-20). */
-      limit: number;
-      /** @description All local browser search engines supported by the product. */
-      available_engines: components["schemas"]["WebLocalSearchEngine"][];
-      /** @description All built-in keyless parallel free search sources supported by the product. */
-      available_free_sources: components["schemas"]["WebFreeSearchSource"][];
-      /** @description Maximum number of local browser engines allowed at once. */
-      max_engines: number;
-    };
-    /** @description Machine-readable facts a failure carries for the CLI to act on. A search_key_requested failure names the card it posted and the backend it shows; a quota or rate limit names the backend and the other backends ready now. */
-    AgentApiErrorDetails: {
-      backend?: string;
-      /** @description Registrable domain (eTLD+1) named by a login_site_requested authorization card. */
-      site_domain?: string;
-      /**
-       * @description requested when the command named the backend the card shows; suggested when it named none and TeamHub picked one.
-       * @enum {string}
-       */
-      origin?: "requested" | "suggested";
-      /** @enum {string} */
-      reason?: "missing" | "rejected" | "free_limit";
-      room_id?: string;
-      message_id?: string;
-      /** @description Identifier of the earlier visible Message in the same Run that matched a rejected duplicate_message send. */
-      existing_message_id?: string;
-      interaction_id?: string;
-      ready_backends?: string[];
-      /** @description Requested Skill names outside the calling Agent's effective set. */
-      unknown_skills?: string[];
-      /** @description Effective Skill names the calling Agent can delegate. */
-      available_skills?: string[];
-      /** @description Ordered next actions the Agent or CLI may take after this failure. */
-      next?: ("browser_search" | "provider_open" | "browser_open")[];
-      /** @description True when TeamHub posted a non-blocking search_key tip card for this failure so the Agent does not ask for a key in prose. */
-      tip_posted?: boolean;
-      local_search?: components["schemas"]["WebLocalSearchConfig"];
-      retry_after_seconds?: number;
-    };
-    /** @description Safe error detail returned by the TeamHub Agent API. */
-    AgentApiError: {
-      code: components["schemas"]["AgentApiErrorCode"];
-      /** @description Human-readable failure summary containing no credential material. */
-      message: string;
-      /** @description Correlation identifier safe to include in logs and support reports. */
-      request_id: string;
-      /** @description Safe field-level validation issues, when the failure has actionable paths. */
-      issues?: components["schemas"]["AgentApiErrorIssue"][];
-      details?: components["schemas"]["AgentApiErrorDetails"];
-    };
-    /** @description Standard failure envelope for every TeamHub Agent API operation. */
-    AgentApiErrorEnvelope: {
-      error: components["schemas"]["AgentApiError"];
     };
     /** @description The domain receipt. Knowledge keeps the original evidence schema. */
     AgentCapabilityResult: {
@@ -3248,6 +3259,15 @@ export interface components {
     };
   };
   responses: {
+    /** @description The request payload exceeds the operation limit. */
+    PayloadTooLarge: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/json": components["schemas"]["AgentApiErrorEnvelope"];
+      };
+    };
     /** @description The TeamHub Agent API operation could not be completed. */
     InternalError: {
       headers: {
@@ -3295,15 +3315,6 @@ export interface components {
     };
     /** @description The request conflicts with current state or an earlier request. */
     Conflict: {
-      headers: {
-        [name: string]: unknown;
-      };
-      content: {
-        "application/json": components["schemas"]["AgentApiErrorEnvelope"];
-      };
-    };
-    /** @description The request payload exceeds the operation limit. */
-    PayloadTooLarge: {
       headers: {
         [name: string]: unknown;
       };
@@ -3517,6 +3528,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      413: components["responses"]["PayloadTooLarge"];
+      /** @description Insufficient space to store the message attachments. */
+      507: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiErrorEnvelope"];
+        };
       };
     };
   };

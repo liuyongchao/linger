@@ -18,7 +18,12 @@ schemas:
       file:
         type: array
         items: { type: string, format: binary }
-        description: Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined.
+        description: >-
+          Repeated opaque upload_id file parts. The default limit is 50 MiB per
+          file and 512 MiB combined. With TEAMHUB_LARGE_MESSAGE_FILES enabled,
+          an original file can be up to 1 GiB and all file parts together can
+          be up to 1 GiB. Count each part once, excluding multipart framing.
+          Folder, native import and fragment limits still apply.
   AgentMessageCommitMetadata:
     type: object
     additionalProperties: false
@@ -73,7 +78,8 @@ schemas:
             representation_format:
               { type: string, minLength: 1, maxLength: 120 }
             media_type: { type: string, minLength: 1, maxLength: 255 }
-            size_bytes: { type: integer, minimum: 0, maximum: 52428800 }
+            size_bytes:
+              { type: integer, format: int64, minimum: 0, maximum: 1073741824 }
             sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
   AgentMessagePreparedSegment:
     type: object

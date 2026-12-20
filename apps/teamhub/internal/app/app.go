@@ -120,6 +120,7 @@ type App struct {
 	writeFencePollInterval    time.Duration
 	riverClient               *river.Client[pgx.Tx]
 	artifacts                 artifactstore.ObjectStore
+	messageUploads            artifactstore.MessageUploads
 	documentPreviews          *document.PreviewService
 	documentRuntime           *roomdocument.HTTPRuntime
 	documentTextNormalizer    documenttext.Normalizer

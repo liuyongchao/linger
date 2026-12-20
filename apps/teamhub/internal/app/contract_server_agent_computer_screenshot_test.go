@@ -40,6 +40,10 @@ type stubScreenshotSender struct {
 	err    error
 }
 
+func (s *stubScreenshotSender) CheckUploadTarget(context.Context, agentauth.Authorization, string) error {
+	return nil
+}
+
 func (s *stubScreenshotSender) Send(context.Context, string, agentsendmessage.Input) (agentsendmessage.Result, error) {
 	return agentsendmessage.Result{}, nil
 }

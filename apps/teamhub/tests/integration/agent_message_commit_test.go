@@ -15,8 +15,41 @@ import (
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentauth"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentsendmessage"
 	artifactstore "github.com/simplexai-labs/linger/apps/teamhub/internal/artifact"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/config"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/document"
 )
+
+func TestAgentLargeMessagePublishesOneOriginal(t *testing.T) {
+	allowParallelIntegrationTest(t)
+	env, alice, issued, roomID := newAgentCLIIdentity(t, withConfig(func(cfg *config.Config) {
+		cfg.LargeMessageFiles = true
+		cfg.ArtifactMaxBytes = 50 << 20
+		cfg.CaptureMaxBytes = 50 << 20
+	}))
+	upload := agentCommitUpload{ID: "upload_0", Filename: "recording.mp4", Format: "mp4", MediaType: "video/mp4", Content: make([]byte, 50<<20+1)}
+	upload.Content[len(upload.Content)-1] = 42
+	metadata := agentTextMessage("room:"+roomID, "large-original", "Recording")
+	metadata["segments"] = []map[string]any{{"type": "document", "upload_id": upload.ID}}
+	status, body := commitAgentMessage(t, env, issued.AccessToken, "room", roomID, metadata, upload)
+	if status != http.StatusOK {
+		t.Fatalf("send original: %d %s", status, body)
+	}
+	var receipt struct {
+		MessageID string                      `json:"message_id"`
+		Resources []agentsendmessage.Resource `json:"resources"`
+	}
+	decode(t, body, &receipt)
+	if receipt.MessageID == "" || len(receipt.Resources) != 1 || receipt.Resources[0].Name != upload.Filename {
+		t.Fatalf("unexpected receipt: %s", body)
+	}
+	url := env.server.URL + "/v0/document-versions/" + receipt.Resources[0].VersionID + "/content"
+	status, headers, data := artifactContentRequest(t, alice, url, http.MethodGet, map[string]string{"Range": "bytes=-1"})
+	size := len(upload.Content)
+	wantRange := fmt.Sprintf("bytes %d-%d/%d", size-1, size-1, size)
+	if status != http.StatusPartialContent || headers.Get("Content-Range") != wantRange || !bytes.Equal(data, upload.Content[size-1:]) {
+		t.Fatalf("download last byte: %d %v (%d bytes)", status, headers, len(data))
+	}
+}
 
 func verifyAtomicAgentMessageCommit(t *testing.T, env *testEnv, token, roomID string) {
 	verifyAtomicAgentMessageThread(t, env, token, roomID)

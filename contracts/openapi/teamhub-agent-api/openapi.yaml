@@ -43,6 +43,14 @@ paths:
         "403": { description: Operation is not permitted }
         "409":
           { description: Operation input conflicts with an earlier request }
+        "413":
+          $ref: "../components/agent-api-errors.yaml#/components/responses/PayloadTooLarge"
+        "507":
+          description: Insufficient space to store the message attachments.
+          content:
+            application/json:
+              schema:
+                $ref: "../components/agent-api-errors.yaml#/components/schemas/AgentApiErrorEnvelope"
   /api/agent/v1/messages/read:
     $ref: "../paths/agent-message-history.yaml#/read"
   /api/agent/v1/messages/search:

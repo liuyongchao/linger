@@ -10,6 +10,7 @@ import (
 )
 
 var teamhubEnvironment = []string{
+	"TEAMHUB_LARGE_MESSAGE_FILES",
 	"TEAMHUB_PERMISSION_REVIEW",
 	"TEAMHUB_MOBILE_LAN_ADDRESS",
 	"TEAMHUB_MOBILE_RELAY_URL",
@@ -524,6 +525,22 @@ func TestTrustedProxyConfiguration(t *testing.T) {
 	t.Setenv("TEAMHUB_TRUSTED_PROXIES", "not-a-cidr")
 	if _, err := Load(); err == nil {
 		t.Fatal("invalid trusted proxy accepted")
+	}
+}
+
+func TestLargeMessageFilesConfiguration(t *testing.T) {
+	clearTeamHubEnvironment(t)
+	t.Setenv("TEAMHUB_DATABASE_URL", "postgres://fixture.example/teamhub")
+	for _, value := range []string{"", "false", "true"} {
+		t.Setenv("TEAMHUB_LARGE_MESSAGE_FILES", value)
+		cfg, err := Load()
+		if err != nil || cfg.LargeMessageFiles != (value == "true") || cfg.ArtifactMaxBytes != 50<<20 {
+			t.Fatalf("flag %q: enabled=%v artifact limit=%d err=%v", value, cfg.LargeMessageFiles, cfg.ArtifactMaxBytes, err)
+		}
+	}
+	t.Setenv("TEAMHUB_LARGE_MESSAGE_FILES", "yes")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid large message files flag accepted")
 	}
 }
 

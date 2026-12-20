@@ -115,27 +115,22 @@ func normalizeAtomicInput(input Input) (normalizedInput, error) {
 		return normalizedInput{}, ErrInvalid
 	}
 	uploads := map[string]PreparedUpload{}
-	var total int64
 	for _, u := range input.Atomic.Uploads {
-		if !uploadIDPattern.MatchString(u.UploadID) || u.Filename == "" || len(u.Filename) > 255 || path.Base(u.Filename) != u.Filename || strings.ContainsAny(u.Filename, "\\\x00") || u.RepresentationFormat == "" || len(u.RepresentationFormat) > 120 || u.MediaType == "" || len(u.MediaType) > 255 || u.SizeBytes < 0 || u.SizeBytes > 50<<20 || !digestPattern.MatchString(u.SHA256) {
+		if !uploadIDPattern.MatchString(u.UploadID) || u.Filename == "" || len(u.Filename) > 255 || path.Base(u.Filename) != u.Filename || strings.ContainsAny(u.Filename, "\\\x00") || u.RepresentationFormat == "" || len(u.RepresentationFormat) > 120 || u.MediaType == "" || len(u.MediaType) > 255 || u.SizeBytes < 0 || !digestPattern.MatchString(u.SHA256) {
 			return normalizedInput{}, ErrInvalid
 		}
 		if _, ok := uploads[u.UploadID]; ok {
 			return normalizedInput{}, ErrInvalid
 		}
 		uploads[u.UploadID] = u
-		total += u.SizeBytes
 	}
-	if total > 512<<20 {
-		return normalizedInput{}, ErrInvalid
-	}
-	used := map[string]bool{}
+	requiresProcessing := make(map[string]bool, len(uploads))
 	segments := make([]messagecreation.Segment, 0, len(input.Atomic.Segments))
-	fragmentBytes := 0
-	use := func(uploadID string) bool {
+	var fragmentBytes int64
+	recordUse := func(uploadID string, processed bool) bool {
 		_, ok := uploads[uploadID]
 		if ok {
-			used[uploadID] = true
+			requiresProcessing[uploadID] = requiresProcessing[uploadID] || processed
 		}
 		return ok
 	}
@@ -175,7 +170,7 @@ func normalizeAtomicInput(input Input) (normalizedInput, error) {
 					seen[e.RelativePath] = true
 					if e.Kind == "file" {
 						files++
-						if !use(e.UploadID) {
+						if !recordUse(e.UploadID, true) {
 							return normalizedInput{}, ErrInvalid
 						}
 					} else if e.Kind != "directory" || e.UploadID != "" {
@@ -189,7 +184,8 @@ func normalizeAtomicInput(input Input) (normalizedInput, error) {
 				allowed["upload_id"] = true
 				allowed["mode"] = true
 				required = []string{"upload_id"}
-				if !use(s.UploadID) || s.Mode != "" && s.Mode != "file" && s.Mode != "document" || s.Mode == "document" && uploads[s.UploadID].RepresentationFormat != "markdown" {
+				upload := uploads[s.UploadID]
+				if !recordUse(s.UploadID, s.nativeMarkdown(upload)) || s.Mode != "" && s.Mode != "file" && s.Mode != "document" || s.Mode == "document" && upload.RepresentationFormat != "markdown" {
 					return normalizedInput{}, ErrInvalid
 				}
 			} else {
@@ -214,12 +210,15 @@ func normalizeAtomicInput(input Input) (normalizedInput, error) {
 				return normalizedInput{}, ErrInvalid
 			}
 			if s.UploadID != "" {
-				if !use(s.UploadID) {
+				if !recordUse(s.UploadID, true) {
 					return normalizedInput{}, ErrInvalid
 				}
-				fragmentBytes += int(uploads[s.UploadID].SizeBytes)
+				if uploads[s.UploadID].SizeBytes > maxFragmentBytes {
+					return normalizedInput{}, &UploadLimitError{Limit: maxFragmentBytes, Total: true}
+				}
+				fragmentBytes += uploads[s.UploadID].SizeBytes
 			} else {
-				fragmentBytes += len(s.Content)
+				fragmentBytes += int64(len(s.Content))
 				if !utf8.ValidString(s.Content) || strings.TrimSpace(s.Content) == "" {
 					return normalizedInput{}, ErrInvalid
 				}
@@ -253,8 +252,14 @@ func normalizeAtomicInput(input Input) (normalizedInput, error) {
 			}
 		}
 	}
-	if len(used) != len(uploads) || fragmentBytes > 2<<20 {
+	if len(requiresProcessing) != len(uploads) {
 		return normalizedInput{}, ErrInvalid
+	}
+	if fragmentBytes > maxFragmentBytes {
+		return normalizedInput{}, &UploadLimitError{Limit: maxFragmentBytes, Total: true}
+	}
+	if err := input.UploadPolicy.validate(input.Atomic.Uploads, requiresProcessing); err != nil {
+		return normalizedInput{}, err
 	}
 	plain := input
 	plain.Atomic = nil
@@ -335,7 +340,7 @@ func fingerprintAtomicInput(input Input) messagecreation.VisibleMessageFingerpri
 					label = upload.Filename
 				}
 				kind := messagecreation.ResourceKindUploadFile
-				if prepared.Mode != "file" && upload.RepresentationFormat == "markdown" {
+				if prepared.nativeMarkdown(upload) {
 					kind = messagecreation.ResourceKindUploadNative
 				}
 				resources = append(resources, messagecreation.ResourceFingerprint{
@@ -463,7 +468,7 @@ func (s *Service) prepareAtomic(ctx context.Context, tx pgx.Tx, authorization ag
 		upload := uploads[prepared.UploadID]
 		html := ""
 		newResource := prepared.UploadID != ""
-		native := prepared.Type == "document" && prepared.Mode != "file" && (upload.RepresentationFormat == "markdown")
+		native := prepared.nativeMarkdown(upload)
 		if prepared.Type == "fragment" {
 			html = prepared.Content
 			if prepared.UploadID != "" {
@@ -471,9 +476,9 @@ func (s *Service) prepareAtomic(ctx context.Context, tx pgx.Tx, authorization ag
 				if err != nil {
 					return messagecreation.Content{}, nil, nil, err
 				}
-				data, readErr := io.ReadAll(io.LimitReader(reader, 2<<20+1))
+				data, readErr := io.ReadAll(io.LimitReader(reader, maxFragmentBytes+1))
 				_ = reader.Close()
-				if readErr != nil || len(data) > 2<<20 || !utf8.Valid(data) {
+				if readErr != nil || len(data) > maxFragmentBytes || !utf8.Valid(data) {
 					return messagecreation.Content{}, nil, nil, ErrInvalid
 				}
 				html = string(data)

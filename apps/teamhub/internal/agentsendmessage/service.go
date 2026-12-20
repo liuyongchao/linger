@@ -45,6 +45,7 @@ var (
 
 type Input struct {
 	Atomic          *AtomicInput
+	UploadPolicy    UploadPolicy
 	SourceInboxIDs  []string
 	InvocationID    string
 	InboxID         string
@@ -407,6 +408,26 @@ func hasDuplicateStrings(values []string) bool {
 		seen[value] = struct{}{}
 	}
 	return false
+}
+
+// CheckUploadTarget checks the destination before staging large files. Send
+// repeats authorization in the transaction after the transfer.
+func (s *Service) CheckUploadTarget(ctx context.Context, auth agentauth.Authorization, inboxID string) error {
+	target, err := parseInbox(inboxID)
+	if err != nil {
+		return err
+	}
+	if target.kind == "thread" {
+		if s == nil || s.pool == nil {
+			return ErrUnavailable
+		}
+		_, err := resolveTarget(ctx, store.New(s.pool), auth, target)
+		return err
+	}
+	if !agentauth.AllowsRoomTarget(auth, target.id) {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func resolveTarget(

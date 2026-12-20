@@ -19,6 +19,7 @@ const (
 )
 
 type agentSendMessageService interface {
+	CheckUploadTarget(context.Context, agentauth.Authorization, string) error
 	Send(context.Context, string, agentsendmessage.Input) (agentsendmessage.Result, error)
 	CreateTeamMd(context.Context, string, agentsendmessage.CreateTeamMdInput) (agentsendmessage.TeamMdResult, error)
 	PostComputerScreenshot(context.Context, string, agentsendmessage.ComputerScreenshotInput) (agentsendmessage.ComputerScreenshotResult, error)

@@ -67,6 +67,7 @@ type Config struct {
 	CORSAllowedOrigins          []string
 	ArtifactStorageRoot         string
 	ArtifactMaxBytes            int64
+	LargeMessageFiles           bool
 	DocumentPreviewPublicOrigin string
 	// SigningKey signs the short-lived capabilities TeamHub hands to browsers:
 	// Document preview URLs and message attachment upload credentials.
@@ -261,6 +262,13 @@ type MigrationConfig struct {
 func Load(edits ...func(*Config)) (Config, error) {
 	cfg := Default()
 	applyEnvironment(&cfg)
+	switch strings.TrimSpace(os.Getenv("TEAMHUB_LARGE_MESSAGE_FILES")) {
+	case "", "false":
+	case "true":
+		cfg.LargeMessageFiles = true
+	default:
+		return Config{}, errors.New("TEAMHUB_LARGE_MESSAGE_FILES must be true or false")
+	}
 	if err := applyPermissionReview(&cfg); err != nil {
 		return Config{}, err
 	}

@@ -1843,7 +1843,13 @@ type AgentApiErrorDetails struct {
 	ExistingMessageId *string               `json:"existing_message_id,omitempty"`
 	InteractionId     *string               `json:"interaction_id,omitempty"`
 	LocalSearch       *WebLocalSearchConfig `json:"local_search,omitempty"`
-	MessageId         *string               `json:"message_id,omitempty"`
+
+	// MaxFileBytes Maximum bytes in the rejected message file.
+	MaxFileBytes *int64 `json:"max_file_bytes,omitempty"`
+
+	// MaxTotalBytes Maximum combined upload bytes for the rejected message.
+	MaxTotalBytes *int64  `json:"max_total_bytes,omitempty"`
+	MessageId     *string `json:"message_id,omitempty"`
 
 	// Next Ordered next actions the Agent or CLI may take after this failure.
 	Next *[]AgentApiErrorDetailsNext `json:"next,omitempty"`
@@ -2494,7 +2500,7 @@ type AgentListRoutinesResponse struct {
 
 // AgentMessageCommitMultipart defines model for AgentMessageCommitMultipart.
 type AgentMessageCommitMultipart struct {
-	// File Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined.
+	// File Repeated opaque upload_id file parts. The default limit is 50 MiB per file and 512 MiB combined. With TEAMHUB_LARGE_MESSAGE_FILES enabled, an original file can be up to 1 GiB and all file parts together can be up to 1 GiB. Count each part once, excluding multipart framing. Folder, native import and fragment limits still apply.
 	File *[]openapi_types.File `json:"file,omitempty"`
 
 	// Metadata Strict AgentMessageCommitMetadata JSON, at most 5 MiB, sent before file parts. Uploads identify immutable file parts by upload_id; file part filename is that ID. Local filesystem paths and binary/base64 data do not belong in metadata. Like every Agent command, it carries no execution fields: the CLI names its Local Run in the X-TeamHub-Run-Id header, which TeamHub records on the Message only for a running Run of the same Tenant and Agent whose status shows in the target's collaboration Room.
