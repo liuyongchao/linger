@@ -126,6 +126,91 @@ describe("MessageFileAttachment", () => {
     ).toBeVisible();
   });
 
+  it.each([1024 ** 3, undefined])(
+    "saves a large inline video with size hint %s through the browser at its current Version",
+    async (sizeBytes) => {
+      const f = await fixture();
+      const cancel = vi.fn();
+      f.runtime.server.on(
+        "GET",
+        "/v0/documents/{documentId}/downloads",
+        () =>
+          new Response(new ReadableStream({ cancel }), {
+            headers: { "Content-Length": String(1024 ** 3) },
+          }),
+      );
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+      render(
+        f.element({
+          filename: "field:recording.mp4",
+          mediaType: "video/mp4",
+          sizeBytes,
+          versionId: "stale-version",
+        }),
+      );
+      const video = screen.getByLabelText("field:recording.mp4");
+      await waitFor(() =>
+        expect(video).toHaveAttribute(
+          "src",
+          expect.stringContaining("/stale-version/content"),
+        ),
+      );
+      expect(video).toHaveAttribute("preload", "metadata");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download field:recording.mp4" }),
+      );
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect(click.mock.contexts[0]).toMatchObject({
+        download: "field-recording.mp4",
+        href: `${location.origin}/v0/document-versions/${f.versionId}/content`,
+      });
+      expect(f.createUrl).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(sizeBytes === undefined ? 1 : 0);
+      expect(screen.queryByText("Downloaded")).toBeNull();
+    },
+  );
+
+  it.each(["export revoked", "cross-origin URL"])(
+    "refuses a large save with %s",
+    async (reason) => {
+      const f = await fixture();
+      const dispose = vi.fn();
+      if (reason === "export revoked") {
+        f.document.capabilities.export = false;
+      } else {
+        vi.spyOn(
+          f.runtime.client,
+          "getDocumentVersionContentLocation",
+        ).mockResolvedValue({
+          url: "https://other.example.test/file",
+          dispose,
+        });
+      }
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+      render(
+        f.element({
+          filename: "report.zip",
+          mediaType: "application/zip",
+          sizeBytes: 100 * 1024 * 1024 + 1,
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download report.zip" }),
+      );
+      expect(
+        await screen.findByRole("button", {
+          name: "Retry downloading report.zip",
+        }),
+      ).toBeVisible();
+      expect(click).not.toHaveBeenCalled();
+      if (reason === "cross-origin URL") expect(dispose).toHaveBeenCalledOnce();
+    },
+  );
+
   it("shows preparing and determinate progress, and cancels cleanly", async () => {
     const f = await fixture();
     let capturedOnProgress:

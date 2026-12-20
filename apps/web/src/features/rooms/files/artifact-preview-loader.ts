@@ -1,7 +1,13 @@
 /* oxlint-disable react-doctor/no-create-object-url-without-revoke -- Every loaded preview carries a required dispose callback; both dialog and inline consumers invoke it for late responses and effect cleanup. */
 import type { TeamHubClient } from "@/features/teamhub/teamhub-client";
 import { teamHubData } from "@/features/teamhub/teamhub-api";
+import {
+  ArtifactDownloadTooLarge,
+  MAXIMUM_ARTIFACT_DOWNLOAD_BYTES,
+} from "@/features/teamhub/teamhub-artifact-download";
 import type {
+  TeamHubArtifactContentLocation,
+  TeamHubArtifactDownloadOptions,
   TeamHubArtifactDownloadProgress,
   TeamHubDocumentVersion,
 } from "@/features/teamhub/teamhub-types";
@@ -22,6 +28,7 @@ import { verifyArtifactDownloadIntegrity } from "./artifact-download-integrity";
 
 import { prepareOfficePreview } from "./office-preview-preparation";
 import { filePreviewErrorMessages } from "./file-preview-errors.messages";
+import { filePreviewMessages } from "./file-preview.messages";
 
 export interface LoadedArtifactPreview {
   blob?: Blob;
@@ -34,6 +41,54 @@ export interface LoadedArtifactPreview {
   sourceSizeBytes?: number;
   textContent?: string;
   version: TeamHubDocumentVersion;
+}
+
+export type ArtifactDownloadSource = Blob | TeamHubArtifactContentLocation;
+
+async function exportableDocument(
+  client: TeamHubClient,
+  documentId: string,
+  signal?: AbortSignal,
+) {
+  const document = await teamHubData(
+    client.api.GET("/v0/documents/{documentId}", {
+      params: { path: { documentId } },
+      signal,
+    }),
+  );
+  signal?.throwIfAborted();
+  if (
+    document.id !== documentId ||
+    document.status !== "active" ||
+    !document.capabilities.export
+  ) {
+    throw new Error(translate(filePreviewMessages.downloadFailed));
+  }
+  return document;
+}
+
+export async function downloadLatestFile(
+  client: TeamHubClient,
+  documentId: string,
+  sizeBytes: number | undefined,
+  options: TeamHubArtifactDownloadOptions,
+): Promise<ArtifactDownloadSource> {
+  const tryBufferedFirst =
+    sizeBytes === undefined || sizeBytes <= MAXIMUM_ARTIFACT_DOWNLOAD_BYTES;
+  if (tryBufferedFirst) {
+    try {
+      return (await client.downloadLatestDocument(documentId, options)).blob;
+    } catch (error) {
+      if (!(error instanceof ArtifactDownloadTooLarge)) throw error;
+    }
+  }
+
+  const document = await exportableDocument(client, documentId, options.signal);
+  if (document.draft_capability !== "none" || !document.current_version) {
+    if (tryBufferedFirst) throw new ArtifactDownloadTooLarge();
+    return (await client.downloadLatestDocument(documentId, options)).blob;
+  }
+  return client.getDocumentVersionContentLocation(document.current_version.id);
 }
 
 export async function downloadArtifactPreview({
@@ -50,6 +105,10 @@ export async function downloadArtifactPreview({
   if (preview.blob && preview.blob.size === preview.version.size_bytes) {
     return preview.blob;
   }
+  if (preview.version.size_bytes > MAXIMUM_ARTIFACT_DOWNLOAD_BYTES) {
+    await exportableDocument(client, preview.version.document_id, signal);
+    return client.getDocumentVersionContentLocation(preview.version.id);
+  }
 
   return (
     await verifyArtifactDownloadIntegrity(
@@ -63,13 +122,37 @@ export async function downloadArtifactPreview({
   ).blob;
 }
 
-export function triggerArtifactDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
+export function triggerArtifactDownload(
+  source: ArtifactDownloadSource,
+  filename: string,
+) {
   const anchor = document.createElement("a");
-  anchor.href = url;
   anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  if ("url" in source) {
+    try {
+      const url = new URL(source.url);
+      if (
+        url.origin !== window.location.origin ||
+        (url.protocol !== "https:" && url.protocol !== "http:") ||
+        url.username ||
+        url.password
+      ) {
+        throw new Error(translate(filePreviewMessages.downloadFailed));
+      }
+      anchor.href = url.href;
+      anchor.click();
+    } finally {
+      source.dispose();
+    }
+    return;
+  }
+  const url = URL.createObjectURL(source);
+  anchor.href = url;
+  try {
+    anchor.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }
 
 /**

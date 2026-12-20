@@ -17,6 +17,8 @@ import {
   type FileDownloadState,
 } from "./use-file-download";
 
+const LEGACY_DESKTOP_FILE_LIMIT = 512 * 1024 * 1024;
+
 export type DesktopArtifactFileErrorCode =
   | "INVALID_REQUEST"
   | "NOT_AVAILABLE"
@@ -54,6 +56,7 @@ export interface DesktopDownloadArtifactFileRequest extends DesktopArtifactFileR
 }
 
 export interface DesktopArtifactFilesApi {
+  readonly supportsLargeDownloads?: boolean;
   openWithDefaultApp(
     request: DesktopArtifactFileRequest,
   ): Promise<DesktopArtifactFileActionResult>;
@@ -196,12 +199,14 @@ export function useDesktopArtifactFileActions({
   documentId,
   filename,
   mediaType,
+  sizeBytes,
   versionId,
 }: {
   disabled?: boolean;
   documentId?: string;
   filename: string;
   mediaType?: string;
+  sizeBytes?: number;
   versionId?: string;
 }): DesktopArtifactFileActions | undefined {
   const t = useT();
@@ -673,7 +678,13 @@ export function useDesktopArtifactFileActions({
     [targetKey],
   );
 
-  if (!api || !documentId || disabled) {
+  if (
+    !api ||
+    !documentId ||
+    disabled ||
+    (!api.supportsLargeDownloads &&
+      (sizeBytes === undefined || sizeBytes > LEGACY_DESKTOP_FILE_LIMIT))
+  ) {
     return undefined;
   }
 

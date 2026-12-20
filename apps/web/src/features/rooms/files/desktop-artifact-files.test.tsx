@@ -26,6 +26,7 @@ function stubDesktopArtifactFiles(
   platform: "darwin" | "win32" | "linux" = "darwin",
 ) {
   const api: DesktopArtifactFilesApi = {
+    supportsLargeDownloads: true,
     openWithDefaultApp: vi.fn(async () => ({
       ok: true as const,
       path: "/tmp/cache/report.xlsx",
@@ -91,6 +92,53 @@ describe("desktop output file actions", () => {
     fireEvent.contextMenu(card);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "saves a 1 GiB inline video with native large file support set to %s",
+    async (supportsLargeDownloads) => {
+      const api = stubDesktopArtifactFiles({ supportsLargeDownloads });
+      const runtime = createDocumentTestRuntime();
+      const doc = await seedRoomUpload(runtime, "large", {
+        file: new File(["mp4"], "large.mp4", { type: "video/mp4" }),
+        representationFormat: "mp4",
+      });
+      const click = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+      render(
+        <TeamHubRuntimeProvider runtime={runtime}>
+          <MessageFileAttachment
+            documentId={doc.id}
+            filename="large.mp4"
+            mediaType="video/mp4"
+            versionId={doc.current_version!.id}
+            onOpen={vi.fn()}
+            sizeBytes={1024 ** 3}
+          />
+        </TeamHubRuntimeProvider>,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Download large.mp4" }),
+      );
+      if (supportsLargeDownloads) {
+        expect(
+          await screen.findByRole("button", {
+            name: "Download large.mp4 again",
+          }),
+        ).toBeVisible();
+        expect(api.downloadFile).toHaveBeenCalledWith({
+          documentId: doc.id,
+          filename: "large.mp4",
+          mediaType: "video/mp4",
+        });
+        expect(click).not.toHaveBeenCalled();
+        return;
+      }
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect(api.downloadFile).not.toHaveBeenCalled();
+      expect(api.openWithDefaultApp).not.toHaveBeenCalled();
+    },
+  );
 
   it("replaces Download in-place with Show in Finder on single-file cards and supports right-click copy", async () => {
     let resolveOpen!: (

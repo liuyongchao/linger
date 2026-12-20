@@ -17,6 +17,16 @@ export const MAXIMUM_ARTIFACT_DOWNLOAD_BYTES =
   maximumArtifactDownloadMebibytes * 1024 * 1024;
 const defaultDownloadTimeoutMs = 2 * 60 * 1_000;
 
+export class ArtifactDownloadTooLarge extends Error {
+  constructor() {
+    super(
+      translate(fileTransferMessages.downloadTooLarge, {
+        mebibytes: maximumArtifactDownloadMebibytes,
+      }),
+    );
+  }
+}
+
 export function downloadTeamHubArtifactContent({
   fetchRequest,
   onAuthenticationRequired,
@@ -287,12 +297,7 @@ export async function readBoundedArtifactContent(
 
       receivedBytes += chunk.value.byteLength;
       if (receivedBytes > MAXIMUM_ARTIFACT_DOWNLOAD_BYTES) {
-        await reader.cancel();
-        throw new Error(
-          translate(fileTransferMessages.downloadTooLarge, {
-            mebibytes: maximumArtifactDownloadMebibytes,
-          }),
-        );
+        throw new ArtifactDownloadTooLarge();
       }
       if (
         expectedSizeBytes !== undefined &&
@@ -336,11 +341,7 @@ function validateExpectedSize(expectedSizeBytes: number | undefined) {
     throw new Error(translate(fileTransferMessages.noVersionSize));
   }
   if (expectedSizeBytes > MAXIMUM_ARTIFACT_DOWNLOAD_BYTES) {
-    throw new Error(
-      translate(fileTransferMessages.downloadTooLarge, {
-        mebibytes: maximumArtifactDownloadMebibytes,
-      }),
-    );
+    throw new ArtifactDownloadTooLarge();
   }
 }
 
@@ -360,11 +361,7 @@ function validateArtifactRangeOptions(
     throw new Error(translate(fileTransferMessages.noRangeMetadata));
   }
   if (options.endInclusive - start + 1 > MAXIMUM_ARTIFACT_DOWNLOAD_BYTES) {
-    throw new Error(
-      translate(fileTransferMessages.downloadTooLarge, {
-        mebibytes: maximumArtifactDownloadMebibytes,
-      }),
-    );
+    throw new ArtifactDownloadTooLarge();
   }
 }
 
@@ -405,11 +402,7 @@ function validateContentLength(
     !Number.isSafeInteger(contentLength) ||
     contentLength > MAXIMUM_ARTIFACT_DOWNLOAD_BYTES
   ) {
-    throw new Error(
-      translate(fileTransferMessages.downloadTooLarge, {
-        mebibytes: maximumArtifactDownloadMebibytes,
-      }),
-    );
+    throw new ArtifactDownloadTooLarge();
   }
   if (expectedSizeBytes !== undefined && contentLength !== expectedSizeBytes) {
     throwVersionSizeMismatch();

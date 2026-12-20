@@ -168,6 +168,7 @@ const api: LingerDesktopApi = {
       ipcRenderer.invoke(IPC.artifactFoldersRevealZip, request),
   },
   artifactFiles: {
+    supportsLargeDownloads: true,
     openWithDefaultApp: (request) =>
       ipcRenderer.invoke(IPC.artifactFilesOpenDefault, request),
     downloadFile: (request) =>

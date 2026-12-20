@@ -264,6 +264,30 @@ describe("ArtifactPreviewSurface trust boundary", () => {
     expect(downloadLatest).not.toHaveBeenCalled();
   });
 
+  it("saves a large historical Version without downloading the current one", async () => {
+    const { node, runtime } = await previewFixture("zip");
+    const versionId = node.current_version!.id;
+    const version = await readDocumentVersion(runtime.client, versionId);
+    runtime.server.on(
+      "GET",
+      "/v0/document-versions/{documentVersionId}",
+      () => ({
+        ...version,
+        size_bytes: 1024 ** 3,
+      }),
+    );
+    node.current_version = { ...node.current_version!, id: "newer-version" };
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    render(previewElement(runtime, node, vi.fn(), versionId));
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(click.mock.contexts[0]).toMatchObject({
+      href: `${location.origin}/v0/document-versions/${versionId}/content`,
+    });
+  });
+
   it("clears a failed download after a successful retry", async () => {
     const { node, runtime } = await previewFixture("zip");
     const downloadLatestDocument = runtime.client.downloadLatestDocument.bind(

@@ -503,6 +503,7 @@ export interface LingerDesktopApi {
   // executable scripts/installers), downloads them to the user's Downloads
   // folder, and reveals downloaded files in Finder / Explorer.
   readonly artifactFiles?: {
+    readonly supportsLargeDownloads?: boolean;
     openWithDefaultApp(
       request: ArtifactFileRequest,
     ): Promise<ArtifactFileActionResult>;

@@ -143,27 +143,30 @@ export async function writeBoundedResponseToFile(
   response: Response,
   destPath: string,
   maxBytes: number,
+  onProgress?: () => void,
 ): Promise<void> {
-  const contentLength = Number(response.headers.get("content-length") ?? "");
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+  const header = response.headers.get("content-length");
+  const contentLength = header === null ? undefined : Number(header);
+  if (contentLength !== undefined && contentLength > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
     throw new Error("ARCHIVE_TOO_LARGE");
   }
   if (!response.body) {
-    const buf = new Uint8Array(await response.arrayBuffer());
-    if (buf.byteLength > maxBytes) throw new Error("ARCHIVE_TOO_LARGE");
-    await fs.writeFile(destPath, buf, { mode: 0o600 });
+    if (contentLength !== undefined && contentLength !== 0)
+      throw new Error("Incomplete download");
+    await fs.writeFile(destPath, "", { mode: 0o600 });
     return;
   }
-  const handle = await fs.open(destPath, "w", 0o600);
   const reader = response.body.getReader();
+  let handle: fs.FileHandle | undefined;
   let total = 0;
   try {
+    handle = await fs.open(destPath, "w", 0o600);
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
         throw new Error("ARCHIVE_TOO_LARGE");
       }
       let written = 0;
@@ -175,9 +178,24 @@ export async function writeBoundedResponseToFile(
         );
         written += result.bytesWritten;
       }
+      if (written > 0) onProgress?.();
     }
+    const encoding = response.headers
+      .get("content-encoding")
+      ?.trim()
+      .toLowerCase();
+    if (
+      contentLength !== undefined &&
+      (!encoding || encoding === "identity") &&
+      total !== contentLength
+    ) {
+      throw new Error("Incomplete download");
+    }
+  } catch (error) {
+    await reader.cancel(error).catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
-    await handle.close();
+    await handle?.close();
   }
 }

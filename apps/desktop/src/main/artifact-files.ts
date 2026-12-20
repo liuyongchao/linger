@@ -27,7 +27,7 @@ import {
 export { isBlockedExecutableFile };
 
 const ARTIFACT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const MAX_ARTIFACT_FILE_BYTES = 512 * 1024 * 1024;
+const MAX_ARTIFACT_FILE_BYTES = 1024 ** 3;
 const DEFAULT_FETCH_TIMEOUT_MS = 120_000;
 const MAX_ACCEPTED_RETRIES = 5;
 const COMPLETE_MARKER = ".complete.json";
@@ -584,15 +584,17 @@ export class ArtifactFiles implements ArtifactFilesHost {
     try {
       for (let attempt = 0; attempt <= MAX_ACCEPTED_RETRIES; attempt += 1) {
         const response = await this.#fetchFile(url, controller.signal);
-        if (response.status === 202 && attempt < MAX_ACCEPTED_RETRIES) {
+        if (response.status === 202) {
           await response.body?.cancel();
+          if (attempt === MAX_ACCEPTED_RETRIES) break;
           await sleep(retryDelayMs(response, attempt), controller.signal);
           continue;
         }
-        if (response.status === 404) {
-          return { ok: false, code: "NOT_FOUND" };
-        }
-        if (!response.ok) {
+        if (response.status !== 200) {
+          await response.body?.cancel();
+          if (response.status === 404) {
+            return { ok: false, code: "NOT_FOUND" };
+          }
           return {
             ok: false,
             code: "DOWNLOAD_FAILED",
@@ -627,7 +629,9 @@ export class ArtifactFiles implements ArtifactFilesHost {
           response,
           destPath,
           MAX_ARTIFACT_FILE_BYTES,
+          () => timer.refresh(),
         );
+        controller.signal.throwIfAborted();
         return {
           ok: true,
           ...(responseContentType ? { contentType: responseContentType } : {}),

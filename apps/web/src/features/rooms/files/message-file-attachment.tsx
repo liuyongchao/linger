@@ -12,7 +12,11 @@ import {
 } from "@/features/teamhub/teamhub-runtime";
 import { useT } from "@/i18n/use-translation";
 
-import { loadArtifactPreview } from "./artifact-preview-loader";
+import {
+  downloadLatestFile,
+  loadArtifactPreview,
+} from "./artifact-preview-loader";
+import { artifactPreviewMaxFileBytes } from "./artifact-preview-limits";
 import {
   chatImageSize,
   localMessageImage,
@@ -93,24 +97,18 @@ export function MessageFileAttachment({
     canOpen && documentId && versionId && renderer === "image"
       ? { documentId, versionId }
       : undefined;
-  // Target the latest document (matching Web's downloadLatestDocument below)
-  // so updated documents never download stale pinned versions on Desktop.
   const desktopActions = useDesktopArtifactFileActions({
     disabled: !canOpen,
     documentId: activeDocumentId,
     filename: resolvedFilename,
     mediaType,
+    sizeBytes,
   });
   const download = useFileDownload({
     download:
       activeDocumentId && client && (!desktopActions || Boolean(image))
-        ? async ({ onProgress, signal }) =>
-            (
-              await client.downloadLatestDocument(activeDocumentId, {
-                onProgress,
-                signal,
-              })
-            ).blob
+        ? (options) =>
+            downloadLatestFile(client, activeDocumentId, sizeBytes, options)
         : undefined,
     filename: resolvedFilename,
     resetKey: activeDocumentId,
@@ -123,6 +121,10 @@ export function MessageFileAttachment({
       "video/",
     )
       ? versionId
+      : undefined;
+  const saveVideo =
+    sizeBytes === undefined || sizeBytes > artifactPreviewMaxFileBytes
+      ? (desktopActions?.downloadFile ?? download.start)
       : undefined;
   const icon = (
     <FileTypeIcon
@@ -166,6 +168,18 @@ export function MessageFileAttachment({
         />
       ) : video ? (
         <MessageVideo
+          downloadAction={
+            saveVideo ? (
+              <FileDownloadActionButton
+                compact
+                filename={filename}
+                onCancel={download.cancel}
+                onDownload={saveVideo}
+                state={desktopActions?.downloadState ?? download.state}
+                tone="subtle"
+              />
+            ) : null
+          }
           fallback={item}
           filename={filename}
           key={video}
@@ -190,10 +204,12 @@ export function MessageFileAttachment({
  * content URL, so only its metadata loads before someone plays it.
  */
 function MessageVideo({
+  downloadAction,
   fallback,
   filename,
   versionId,
 }: {
+  downloadAction: ReactNode;
   fallback: ReactNode;
   filename: string;
   versionId: string;
@@ -226,7 +242,7 @@ function MessageVideo({
 
   if (failed) return fallback;
   return (
-    <div className="w-fit max-w-[28rem] overflow-hidden rounded-xl bg-black">
+    <div className="relative w-fit max-w-[28rem] overflow-hidden rounded-xl bg-black">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- user-provided media has no caption track to reference */}
       <video
         aria-label={filename}
@@ -237,6 +253,11 @@ function MessageVideo({
         preload="metadata"
         src={url}
       />
+      {downloadAction ? (
+        <div className="absolute top-2 right-2 opacity-0 transition-opacity focus-within:opacity-100 group-hover/file:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100">
+          {downloadAction}
+        </div>
+      ) : null}
     </div>
   );
 }

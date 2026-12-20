@@ -340,6 +340,62 @@ describe("ArtifactFiles", () => {
     expect(res.path).toContain("custom.xyz");
   });
 
+  it.each([1024 ** 3, 1024 ** 3 + 1])(
+    "bounds single files at 1 GiB and removes incomplete downloads (%s bytes)",
+    async (length) => {
+      const root = await makeTempDir("linger-artifact-files-stream-");
+      const downloadsDir = path.join(root, "downloads");
+      const cancel = vi.fn();
+      const host = new ArtifactFiles({
+        cacheRoot: path.join(root, "cache"),
+        downloadsDir,
+        resolveServerUrl: () => "http://127.0.0.1:3000",
+        fetchFile: async () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1]));
+              },
+              cancel,
+              pull(controller) {
+                controller.close();
+              },
+            }),
+            { headers: { "content-length": String(length) } },
+          ),
+        openPath: vi.fn(),
+        showItemInFolder: vi.fn(),
+      });
+
+      await expect(
+        host.downloadFile({ documentId: "doc_large", filename: "data.zip" }),
+      ).resolves.toMatchObject({
+        ok: false,
+        code: length > 1024 ** 3 ? "FILE_TOO_LARGE" : "DOWNLOAD_FAILED",
+      });
+      if (length > 1024 ** 3) expect(cancel).toHaveBeenCalledOnce();
+      expect(await fs.readdir(downloadsDir)).toEqual([]);
+    },
+  );
+
+  it("does not launch partial responses as complete files", async () => {
+    const root = await makeTempDir("linger-artifact-files-partial-");
+    const openPath = vi.fn();
+    const host = new ArtifactFiles({
+      cacheRoot: path.join(root, "cache"),
+      downloadsDir: path.join(root, "downloads"),
+      resolveServerUrl: () => "http://127.0.0.1:3000",
+      fetchFile: async () => new Response("partial", { status: 206 }),
+      openPath,
+      showItemInFolder: vi.fn(),
+    });
+
+    await expect(
+      host.openWithDefaultApp({ documentId: "doc_partial", filename: "a.pdf" }),
+    ).resolves.toMatchObject({ ok: false, code: "DOWNLOAD_FAILED" });
+    expect(openPath).not.toHaveBeenCalled();
+  });
+
   it("rejects traversal IDs cleanly", async () => {
     const root = await makeTempDir("linger-artifact-files-bad-");
     const host = new ArtifactFiles({
