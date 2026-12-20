@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -6,6 +7,7 @@ import {
 } from "@linger/document-files";
 import {
   CONTEXT_FILE_MAX_BYTES,
+  FILE_READ_CHUNK_BYTES,
   ORIGINAL_FILE_MAX_BYTES,
   hashExactHostFile,
   readExactHostFile,
@@ -20,29 +22,6 @@ import { readJson, transferTimeout } from "./http-client.js";
 
 type Json = Record<string, unknown>;
 type FileSource = Awaited<ReturnType<typeof hashExactHostFile>>;
-
-class UploadFile extends File {
-  readonly #source: FileSource;
-  readonly #transfer: ReturnType<typeof transferTimeout>;
-
-  constructor(
-    name: string,
-    source: FileSource,
-    transfer: ReturnType<typeof transferTimeout>,
-  ) {
-    super([], name);
-    this.#source = source;
-    this.#transfer = transfer;
-  }
-
-  override get size() {
-    return this.#source.sizeBytes;
-  }
-
-  override stream() {
-    return this.#source.stream(this.#transfer);
-  }
-}
 
 interface Upload {
   upload_id: string;
@@ -108,7 +87,7 @@ async function prepare(
   operationId: string,
   signal: AbortSignal,
 ) {
-  const files = new Map<string, File | FileSource>();
+  const files = new Map<string, RuntimeFileSnapshot | FileSource>();
   const canonicalCwd = await realpath(context.cwd);
   const inputInbox = String(input.inbox_id);
   const inbox =
@@ -216,12 +195,7 @@ async function prepare(
       size_bytes: snapshot.sizeBytes,
       sha256: snapshot.sha256,
     });
-    files.set(
-      upload_id,
-      "content" in snapshot
-        ? new File([snapshot.content], upload_id)
-        : snapshot,
-    );
+    files.set(upload_id, snapshot);
     return upload_id;
   };
   for (const value of input.message_segments as Json[]) {
@@ -491,6 +465,81 @@ function validateResult(value: unknown, metadata?: Metadata): Json {
   }
   return value;
 }
+
+function messageBody(
+  { metadata, files }: Awaited<ReturnType<typeof prepare>>,
+  headers: Headers,
+  idle: ReturnType<typeof transferTimeout>,
+) {
+  const json = JSON.stringify(metadata);
+  if (!files.size) {
+    const body = new FormData();
+    body.append("metadata", json);
+    return body;
+  }
+  // Node's FormData encoder drains file streams ahead of a slow connection.
+  const boundary = "teamhub-" + randomUUID();
+  const parts: (Buffer | FileSource | RuntimeFileSnapshot)[] = [];
+  let prefix = `--${boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n${json}`;
+  for (const [id, file] of files) {
+    parts.push(
+      Buffer.from(
+        `${prefix}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${id}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      file,
+    );
+    prefix = "";
+  }
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  const length = parts.reduce(
+    (total, part) =>
+      total + (Buffer.isBuffer(part) ? part.length : part.sizeBytes),
+    0,
+  );
+  headers.set("content-type", `multipart/form-data; boundary=${boundary}`);
+  headers.set("content-length", String(length));
+  async function* chunks() {
+    for (const part of parts) {
+      if (Buffer.isBuffer(part)) yield part;
+      else if ("content" in part) {
+        for (
+          let offset = 0;
+          offset < part.content.length;
+          offset += FILE_READ_CHUNK_BYTES
+        ) {
+          yield part.content.subarray(offset, offset + FILE_READ_CHUNK_BYTES);
+        }
+      } else yield* part.chunks();
+    }
+  }
+  let active: ReturnType<typeof chunks> | undefined;
+  // A server can reply before fetch finishes pulling the request body.
+  const stop = () => void active?.return(undefined).catch(() => undefined);
+  idle.signal.addEventListener("abort", stop, { once: true });
+  return () => {
+    idle.signal.throwIfAborted();
+    stop();
+    const reader = chunks();
+    active = reader;
+    return new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          const next = await reader.next();
+          if (next.done) controller.close();
+          else {
+            idle.refresh();
+            controller.enqueue(next.value);
+          }
+        },
+        async cancel() {
+          await reader.return(undefined);
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  };
+}
+
 export async function executeMessageSend(
   input: Json,
   context: CommandExecutionContext,
@@ -501,32 +550,26 @@ export async function executeMessageSend(
       "invalid_input",
       "A message send needs an operation ID.",
     );
-  const { metadata, files } = await prepare(
+  const prepared = await prepare(
     input,
     context,
     operationId,
     new AbortController().signal,
   );
   const idle = transferTimeout();
-  const body = new FormData();
   try {
-    body.append("metadata", JSON.stringify(metadata));
-    // Passing a filename to append makes Node wrap the File and lose its stream.
-    for (const [name, file] of files)
-      body.append(
-        "file",
-        file instanceof File ? file : new UploadFile(name, file, idle),
-      );
+    const headers = new Headers({ "x-teamhub-operation-id": operationId });
+    const body = messageBody(prepared, headers, idle);
     const response = await context.client.request(
       "/api/agent/v1/messages/commit",
       {
         method: "POST",
-        headers: { "x-teamhub-operation-id": operationId },
+        headers,
         body,
-        signal: files.size ? idle.signal : undefined,
+        signal: prepared.files.size ? idle.signal : undefined,
       },
     );
-    return validateResult(await readJson(response), metadata);
+    return validateResult(await readJson(response), prepared.metadata);
   } finally {
     idle.close();
   }

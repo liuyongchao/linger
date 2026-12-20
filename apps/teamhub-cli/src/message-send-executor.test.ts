@@ -38,7 +38,7 @@ afterEach(async () => {
   );
 });
 function client(
-  fetcher: (body: FormData) => Promise<Response>,
+  fetcher: (body: FormData, largestChunk: number) => Promise<Response>,
 ): TeamHubHttpClient {
   return {
     config: {
@@ -47,7 +47,25 @@ function client(
       identityKey: "test-identity",
       identity: { tenantId: "tenant", agentId: "agent" },
     },
-    request: async (_endpoint, options) => fetcher(options!.body as FormData),
+    request: async (_endpoint, options) => {
+      const body = options?.body;
+      if (body instanceof FormData) return fetcher(body, 0);
+      if (typeof body !== "function")
+        throw new Error("Expected multipart body");
+      let largestChunk = 0;
+      const measured = body().pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            largestChunk = Math.max(largestChunk, chunk.byteLength);
+            controller.enqueue(chunk);
+          },
+        }),
+      );
+      const form = await new Response(measured, {
+        headers: options?.headers,
+      }).formData();
+      return fetcher(form, largestChunk);
+    },
     get api(): TeamHubHttpClient["api"] {
       throw Error("unexpected JSON request");
     },
@@ -86,7 +104,7 @@ describe("atomic message resource execution", () => {
       const zeros = Buffer.alloc(mib);
       for (let i = 0; i < 50; i++) expected.update(zeros);
       const sha256 = expected.digest("hex");
-      const transport = client(async (body) => {
+      const transport = client(async (body, largestChunk) => {
         expect(JSON.parse(displayText(body.get("metadata")))).toMatchObject({
           segments: [{ type: "document", mode: "file", upload_id: "upload_0" }],
           uploads: [
@@ -100,11 +118,10 @@ describe("atomic message resource execution", () => {
         expect(file.name).toBe("upload_0");
         expect(file.size).toBe(size);
         const received = createHash("sha256");
-        let largestChunk = 0;
         for await (const chunk of file.stream()) {
-          largestChunk = Math.max(largestChunk, chunk.byteLength);
           received.update(chunk);
         }
+        expect(largestChunk).toBeGreaterThan(0);
         expect(largestChunk).toBeLessThanOrEqual(mib);
         expect(received.digest("hex")).toBe(sha256);
         return result(body);
@@ -142,6 +159,54 @@ describe("atomic message resource execution", () => {
       { client: transport, cwd, stateRoot: cwd, operationId: "small-markdown" },
     );
   });
+  it("stops a partial upload on retry and on early rejection", async () => {
+    const cwd = await root();
+    await writeFile(path.join(cwd, "movie.mp4"), Buffer.alloc(1024 * 1024));
+    const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+    const transport = createTeamHubClient(
+      { url: "https://example.test", token: "fixture", identityKey: "test" },
+      {
+        sleep: async () => undefined,
+        fetch: async (url, options) => {
+          const reader = new Request(url, options).body!.getReader();
+          if (readers.length)
+            expect((await readers[0]!.read()).done).toBe(true);
+          readers.push(reader);
+          const header = await reader.read();
+          expect(new TextDecoder().decode(header.value)).toContain(
+            'name="metadata"',
+          );
+          const first = await reader.read();
+          expect(first.value?.byteLength).toBe(64 * 1024);
+          return readers.length === 1
+            ? Response.json(
+                { error: { code: "service_upgrading" } },
+                { status: 503 },
+              )
+            : Response.json(
+                { error: { code: "payload_too_large" } },
+                { status: 413 },
+              );
+        },
+      },
+    );
+    await expect(
+      executeMessageSend(
+        {
+          inbox_id: "room_example",
+          message_segments: [{ type: "document", "content-path": "movie.mp4" }],
+        },
+        {
+          client: transport,
+          cwd,
+          stateRoot: cwd,
+          operationId: "early-response",
+        },
+      ),
+    ).rejects.toMatchObject({ code: "payload_too_large" });
+    expect(readers).toHaveLength(2);
+    expect((await readers[1]!.read()).done).toBe(true);
+  });
   it("replays the multipart files and operation ID after an upgrade fence", async () => {
     const cwd = await root();
     await writeFile(path.join(cwd, "one.bin"), "first");
@@ -152,7 +217,12 @@ describe("atomic message resource execution", () => {
       {
         sleep: async () => undefined,
         fetch: async (url, options) => {
+          expect(options?.body).toBeInstanceOf(ReadableStream);
           const request = new Request(url, options);
+          const raw = await request.clone().arrayBuffer();
+          expect(request.headers.get("content-length")).toBe(
+            String(raw.byteLength),
+          );
           const body = await request.formData();
           attempts.push({
             operationId: request.headers.get("x-teamhub-operation-id"),

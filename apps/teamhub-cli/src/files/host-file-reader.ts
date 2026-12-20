@@ -3,7 +3,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 
-const FILE_READ_CHUNK_BYTES = 64 * 1024;
+export const FILE_READ_CHUNK_BYTES = 64 * 1024;
 export const WSL_UNC = /^\\\\(?:wsl\.localhost|wsl\$)\\/iu;
 export const CONTEXT_FILE_MAX_BYTES = 50 * 1024 * 1024;
 export const ORIGINAL_FILE_MAX_BYTES = 1024 ** 3;
@@ -88,43 +88,19 @@ export async function hashExactHostFile(
   signal: AbortSignal,
   maxSizeBytes = ORIGINAL_FILE_MAX_BYTES,
 ) {
-  const read = (expected?: VerifiedFile, progress?: () => void) =>
+  const read = (expected?: VerifiedFile) =>
     readPinnedFile(
       sourceRootPath,
       relativePath,
       maxSizeBytes,
       signal,
       expected,
-      progress,
     );
   const verified = await scan(read());
   return {
     sizeBytes: verified.sizeBytes,
     sha256: verified.sha256,
-    stream: (transfer?: { signal: AbortSignal; refresh(): void }) => {
-      const reader = read(verified, transfer?.refresh);
-      // A server may answer before fetch finishes reading the body. End the
-      // iterator normally so a late pull cannot reject after the response.
-      const stop = () => void reader.return(verified).catch(() => undefined);
-      if (transfer?.signal.aborted) stop();
-      else transfer?.signal.addEventListener("abort", stop, { once: true });
-      return new ReadableStream<Uint8Array<ArrayBuffer>>(
-        {
-          async pull(controller) {
-            const next = await reader.next();
-            if (next.done) {
-              transfer?.signal.removeEventListener("abort", stop);
-              controller.close();
-            } else controller.enqueue(next.value);
-          },
-          async cancel() {
-            transfer?.signal.removeEventListener("abort", stop);
-            await reader.return(verified);
-          },
-        },
-        { highWaterMark: 0 },
-      );
-    },
+    chunks: () => read(verified),
   };
 }
 
@@ -146,7 +122,6 @@ async function* readPinnedFile(
   maxSizeBytes: number,
   signal: AbortSignal,
   expected?: VerifiedFile,
-  progress?: () => void,
 ): AsyncGenerator<Buffer<ArrayBuffer>, VerifiedFile> {
   assertPositiveInteger(maxSizeBytes, "maxSizeBytes");
   signal.throwIfAborted();
@@ -209,7 +184,6 @@ async function* readPinnedFile(
         if (offset > sizeBytes) throw changed();
         const chunk = buffer.subarray(0, bytesRead);
         hash.update(chunk);
-        progress?.();
         yield chunk;
       }
       const sha256 = hash.digest("hex");

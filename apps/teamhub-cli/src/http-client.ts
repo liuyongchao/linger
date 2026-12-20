@@ -14,12 +14,16 @@ export type TeamHubApiPostPath = {
   [Path in TeamHubApiPath]: paths[Path] extends { post: object } ? Path : never;
 }[TeamHubApiPath];
 
+type ByteRequest = Omit<RequestInit, "body"> & {
+  body?: RequestInit["body"] | (() => ReadableStream<Uint8Array>);
+};
+
 export interface TeamHubHttpClient {
   readonly config: TeamHubConfig;
   /** JSON calls; a non-2xx response or an unreadable body throws CliError. */
   readonly api: TeamHubApi;
   /** Byte transfers the contract client does not cover. */
-  request(endpoint: string, options?: RequestInit): Promise<Response>;
+  request(endpoint: string, options?: ByteRequest): Promise<Response>;
 }
 
 /** The header TeamHub deduplicates a write by. */
@@ -95,7 +99,7 @@ export function createTeamHubClient(
     0,
     dependencies.maxUpgradeRetries ?? DEFAULT_UPGRADE_MAX_RETRIES,
   );
-  const request = async (endpoint: string, options: RequestInit = {}) => {
+  const request = async (endpoint: string, options: ByteRequest = {}) => {
     const requestPath = endpoint.split("?")[0]!;
     if (
       !endpoint.startsWith("/api/agent/v1/") ||
@@ -124,7 +128,8 @@ export function createTeamHubClient(
         : {};
     const timing = dependencies.timing;
     const method = options.method ?? "GET";
-    const repeatable = isRepeatableBody(options.body);
+    const { body, ...init } = options;
+    const repeatable = typeof body === "function" || isRepeatableBody(body);
 
     for (let attempt = 0; ; attempt += 1) {
       const started = timing?.now() ?? 0;
@@ -133,7 +138,10 @@ export function createTeamHubClient(
       let response: Response;
       try {
         response = await dependencies.fetch(`${config.url}${endpoint}`, {
-          ...options,
+          ...init,
+          ...(typeof body === "function"
+            ? { body: body(), duplex: "half" as const }
+            : { body }),
           headers,
           redirect: "error",
           signal: options.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),

@@ -108,9 +108,9 @@ it("reports one JSON error when the server rejects a file before reading it", as
   const directory = await mkdtemp(path.join(tmpdir(), "teamhub-rejection-"));
   const server = createServer((request, response) => {
     request.once("data", () => {
+      request.resume();
       response.writeHead(413, {
         "content-type": "application/json",
-        connection: "close",
       });
       response.end(
         JSON.stringify({

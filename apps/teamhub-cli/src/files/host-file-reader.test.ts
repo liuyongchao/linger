@@ -41,7 +41,7 @@ describe("pinned publication file aliases", () => {
       new AbortController().signal,
     );
     await link(file, alias);
-    await expect(source.stream().getReader().read()).rejects.toMatchObject({
+    await expect(source.chunks().next()).rejects.toMatchObject({
       code: "unavailable",
     });
   });
@@ -54,33 +54,16 @@ describe("pinned publication file aliases", () => {
       "report.md",
       new AbortController().signal,
     );
-    const reader = source.stream().getReader();
-    expect((await reader.read()).done).toBe(false);
+    const reader = source.chunks();
+    expect((await reader.next()).done).toBe(false);
     await appendFile(file, "changed");
     const finish = async () => {
-      while (!(await reader.read()).done) continue;
+      while (!(await reader.next()).done) continue;
     };
     await expect(finish()).rejects.toMatchObject({ code: "changed" });
-    await expect(source.stream().getReader().read()).rejects.toMatchObject({
+    await expect(source.chunks().next()).rejects.toMatchObject({
       code: "changed",
     });
-  });
-
-  it("ends an upload stream cleanly after an early response", async () => {
-    const { root, file } = await fixture();
-    await writeFile(file, Buffer.alloc(1024 * 1024));
-    const upload = new AbortController();
-    const source = await hashExactHostFile(
-      root,
-      "report.md",
-      new AbortController().signal,
-    );
-    const reader = source
-      .stream({ signal: upload.signal, refresh() {} })
-      .getReader();
-    expect((await reader.read()).done).toBe(false);
-    upload.abort();
-    expect((await reader.read()).done).toBe(true);
   });
 
   it("stops delivery when the reader is aborted", async () => {
@@ -92,10 +75,10 @@ describe("pinned publication file aliases", () => {
       "report.md",
       controller.signal,
     );
-    const reader = source.stream().getReader();
-    expect((await reader.read()).done).toBe(false);
+    const reader = source.chunks();
+    expect((await reader.next()).done).toBe(false);
     controller.abort();
-    await expect(reader.read()).rejects.toMatchObject({ name: "AbortError" });
+    await expect(reader.next()).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("keeps ordinary files readable but rejects an existing hardlink", async () => {
