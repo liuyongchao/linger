@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -83,7 +84,7 @@ func TestMessageFileRenewsDeadlineOnlyOnProgress(t *testing.T) {
 		t.Fatalf("no renewal on later progress: deadlines=%v err=%v", w.deadlines, err)
 	}
 	r.next = time.Time{}
-	if _, err := r.Read(buf); err != io.EOF || len(w.deadlines) != 2 {
+	if _, err := r.Read(buf); !errors.Is(err, io.EOF) || len(w.deadlines) != 2 {
 		t.Fatalf("renewal without data: deadlines=%v err=%v", w.deadlines, err)
 	}
 }
