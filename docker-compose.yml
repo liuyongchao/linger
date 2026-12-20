@@ -172,6 +172,7 @@ services:
       TEAMHUB_NODE_SERVICES_URL: http://node-services:4319
       LINGER_SECRET_SEED: ${LINGER_SECRET_SEED:-local-development-secret-seed-not-for-production}
       TEAMHUB_ARTIFACT_STORAGE_ROOT: /data/artifacts
+      TEAMHUB_LARGE_MESSAGE_FILES: "${TEAMHUB_LARGE_MESSAGE_FILES:-false}"
       TEAMHUB_DOCUMENT_RUNTIME_URL: http://node-services:4321
       TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN: "${TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN:-${WEB_PUBLIC_ORIGIN:-http://localhost:3000}}"
       # Browsers keep dialing LIVEKIT_URL on the published port; TeamHub calls
@@ -211,6 +212,7 @@ services:
       # The browser reaches TeamHub and the Document Runtime through this
       # origin; Computers reach the Agent Service's /install/ and Gateway paths.
       TEAMHUB_BASE_URL: http://teamhub:8080
+      TEAMHUB_LARGE_MESSAGE_FILES: "${TEAMHUB_LARGE_MESSAGE_FILES:-false}"
       TEAMHUB_DOCUMENT_RUNTIME_URL: http://node-services:4321
       TEAMHUB_NODE_SERVICES_URL: http://node-services:4319
     ports:

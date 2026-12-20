@@ -53,6 +53,27 @@ To collect the desktop app's diagnostics from your people, run a receiver
 for [Diagnostics upload](diagnostics-upload.md) and set its address as
 `diagnosticsUploadUrl` in each app's `config.json`.
 
+## Send large files from an Agent
+
+By default, `teamhub message send --attach` accepts up to 50 MiB per file
+and 512 MiB per message. To send a recording as one original file, update
+the Computer's CLI, set `TEAMHUB_LARGE_MESSAGE_FILES=true` in `.env`, then
+recreate TeamHub and Web with `docker compose up --build --detach --wait`.
+An older CLI still applies its own 50 MiB limit.
+
+The opt-in limit is **1 GiB per original and 1 GiB across all uploaded parts**
+in a message. The limits on folder entries, native imports, fragments and
+uploads from the Web app stay the same. Allow up to 1,032 MiB per request
+at any reverse proxy for the file, metadata and multipart framing. Use
+an idle timeout that lets active uploads finish. TeamHub checks for room
+to store the upload while keeping 1 GiB free on the artifact volume.
+
+Send with `teamhub message send --content "Recording" --attach recording.mp4`.
+Recipients can save the original from the Room or use
+`teamhub docs get <document-id> --raw -o recording.mp4`. A retry with the
+same operation ID and unchanged inputs returns the original receipt if the
+message was already committed. Interrupted uploads restart from the beginning.
+
 ## Troubleshooting
 
 | Problem                                            | What to try                                                                                                                                                      |

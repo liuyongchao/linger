@@ -1,5 +1,10 @@
-import { createServer, type Server } from "node:http";
-import { connect } from "node:net";
+import {
+  createServer,
+  IncomingMessage,
+  type Server,
+  ServerResponse,
+} from "node:http";
+import { connect, Socket } from "node:net";
 import { mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createServiceProxy,
   createStaticHost,
+  createWebServer,
   listenOnHosts,
   serviceProxyRoutes,
 } from "../../static-host.mjs";
@@ -319,6 +325,80 @@ describe("Web static host routing", () => {
     });
 
     expect(response.status).toBe(404);
+  });
+});
+
+describe("Web upload deadlines", () => {
+  const proxy = { request: () => true, upgrade: () => {} };
+  const commit = "/api/agent/v1/messages/commit";
+
+  it("keeps the default deadlines unless large messages are enabled", () => {
+    const host = createWebServer(
+      createStaticHost({ root: fixtureRoot }),
+      proxy,
+    );
+    expect(host.requestTimeout).toBe(300_000);
+    expect(host.headersTimeout).toBe(60_000);
+  });
+
+  it("stops the upload timer when a chunked request ends", () => {
+    const host = createWebServer(
+      createStaticHost({ root: fixtureRoot }),
+      proxy,
+      true,
+    );
+    const request = new IncomingMessage(new Socket());
+    request.method = "POST";
+    request.url = commit;
+    request.headers["transfer-encoding"] = "chunked";
+    const response = new ServerResponse(request);
+    vi.useFakeTimers();
+    try {
+      host.emit("request", request, response);
+      request.emit("data", Buffer.from("bytes"));
+      request.emit("end");
+      vi.advanceTimersByTime(301_000);
+      expect(response.writableEnded).toBe(false);
+    } finally {
+      request.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["POST", commit, true],
+    ["POST", commit + "?retry=1", true],
+    ["PUT", commit, false],
+    ["POST", commit + "/other", false],
+    ["POST", "/v0/rooms/one/message-attachment-uploads", false],
+  ] as const)("bounds a stalled %s to %s", (method, url, refreshes) => {
+    const host = createWebServer(
+      createStaticHost({ root: fixtureRoot }),
+      proxy,
+      true,
+    );
+    const request = new IncomingMessage(new Socket());
+    request.method = method;
+    request.url = url;
+    request.headers["content-length"] = "100000000";
+    const response = new ServerResponse(request);
+    vi.useFakeTimers();
+    try {
+      host.emit("request", request, response);
+      vi.advanceTimersByTime(240_000);
+      request.emit("data", Buffer.from("progress"));
+      vi.advanceTimersByTime(61_000);
+      expect(response.writableEnded).toBe(!refreshes);
+      request.emit("data", Buffer.alloc(0));
+      vi.advanceTimersByTime(240_000);
+      expect(response.statusCode).toBe(408);
+      expect(response.writableEnded).toBe(true);
+      expect(host.headersTimeout).toBe(60_000);
+      expect(host.requestTimeout).toBe(0);
+    } finally {
+      request.destroy();
+      vi.useRealTimers();
+    }
   });
 });
 

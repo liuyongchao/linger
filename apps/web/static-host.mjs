@@ -549,6 +549,50 @@ export function createServiceProxy(routes) {
   };
 }
 
+function boundRequestBody(request, response) {
+  if (
+    request.complete ||
+    (!request.headers["content-length"] &&
+      !request.headers["transfer-encoding"])
+  )
+    return;
+  const deadline = setTimeout(() => {
+    if (request.complete) return;
+    if (response.headersSent) return request.destroy();
+    response.writeHead(408, { Connection: "close" });
+    response.end();
+  }, 300_000);
+  const refresh = (chunk) => {
+    if (chunk.length) deadline.refresh();
+  };
+  if (
+    request.method === "POST" &&
+    request.url?.split("?", 1)[0] === "/api/agent/v1/messages/commit"
+  ) {
+    request.on("data", refresh);
+  }
+  const stop = () => {
+    request.off("data", refresh);
+    clearTimeout(deadline);
+  };
+  request.once("end", stop);
+  request.once("close", stop);
+}
+
+export function createWebServer(staticHost, proxy, largeMessageFiles = false) {
+  // Node's requestTimeout counts the whole upload. Keep a separate header
+  // deadline and allow only Agent message bodies to renew on byte progress.
+  const options = largeMessageFiles
+    ? { requestTimeout: 0, headersTimeout: 60_000 }
+    : {};
+  const server = createServer(options, (request, response) => {
+    if (largeMessageFiles) boundRequestBody(request, response);
+    if (!proxy.request(request, response)) void staticHost(request, response);
+  });
+  server.on("upgrade", proxy.upgrade);
+  return server;
+}
+
 if (isMainModule()) {
   const port = Number(process.env.PORT ?? 3000);
   const staticHost = createStaticHost({
@@ -559,14 +603,12 @@ if (isMainModule()) {
   const proxy = createServiceProxy(serviceProxyRoutes(process.env));
   // Native binds loopback only; the container image listens on every address.
   void listenOnHosts(
-    () => {
-      const server = createServer((request, response) => {
-        if (!proxy.request(request, response))
-          void staticHost(request, response);
-      });
-      server.on("upgrade", proxy.upgrade);
-      return server;
-    },
+    () =>
+      createWebServer(
+        staticHost,
+        proxy,
+        process.env.TEAMHUB_LARGE_MESSAGE_FILES?.trim() === "true",
+      ),
     port,
     process.env.HOST || "0.0.0.0",
   ).then(

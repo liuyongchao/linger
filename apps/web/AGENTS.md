@@ -678,6 +678,12 @@ computer` group. An absent model is downloadable unless the Computer refuses
   request names a generated contract path through the `openapi-fetch` client in
   `src/features/teamhub/teamhub-api.ts`; SSE, XHR upload, and download URLs use
   its `teamHubUrl`.
+- Keep Room attachment Blobs bounded to 100 MiB. For larger original files,
+  recheck export access and hand a same-origin content URL to the browser.
+  Message cards save the current Version. Historical previews keep the
+  selected Version. Preserve live draft exports and Desktop's native saves.
+  Inline videos over 50 MiB or of unknown size expose Download on hover,
+  keyboard focus and touch.
 - Web never serves the Local Computer release. The Agent Service owns
   `/install/`: the production static host forwards `/install/`,
   `/v1/runner-gateway`, `/v1/local-mcp-relay/`, and `/v1/context-content/` to
@@ -685,6 +691,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
   development forwards `/install/` to the local Agent Service listener. Both
   hosts forward the Computer `teamhub` CLI's `/api/agent/` to
   `TEAMHUB_BASE_URL`, so a Computer needs only the Web origin.
+  With `TEAMHUB_LARGE_MESSAGE_FILES=true`, the Web host renews the five-minute
+  request body deadline on progress for `POST /api/agent/v1/messages/commit`.
+  TeamHub enforces the file and message limits. Keep other request bodies
+  time-limited even while bytes are arriving.
   Never bundle installers or CLI releases into Web. The desktop app's own local
   server runs with its built-in Computer and ships no `/install/` release, so
   when `window.lingerDesktop.localServer.owned()` (falling back to

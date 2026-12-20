@@ -37,6 +37,12 @@ export declare function createServiceProxy(
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void;
 };
 
+export declare function createWebServer(
+  staticHost: ReturnType<typeof createStaticHost>,
+  proxy: ReturnType<typeof createServiceProxy>,
+  largeMessageFiles?: boolean,
+): Server;
+
 export declare function listenOnHosts(
   makeServer: () => Server,
   port: number,
