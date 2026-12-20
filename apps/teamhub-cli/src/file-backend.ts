@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
-import type { TeamHubFileBackend } from "./files/teamhub-working-copies.js";
+import {
+  CONTEXT_FILE_MAX_BYTES,
+  ORIGINAL_FILE_MAX_BYTES,
+} from "./files/host-file-reader.js";
+import type {
+  TeamHubFileBackend,
+  TeamHubFileStream,
+} from "./files/teamhub-working-copies.js";
 import { CliError } from "./errors.js";
 import {
   readBounded,
+  responseChunks,
   teamHubData,
+  transferTimeout,
   type TeamHubHttpClient,
 } from "./http-client.js";
 import { displayText } from "./display-text.js";
@@ -19,6 +28,45 @@ function query(values: Record<string, unknown>): string {
     if (value !== undefined) params.set(key, displayText(value));
   return params.size ? `?${params.toString()}` : "";
 }
+
+function verifiedStream(
+  response: Response,
+  sha256: string,
+  length: number | null,
+  idle: ReturnType<typeof transferTimeout>,
+): TeamHubFileStream {
+  idle.refresh();
+  return {
+    close: idle.close,
+    async *chunks(signal) {
+      const hash = createHash("sha256");
+      let size = 0;
+      signal.throwIfAborted();
+      signal.addEventListener("abort", idle.close, { once: true });
+      try {
+        for await (const chunk of responseChunks(
+          response,
+          ORIGINAL_FILE_MAX_BYTES,
+        )) {
+          signal.throwIfAborted();
+          size += chunk.byteLength;
+          if (length !== null && size > length) throw invalid();
+          idle.refresh();
+          hash.update(chunk);
+          yield chunk;
+        }
+        if (
+          (length !== null && size !== length) ||
+          hash.digest("hex") !== sha256
+        )
+          throw invalid();
+      } finally {
+        signal.removeEventListener("abort", idle.close);
+      }
+    },
+  };
+}
+
 export function createFileBackend(
   client: TeamHubHttpClient,
 ): TeamHubFileBackend & {
@@ -58,7 +106,7 @@ export function createFileBackend(
   };
   return {
     list,
-    async download(name, selectedFormat) {
+    async download(name, selectedFormat, raw) {
       let documentId = /^document_[A-Za-z0-9_-]+$/.test(name)
         ? name
         : undefined;
@@ -77,38 +125,79 @@ export function createFileBackend(
           );
         documentId = matches[0]!.document_id as string;
       }
-      const response = await client.request(
-        `${root}/${encodeURIComponent(documentId)}${"/content"}${query({ format: selectedFormat })}`,
-        { method: "GET" },
-      );
-      if (response.status === 202)
-        throw new CliError(
-          "projection_pending",
-          "Current Document content is being prepared; retry shortly.",
+      const idle = transferTimeout();
+      try {
+        const response = await client.request(
+          `${root}/${encodeURIComponent(documentId)}/content${query({ format: selectedFormat })}`,
+          {
+            method: "GET",
+            headers: { "accept-encoding": "identity" },
+            signal: idle.signal,
+          },
         );
-      const content = await readBounded(response, 50 * 1024 * 1024);
-      const sha256 = response.headers.get("x-content-sha256") ?? "";
-      const versionId = response.headers.get("x-document-version-id") ?? "";
-      const encodedName = response.headers.get("x-document-filename") ?? "";
-      const filename = Buffer.from(encodedName, "base64url").toString("utf8");
-      const readOnly = response.headers.get("x-document-read-only");
-      if (
-        !versionId ||
-        !filename ||
-        /[/\\\0]/u.test(filename) ||
-        Buffer.from(filename).toString("base64url") !== encodedName ||
-        !["true", "false"].includes(readOnly ?? "") ||
-        createHash("sha256").update(content).digest("hex") !== sha256
-      )
-        throw invalid();
-      return {
-        documentId,
-        versionId,
-        name: filename,
-        sha256,
-        readOnly: readOnly === "true",
-        content,
-      };
+        if (response.status === 202)
+          throw new CliError(
+            "projection_pending",
+            "Current Document content is being prepared; retry shortly.",
+          );
+        if (response.status !== 200) throw invalid();
+        const sha256 = response.headers.get("x-content-sha256") ?? "";
+        const versionId = response.headers.get("x-document-version-id") ?? "";
+        const encodedName = response.headers.get("x-document-filename") ?? "";
+        const filename = Buffer.from(encodedName, "base64url").toString("utf8");
+        const readOnly = response.headers.get("x-document-read-only");
+        if (
+          !versionId ||
+          !filename ||
+          /[/\\\0]/u.test(filename) ||
+          Buffer.from(filename).toString("base64url") !== encodedName ||
+          !["true", "false"].includes(readOnly ?? "") ||
+          !/^[0-9a-f]{64}$/.test(sha256)
+        )
+          throw invalid();
+        const metadata = {
+          documentId,
+          versionId,
+          name: filename,
+          sha256,
+          readOnly: readOnly === "true",
+        };
+        const original =
+          !metadata.readOnly &&
+          (selectedFormat === undefined || selectedFormat === "markdown") &&
+          (raw || !/\.(md|markdown)$/iu.test(filename));
+        const limit = original
+          ? ORIGINAL_FILE_MAX_BYTES
+          : CONTEXT_FILE_MAX_BYTES;
+        // Fetch decodes compressed bodies, whose wire length differs from the file.
+        const encoding = response.headers.get("content-encoding");
+        const header =
+          !encoding || encoding === "identity"
+            ? response.headers.get("content-length")
+            : null;
+        const length = header === null ? null : Number(header);
+        if (
+          header !== null &&
+          (!/^\d+$/.test(header) || Number(header) > limit)
+        )
+          throw invalid();
+        if (original)
+          return {
+            ...metadata,
+            content: verifiedStream(response, sha256, length, idle),
+          };
+        const content = await readBounded(response, limit);
+        if (
+          (length !== null && content.byteLength !== length) ||
+          createHash("sha256").update(content).digest("hex") !== sha256
+        )
+          throw invalid();
+        idle.close();
+        return { ...metadata, content };
+      } catch (error) {
+        idle.close();
+        throw error;
+      }
     },
     async replace(input) {
       let response: Response;

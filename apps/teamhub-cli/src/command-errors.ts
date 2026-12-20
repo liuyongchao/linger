@@ -1,3 +1,4 @@
+import { isRecord } from "@linger/service-kit";
 import type { CommandTarget } from "./command-definition.js";
 import {
   CliError,
@@ -210,7 +211,7 @@ export function formatCommandError(
   // This CLI authored every local message. Backend and provider prose never
   // reaches the caller: it can reveal routing addresses or credentials, and
   // authority or existence is never inferred from it.
-  const message =
+  let message =
     error.origin === "local"
       ? singleLine(error.message)
       : code === "version_conflict" && !context.command?.startsWith("docs ")
@@ -256,6 +257,34 @@ export function formatCommandError(
       .filter((name) => Object.hasOwn(error.details, name))
       .map((name) => [name, error.details[name]]),
   );
+  if (
+    error.origin === "remote" &&
+    code === "payload_too_large" &&
+    error.details.http_status === 413 &&
+    (context.command === "message send" ||
+      context.command === "message card") &&
+    isRecord(error.details.details)
+  ) {
+    const limits = error.details.details;
+    const perFile = Object.hasOwn(limits, "max_file_bytes");
+    const key = perFile ? "max_file_bytes" : "max_total_bytes";
+    const bytes = limits[key];
+    if (
+      perFile !== Object.hasOwn(limits, "max_total_bytes") &&
+      typeof bytes === "number" &&
+      Number.isSafeInteger(bytes) &&
+      bytes > 0
+    ) {
+      const size =
+        bytes === 1024 ** 3
+          ? "1 GiB"
+          : bytes % 1024 ** 2 === 0
+            ? `${bytes / 1024 ** 2} MiB`
+            : `${bytes} bytes`;
+      message = `TeamHub accepts up to ${size} per ${perFile ? "file" : "message"}. Reduce the upload size and try again.`;
+      details[key] = bytes;
+    }
+  }
   if (code === "target_ambiguous" && Array.isArray(error.details.candidates)) {
     // Candidates are object IDs, such as Document IDs or base64 attachment
     // IDs. A bounded token without ":" or whitespace keeps addresses and

@@ -18,10 +18,12 @@ Pass a body directly with `--content`, or read UTF-8 with `--file <path>`; `--fi
 teamhub message read --json
 teamhub message read --message-ids <message-id-1>,<message-id-2> --json
 teamhub message send --content 'The report is done.' --attach ./report.pdf --json
+teamhub message send --content 'Here is the recording.' --attach ./recording.mp4 --json
 teamhub docs create --title 'Project report' --file ./report.md --json
 teamhub docs list --json
 teamhub docs list --shared --json
 teamhub docs get <document-id> --format blocks -o ./working-copy.json --json
+teamhub docs get <document-id> --raw -o ./recording.mp4 --json
 teamhub docs update <document-id> --command str_replace --pattern 'old text' --content 'new text' --json
 teamhub docs replace <document-id> ./working-copy.json --json
 teamhub docs comment reply <thread-id> --content 'Checked.' --json
@@ -31,6 +33,10 @@ teamhub room collaborate --file ./team.md --json
 Messages go to the configured Room or Task by default; `--thread <thread-id>` picks a Thread in that Room, and `--alterego <task-id>` and `--meta <task-id>` are for permitted private collaboration. `message read --inbox` accepts `room:`, `thread:`, `task:`, `meta:` and `taskmeta:` addresses, so another authorized Room is read with `--inbox room:<room-id>`; a Meta reads a Task's public messages with `--inbox task:<task-id>`. Publishing files and submitting the message are one atomic operation. For complex ordered resources use `--message` or `--message-file` with an object holding the full `segments` array; private targets accept no uploads, media or segments. A structured mention in a message is written `[@name](user:actor_id)` or `[@name](agent:actor_id)`; a plain `@name` mentions no one.
 
 `room collaborate` publishes the Room's `team.md` and `room protocol` reads the current one. A Room where none has been published yet, the normal state of a new Room, is not an error: `room protocol` prints that no protocol has been published, and `--json` returns `published: false` with `revision: 0`.
+
+Send an original file, including a whole video, with `--attach` or a Document segment's `content-path`. TeamHub defaults to 50 MiB per file and 512 MiB per message. When the server enables `TEAMHUB_LARGE_MESSAGE_FILES`, each original file and all uploaded parts combined may reach 1 GiB. A proxy can impose a lower limit. If TeamHub reports a size limit, the CLI shows it in the error and includes `max_file_bytes` or `max_total_bytes` in the JSON error details.
+
+Markdown above 50 MiB travels as the original file by default. To preserve smaller Markdown files byte for byte, set `mode` to `file` on the segment. Use `docs get <document-id> --raw -o <path>` to save original bytes. Native document imports and directory trees keep their limits of 50 MiB per file and 512 MiB combined. Fragments share a 2 MiB limit.
 
 Use repeatable `--skill <name>` flags to tell a delegated Task which Skills to follow.
 TeamHub accepts up to ten names, removes duplicates in first-seen order, and

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { connect } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -100,6 +100,91 @@ it("a separate CLI process honors HTTP_PROXY and NO_PROXY without a service hand
       new Promise<void>((resolve) => proxy.close(() => resolve())),
       new Promise<void>((resolve) => direct.close(() => resolve())),
     ]);
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 20_000);
+
+it("reports one JSON error when the server rejects a file before reading it", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "teamhub-rejection-"));
+  const server = createServer((request, response) => {
+    request.once("data", () => {
+      response.writeHead(413, {
+        "content-type": "application/json",
+        connection: "close",
+      });
+      response.end(
+        JSON.stringify({
+          error: {
+            code: "payload_too_large",
+            message: "File too large",
+            details: { max_file_bytes: 50 * 1024 ** 2 },
+          },
+        }),
+      );
+    });
+  });
+  try {
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const movie = path.join(directory, "movie.mp4");
+    await writeFile(movie, "");
+    await truncate(movie, 50 * 1024 ** 2 + 1);
+    const config = path.join(directory, "config.json");
+    await writeFile(path.join(directory, "token"), "th_agent_process_fixture");
+    await writeFile(
+      config,
+      JSON.stringify({
+        version: 1,
+        default_profile: "work",
+        profiles: {
+          work: {
+            url: `http://127.0.0.1:${address.port}`,
+            token_file: "token",
+            scope: { kind: "room", id: "room_example" },
+            tenant_id: "tenant_example",
+            agent_id: "agent_example",
+          },
+        },
+      }),
+    );
+    const error = await promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        import.meta.resolve("tsx"),
+        fileURLToPath(new URL("./main.ts", import.meta.url)),
+        "message",
+        "send",
+        "--content",
+        "Recording",
+        "--attach",
+        "movie.mp4",
+        "--operation-id",
+        "early-rejection",
+        "--json",
+      ],
+      {
+        cwd: directory,
+        timeout: 10_000,
+        env: {
+          PATH: process.env.PATH,
+          TEAMHUB_CONFIG: config,
+          TEAMHUB_STATE_ROOT: directory,
+          NO_PROXY: "127.0.0.1",
+        },
+      },
+    ).catch((failure: { code: number; stderr: string }) => failure);
+    expect(error).toMatchObject({ code: 2 });
+    expect(JSON.parse(error.stderr)).toMatchObject({
+      error: {
+        code: "payload_too_large",
+        details: { max_file_bytes: 50 * 1024 ** 2 },
+      },
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
     await rm(directory, { recursive: true, force: true });
   }
 }, 20_000);

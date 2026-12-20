@@ -64,6 +64,87 @@ async function run(
 }
 
 describe("command errors name what to fix", () => {
+  it.each([
+    ["max_file_bytes", 50 * 1024 ** 2, "50 MiB per file"],
+    ["max_file_bytes", 1037, "1037 bytes per file"],
+    ["max_total_bytes", 512 * 1024 ** 2, "512 MiB per message"],
+    ["max_total_bytes", 1024 ** 3, "1 GiB per message"],
+  ] as const)(
+    "reports the server's %s limit of %i on message send",
+    async (key, bytes, label) => {
+      const result = await run(
+        ["message", "send", "--content", "Ready", "--json"],
+        () =>
+          Response.json(
+            {
+              error: {
+                code: "payload_too_large",
+                message: "hidden server text",
+                details: { [key]: bytes },
+              },
+            },
+            { status: 413 },
+          ),
+      );
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stderr).error).toMatchObject({
+        code: "payload_too_large",
+        message: expect.stringContaining(label),
+        details: { [key]: bytes },
+      });
+      expect(result.stderr).not.toContain("hidden server text");
+    },
+  );
+
+  it.each([
+    {},
+    { max_file_bytes: "private server value" },
+    { max_file_bytes: 1.5 },
+    { max_file_bytes: 0 },
+    { max_total_bytes: -1 },
+    { max_total_bytes: Number.MAX_SAFE_INTEGER + 1 },
+    { max_file_bytes: 32, max_total_bytes: 64 },
+  ])(
+    "keeps the generic size error when a limit is absent or invalid",
+    async (details) => {
+      const result = await run(
+        ["message", "send", "--content", "Ready", "--json"],
+        () =>
+          Response.json(
+            {
+              error: {
+                code: "payload_too_large",
+                message: "hidden server text",
+                details,
+              },
+            },
+            { status: 413 },
+          ),
+      );
+      const error = JSON.parse(result.stderr).error;
+      expect(error.message).toContain("larger than TeamHub accepts");
+      expect(error.details).not.toHaveProperty("max_file_bytes");
+      expect(error.details).not.toHaveProperty("max_total_bytes");
+    },
+  );
+
+  it("ignores attachment limits on other routes", async () => {
+    const result = await run(["message", "read", "--json"], () =>
+      Response.json(
+        {
+          error: {
+            code: "payload_too_large",
+            details: { max_total_bytes: 1024 ** 3 },
+          },
+        },
+        { status: 413 },
+      ),
+    );
+    const error = JSON.parse(result.stderr).error;
+    expect(error.message).toContain("larger than TeamHub accepts");
+    expect(error.details).not.toHaveProperty("max_total_bytes");
+  });
+
   it("lists every missing Tracking Item field before any request", async () => {
     const result = await run([
       "tracking-items",

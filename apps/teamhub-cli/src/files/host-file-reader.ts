@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 const FILE_READ_CHUNK_BYTES = 64 * 1024;
 export const WSL_UNC = /^\\\\(?:wsl\.localhost|wsl\$)\\/iu;
 export const CONTEXT_FILE_MAX_BYTES = 50 * 1024 * 1024;
+export const ORIGINAL_FILE_MAX_BYTES = 1024 ** 3;
 
 export type ContextRuntimeFileErrorCode =
   | "changed"
@@ -25,10 +25,18 @@ export class ContextRuntimeFileError extends Error {
   }
 }
 
-export interface RuntimeFileSnapshot {
-  readonly content: Uint8Array;
+interface FileDigest {
   readonly sizeBytes: number;
   readonly sha256: string;
+}
+
+export interface RuntimeFileSnapshot extends FileDigest {
+  readonly content: Uint8Array<ArrayBuffer>;
+}
+
+interface VerifiedFile extends FileDigest {
+  readonly witness: PathWitness;
+  readonly stat: BigIntStats;
 }
 
 export const normalizeWorkspaceLogicalPath = (value: string): string => {
@@ -56,12 +64,90 @@ export const normalizeWorkspaceLogicalPath = (value: string): string => {
   return normalized;
 };
 
-export const readExactHostFile = async (
+export async function readExactHostFile(
   sourceRootPath: string,
   relativePath: string,
   maxSizeBytes: number,
   signal: AbortSignal,
-): Promise<RuntimeFileSnapshot> => {
+): Promise<RuntimeFileSnapshot> {
+  const chunks: Buffer[] = [];
+  const { sizeBytes, sha256 } = await scan(
+    readPinnedFile(sourceRootPath, relativePath, maxSizeBytes, signal),
+    chunks,
+  );
+  return Object.freeze({
+    content: Buffer.concat(chunks, sizeBytes),
+    sizeBytes,
+    sha256,
+  });
+}
+
+export async function hashExactHostFile(
+  sourceRootPath: string,
+  relativePath: string,
+  signal: AbortSignal,
+  maxSizeBytes = ORIGINAL_FILE_MAX_BYTES,
+) {
+  const read = (expected?: VerifiedFile, progress?: () => void) =>
+    readPinnedFile(
+      sourceRootPath,
+      relativePath,
+      maxSizeBytes,
+      signal,
+      expected,
+      progress,
+    );
+  const verified = await scan(read());
+  return {
+    sizeBytes: verified.sizeBytes,
+    sha256: verified.sha256,
+    stream: (transfer?: { signal: AbortSignal; refresh(): void }) => {
+      const reader = read(verified, transfer?.refresh);
+      // A server may answer before fetch finishes reading the body. End the
+      // iterator normally so a late pull cannot reject after the response.
+      const stop = () => void reader.return(verified).catch(() => undefined);
+      if (transfer?.signal.aborted) stop();
+      else transfer?.signal.addEventListener("abort", stop, { once: true });
+      return new ReadableStream<Uint8Array<ArrayBuffer>>(
+        {
+          async pull(controller) {
+            const next = await reader.next();
+            if (next.done) {
+              transfer?.signal.removeEventListener("abort", stop);
+              controller.close();
+            } else controller.enqueue(next.value);
+          },
+          async cancel() {
+            transfer?.signal.removeEventListener("abort", stop);
+            await reader.return(verified);
+          },
+        },
+        { highWaterMark: 0 },
+      );
+    },
+  };
+}
+
+async function scan(
+  reader: AsyncGenerator<Buffer, VerifiedFile>,
+  chunks?: Buffer[],
+) {
+  let next = await reader.next();
+  while (!next.done) {
+    chunks?.push(next.value);
+    next = await reader.next();
+  }
+  return next.value;
+}
+
+async function* readPinnedFile(
+  sourceRootPath: string,
+  relativePath: string,
+  maxSizeBytes: number,
+  signal: AbortSignal,
+  expected?: VerifiedFile,
+  progress?: () => void,
+): AsyncGenerator<Buffer<ArrayBuffer>, VerifiedFile> {
   assertPositiveInteger(maxSizeBytes, "maxSizeBytes");
   signal.throwIfAborted();
   try {
@@ -79,7 +165,11 @@ export const readExactHostFile = async (
       throw unavailable("Runtime file mapping source is unavailable");
     }
 
-    const witness = await capturePathWitness(sourceRoot, relativePath, signal);
+    const witness =
+      expected?.witness ??
+      (await capturePathWitness(sourceRoot, relativePath, signal));
+    if (expected)
+      await verifyPinnedPath(sourceRoot, witness, expected.stat, signal);
     if (
       process.platform === "win32" &&
       WSL_UNC.test(witness.filePath) &&
@@ -91,10 +181,13 @@ export const readExactHostFile = async (
       witness.filePath,
       constants.O_RDONLY | constants.O_NOFOLLOW,
     );
+    const abort = () => void handle.close().catch(() => undefined);
+    signal.addEventListener("abort", abort, { once: true });
     try {
       signal.throwIfAborted();
       const before = await handle.stat({ bigint: true });
       assertUnaliasedFile(before);
+      if (expected && !sameFile(expected.stat, before)) throw changed();
       if (before.size > BigInt(maxSizeBytes)) {
         throw new ContextRuntimeFileError(
           "too_large",
@@ -102,28 +195,33 @@ export const readExactHostFile = async (
         );
       }
       await verifyPinnedPath(sourceRoot, witness, before, signal);
-      const content = await readPinnedFile(handle, Number(before.size), signal);
-      if (content.byteLength !== Number(before.size)) {
-        throw changed();
+      const sizeBytes = Number(before.size);
+      const hash = createHash("sha256");
+      let offset = 0;
+      while (offset <= sizeBytes) {
+        signal.throwIfAborted();
+        const length = Math.min(FILE_READ_CHUNK_BYTES, sizeBytes - offset + 1);
+        const buffer = Buffer.allocUnsafe(length);
+        const { bytesRead } = await handle.read(buffer, 0, length, offset);
+        signal.throwIfAborted();
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+        if (offset > sizeBytes) throw changed();
+        const chunk = buffer.subarray(0, bytesRead);
+        hash.update(chunk);
+        progress?.();
+        yield chunk;
       }
+      const sha256 = hash.digest("hex");
+      if (offset !== sizeBytes || (expected && sha256 !== expected.sha256))
+        throw changed();
       const after = await handle.stat({ bigint: true });
       assertUnaliasedFile(after);
-      if (
-        !sameIdentity(before, after) ||
-        before.size !== after.size ||
-        before.mtimeNs !== after.mtimeNs ||
-        before.ctimeNs !== after.ctimeNs ||
-        BigInt(content.byteLength) !== after.size
-      ) {
-        throw changed();
-      }
+      if (!sameFile(before, after)) throw changed();
       await verifyPinnedPath(sourceRoot, witness, after, signal);
-      return Object.freeze({
-        content,
-        sizeBytes: content.byteLength,
-        sha256: createHash("sha256").update(content).digest("hex"),
-      });
+      return { sizeBytes, sha256, witness, stat: after };
     } finally {
+      signal.removeEventListener("abort", abort);
       await handle.close();
     }
   } catch (error) {
@@ -143,29 +241,16 @@ export const readExactHostFile = async (
     }
     throw error;
   }
-};
+}
 
-const readPinnedFile = async (
-  handle: FileHandle,
-  expectedSizeBytes: number,
-  signal: AbortSignal,
-): Promise<Buffer> => {
-  // Read one byte beyond the pinned size. A concurrent append is rejected
-  // without allowing an unbounded read or allocation before the final stat.
-  const buffer = Buffer.allocUnsafe(expectedSizeBytes + 1);
-  let offset = 0;
-  while (offset < buffer.byteLength) {
-    signal.throwIfAborted();
-    const length = Math.min(FILE_READ_CHUNK_BYTES, buffer.byteLength - offset);
-    const { bytesRead } = await handle.read(buffer, offset, length, offset);
-    if (bytesRead === 0) {
-      break;
-    }
-    offset += bytesRead;
-  }
-  signal.throwIfAborted();
-  return buffer.subarray(0, offset);
-};
+function sameFile(left: BigIntStats, right: BigIntStats): boolean {
+  return (
+    sameIdentity(left, right) &&
+    left.size === right.size &&
+    left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs
+  );
+}
 
 interface BigIntFileIdentity {
   readonly dev: bigint;

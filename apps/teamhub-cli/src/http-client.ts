@@ -41,6 +41,20 @@ export async function teamHubData<T>(call: Promise<{ data?: T }>): Promise<T> {
 const DEFAULT_UPGRADE_MAX_RETRIES = 3;
 const DEFAULT_UPGRADE_RETRY_AFTER_SECONDS = 5;
 const MAX_UPGRADE_RETRY_AFTER_SECONDS = 10;
+const HTTP_TIMEOUT_MS = 180_000;
+
+export function transferTimeout() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS).unref();
+  return {
+    signal: controller.signal,
+    refresh: () => timer.refresh(),
+    close() {
+      clearTimeout(timer);
+      controller.abort();
+    },
+  };
+}
 
 function parseRetryAfterSeconds(header: string | null): number | undefined {
   if (!header) return undefined;
@@ -122,7 +136,7 @@ export function createTeamHubClient(
           ...options,
           headers,
           redirect: "error",
-          signal: options.signal ?? AbortSignal.timeout(180_000),
+          signal: options.signal ?? AbortSignal.timeout(HTTP_TIMEOUT_MS),
         });
       } catch {
         timing?.record("http", timing.now() - started, {
@@ -364,9 +378,14 @@ export async function readBounded(
   response: Response,
   limit: number,
 ): Promise<Buffer<ArrayBuffer>> {
-  if (!response.body) return Buffer.alloc(0);
-  const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
+  for await (const chunk of responseChunks(response, limit)) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+export async function* responseChunks(response: Response, limit: number) {
+  if (!response.body) return;
+  const reader = response.body.getReader();
   let size = 0;
   try {
     for (;;) {
@@ -376,14 +395,15 @@ export async function readBounded(
           "The connection closed before the response was complete.",
         );
       });
-      if (next.done) return Buffer.concat(chunks, size);
+      if (next.done) return;
+      if (next.value.byteLength === 0) continue;
       size += next.value.byteLength;
       if (size > limit)
         throw new CliError(
           "invalid_response",
           `The response is larger than ${mebibytes(limit)}.`,
         );
-      chunks.push(next.value);
+      yield next.value;
     }
   } finally {
     await reader.cancel().catch(() => undefined);
