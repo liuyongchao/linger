@@ -3,9 +3,13 @@
 Memory is the `memory` role of `apps/node-services`; its code lives in `src/memory/`. It is an internal service of the unified Wiki, not a standalone knowledge product: it serves HTTP and runs the scheduled sync in process. It maintains the Agent's experiential
 Memory and the derived subject graph. After each publication, Memory projects the Wiki pages as readable files.
 
-The unified Wiki's `wiki` scheduled task collects and stages the full Session Raw and advances the source cursors;
-one LLM Wiki update writes the Session pages and the entity pages that Session supports, without a separate
-Session summary model first. Daily and Weekly use their own period report runner: Daily writes `timeline/daily/`,
+For each new recording, Memory asks the in-process LLM Wiki role to write and validate the personal
+Meeting Notes and Action Items first. It saves the complete Session Markdown with the recording checkpoint
+before launching Tracking Items and submitting the transcript for Wiki entity extraction.
+Meetings reads that summary as soon as the checkpoint is committed. Memory then calls
+`memory_source.notify_meeting_summary_ready` to wake the owner's TeamHub event stream. Failure to
+publish this hint leaves the completed summary intact. Wiki publication and indexing can finish later.
+Daily and Weekly use their own period report runner: Daily writes `timeline/daily/`,
 Weekly writes `timeline/weekly/`. Each generated report's full Markdown is written to PostgreSQL as a Raw source,
 and its Chunks come from that same version; reports submit no Wiki refresh and are not OpenWiki nodes. The prompt,
 output schema and write validation use the same scope. The file system still projects `timeline/daily/` and
@@ -40,6 +44,7 @@ and aliases.
   memory-state/
     evidence/<date>/sessions/            # raw material and collection checkpoints
     raw/                                # index snapshots
+    user-memory-projection/              # publication receipt and staging for me/memory.md
 ```
 
 AnotherMe mounts the personal directory read-only. Meeting and knowledge pages are projected as readable files
@@ -133,6 +138,8 @@ Memory's SQL references only these two schemas and that the pool is created only
   `message_attachments` view expands the `messages.attachments` list).
 - `subject_recordings`: the finished text transcripts in those Rooms, with the generated `quick_notes` title once ready. Private questions and task requests go only to
   the recorder's own AnotherMe.
+- `meeting_summary_inputs` supplies the owner's output language and excludes recordings with pending Quick Notes
+  for up to 12 minutes from file readiness. Failed, absent or already settled Quick Notes allow immediate collection.
 - `finalized_meetings` and `human_can_read_document()`: a meeting is listed while both its recording and transcript Documents are active, carrying the generated `quick_notes` title once ready; `hidden_meetings` holds the meetings the Space's Human removed (hid) from Meetings.
 - `profile_revision_dates`: when each Profile Revision was written, used as the Profile Raw's date.
 - `pocket_notes` and `personal_documents()`: Pocket Notes (without deleted dates), and the current personal
@@ -181,7 +188,8 @@ Core configuration:
   and does not start without it. It also enables the Raw Chunk persistent index and search.
 - The full Raw Chunk reconciliation runs once at service start and then at the built-in interval.
 - Session facts: after Raw Chunk sync finishes an Agent (without blocking indexing), Memory extracts Session facts
-  into `memory_index.session_facts`, following Hindsight retain. Facts come from Room conversations, recording
+  into `memory_index.session_facts`, following Hindsight retain. A source that failed to index does not hold this back: facts are
+  extracted from every source's last indexed version, and the sync still reports the failure. Facts come from Room conversations, recording
   transcripts, Pocket Notes and imported mail; My pages, the Wiki, period reports and the Profile stay chunk-only.
   Mail is chosen by the `- Class:` line TeamHub writes into it: `self_sent`, `direct_inbound` and
   `system_notification` are extracted, and so is every message of a thread with a `self_sent` message; marketing,
@@ -191,11 +199,37 @@ Core configuration:
   process time zone, so a message sent just after midnight belongs to the Human's own day rather than the UTC one.
   Consecutive Chunks form
   windows of at most 3,000 characters, extracted with `apps/node-services/prompts/memory/facts/fact-extraction.md`
-  (the Hindsight concise prompt) at low reasoning effort. Up to 16 windows form one batch, and each batch runs as one
+  (adapted from Hindsight's concise prompt) at low reasoning effort. When a window starts partway through a
+  Room message, Memory prepends the missing timestamp, author and message metadata only to the extraction
+  input. Within an attachment, only the attachment heading is restored, including after internal Markdown
+  headings. Attachment chunks keep the upload time and have no stored speaker. The document can identify
+  its own speaker in the fact text. Both extraction and storage use the first non-whitespace character
+  of the relevant chunk to locate the enclosing header. Room Raw escapes literal attachment markers in
+  message and document bodies. Identical pending windows with conflicting headers get no prefix.
+  Restored headers do not affect chunk boundaries, window content hashes or cached extractions.
+  For speech, the extractor names the speaker
+  in the fact text and preserves questions, guesses, confirmations and corrections. An assistant's guess can
+  match a keyword search and remains attributed to the assistant until the user confirms it. The speaker can
+  differ from the people listed in `who`. When a message lacks a name, the extractor can infer it from matching
+  author IDs or nearby dialogue in the same window if the evidence identifies a single speaker consistent with
+  the message's role. Otherwise it keeps the known role or leaves the speaker unknown.
+  This instruction applies when a window is extracted. It adds no time
+  offsets and leaves existing facts in unchanged windows alone.
+  Up to 16 windows form one batch, and each batch runs as one
   ModelCall chain of kind `memory`, keyed `memory.facts:<sha256 of the batch's sorted window hashes>` so a restart
   asks the same key. Its calls run in order. Each model attempt queues separately, so chat can start before the next
-  step, retry or correction. An answer still invalid after them is split into two halves, and windows whose facts drift into another
-  language are extracted once more; both are steps of the same chain (`first`, `split-<n>`, `<step>-drift`). Each
+  step, retry or correction. The original batch gets up to three attempts. If its answer stays invalid,
+  Memory splits the batch in two. Split calls skip invalid-output retries and retain the usual retries for
+  transient failures. If the first half fails outright with invalid output, the second half does not split
+  again for invalid output, even after it splits for context overflow. With no overflow, this limits
+  a 16-window batch with invalid answers throughout to 11 model attempts
+  across nine chain calls. Memory deduplicates windows by content hash before splitting. A Runtime
+  `context_too_long` result always splits a multi-window request immediately, even after a failed sibling.
+  An oversized single window stays pending. Memory stores
+  completed windows (even those with an empty fact list) and retries missing ones on the next sync. If a half
+  fails and neither half completes a window, Memory reports the failure. An offline Computer still fails the
+  batch. Windows whose facts drift into another
+  language are extracted once more. Both retries use the same chain (`first`, `split-<n>`, `<step>-drift`). Each
   sync keeps at most two batches on the queue at once. Backfill write transactions are short and share Memory's connection pool
   with recall. Windows are recorded by content hash in `memory_index.session_fact_windows`, so only new or changed
   windows are extracted and failed windows retry on the next sync; facts of unchanged windows are rebound to the
@@ -218,9 +252,11 @@ Memory's endpoints mount on the shared Node Services listener (`127.0.0.1:4319` 
   Items from this page alone: open items from the page that it no longer mentions are deleted, the rest is the nightly
   comparison (add, update in place), and expired items are not cleaned up. Without an AnotherMe it answers `204`; a
   model or TeamHub failure answers `503` and TeamHub retries.
-- A meeting follow-up needs no endpoint: once the hourly Wiki or a recording's Session collection stages a formal
-  transcript under `evidence/<date>/sessions/recordings/`, Tracking Items are updated in the background from that
-  transcript alone (no cleanup, never holding the Wiki run). On success it writes a content-hash receipt under
+- After a meeting summary is saved, Memory updates Tracking Items in the background from the original
+  transcript and authorized private context. Meetings reconcile in order per subject, independently of Wiki
+  refreshes. A revision conflict triggers one fresh read and reconciliation. Other failures and repeated conflicts
+  keep the recording trigger pending for its normal backoff, including across restarts. Replays check current
+  authorization and the exact transcript and private context before reusing a receipt. Success writes a receipt under
   `evidence/<date>/sessions/.tracking/` so that night's Daily skips re-reading the unchanged transcript when it is
   the day's only Session source (while still running the nightly prune); when other Session sources exist for the
   day, or when the receipt is missing, unreadable, or stale, that night's Daily reconciles the full day together.
@@ -392,7 +428,7 @@ Memory does not normalize Documents: it reads My pages and imported mail as the 
 Documents whose indexed hash differs, `personal_document_markdown`. A My pages Document is dated by its Version; an
 imported mail message by the send time in its `- Timestamp:` header and named by its `# subject` line, because TeamHub
 stores every message at the time of the import (the Version time and file name are used only when the header has no
-readable time or subject). The normalizer TeamHub's job calls is
+readable time, a time outside the years 1000 to 9999, or no subject). The normalizer TeamHub's job calls is
 `apps/node-services/src/document-normalizer`, served by LLM Wiki in a restricted worker thread of this process. It
 converts PDF, DOC/DOCX, PPTX, XLSX, ODT/ODS/ODP, EPUB, EML/MHTML, Office templates and SVG into canonical Markdown.
 There is no OCR: a PDF gives only its text layer, so a scanned PDF has no text, and raster images are unsupported.
@@ -578,11 +614,18 @@ calendar or rebuild retry, or the next periodic work, and never longer than one 
 settles, a queued rebuild and a manual retry wake it at once; passes stay at least one second
 apart. The source check reads only database metadata; it never reads message text or transcripts or calls a model
 on each pass, and it does not block the hourly tasks from being queued.
-Tasks run in one lane per person (memory subject): one person's Session, Wiki, Daily and rebuild run strictly in
-order, different people run in parallel, and one person being stuck (for example a meeting request waiting for a
-running Wiki refresh) does not block others. The calendar tasks for everyone (hourly Wiki, Daily, Weekly) still run
-in order, and each person's part enters that person's lane. At most four source triggers run at once. The two entries
-below run with the in-process Scheduler; an explicit replay plan does not enable them.
+Each person's local writes, calendar tasks and rebuilds share a serial lane. The scheduler admits up to four
+source collections at once. After the Session checkpoint is committed, a recording releases its collection slot
+and subject lane. Wiki indexing and admission (including waiting for another refresh) and Tracking Items run
+independently. Each person has separate serial queues for Wiki submissions and Tracking Items. Waiting for
+Wiki admission holds no model slot. A single-slot model runs one request at a time. On a Computer that
+supports cancellation, background calls can yield to a new summary and requeue without spending an attempt.
+The monitor limits active triggers to 16 and reserves the last four slots for recording
+summaries. When 12 triggers are busy, new recordings can still publish summaries. Their Wiki and Tracking
+Items work stays in the durable queue until a later scan finds capacity, including after a restart.
+The recording's trigger remains until both finish, and any late Daily takes the lane again.
+The `memory.meeting_summary_ready` event records when the saved summary becomes readable. The two entries below
+run with the in-process Scheduler. An explicit replay plan does not enable them.
 
 - **Quiet Room trigger**: checks the last activity by the `conversation` messages Memory already uses, not
   `rooms.updated_at`, and ignores `agent_runtime` and `task_terminal_notice`. After 10 minutes without a new message
@@ -605,10 +648,22 @@ below run with the in-process Scheduler; an explicit replay plan does not enable
   during the meeting" and "Requests the recorder gave Another Me during the meeting" (Ask requests recognized as tasks
   go into the second, marked with whether they were handed to Another Me). They follow the transcript into the Session
   Evidence, Raw and Chunks; empty sections are omitted, and other members' subjects never read this private content.
-  Recording notes are retired and are no longer a meeting summary source. The deduplication version is then
-  `documentVersionId:sha256:<first 16 characters of the private sections' SHA-256>`, so a new question or a change in
-  a task request's sending state restages the Session; new question creation times also count for discovery. The
-  meeting page only requires the checkpoint to start with the current transcript's `documentVersionId:sha256`.
+  Recording notes are retired and are no longer a meeting summary source. The deduplication version is
+  `documentVersionId:sha256`, with the first 16 hex characters of the rendered private context's SHA-256
+  appended only when that context exists. Changed questions, answers and task requests restage the Session.
+  Quick Notes titles sync separately to the Session Evidence header and Raw Search metadata. A rename preserves
+  the transcript, summary, completed Tracking Items receipt and any pending retry. It never starts a Wiki refresh.
+  The receipt advances only after the renamed evidence and Raw manifest are saved. An interrupted rename can
+  recover the prior evidence hash from the last checkpoint title. Memory saves the old header title before
+  the first rename even when a legacy recording had no Quick Notes title. For older checkpoints, Memory verifies the
+  saved title and current private context before migrating the version. A restart between that migration and
+  the pending trigger update preserves the attempt count and retry time for the same transcript.
+  New question creation times also count for discovery. The meeting reader checks the checkpoint against the
+  current transcript version and hash and requires the Session to cite that exact Document Version. The reader still checks access to both Documents. A failed summary leaves
+  the checkpoint unadvanced for the recording trigger to retry. With no local LLM Wiki role or an older checkpoint,
+  the reader fetches only the missing summaries from the published Wiki in one batch. It skips the query when
+  all matching checkpoints have summaries. Wiki generation reuses a saved Session only for the same owner,
+  recording, transcript version and full evidence hash, which includes any private context.
 
 One UTF-8 transcript is capped at 4,000,000 bytes and keeps the full original text and timecodes. The version
 checkpoint advances only after the Session Evidence and Raw are saved and the downstream pending marker is on disk.
@@ -623,9 +678,10 @@ A pending target and its backoff are saved in Postgres before it is queued; fail
 from one minute to at most one hour, and a success deletes the target. After five failed runs the
 same version is skipped with a `memory_session_trigger_skipped` ERROR log, so it no longer holds the
 subject's lane; a newer message or recording version triggers it again, and a skipped target is
-dropped once it leaves the discovery window. Because the scan runs once
-a minute, a Room is summarized between 10 and 11 minutes after its last message (plus queueing),
-and a ready recording within a minute.
+dropped once it leaves the discovery window. When TeamHub commits a ready recording or settles Quick Notes,
+the PostgreSQL `memory_meeting_ready` notification wakes source discovery. The payload is empty. The scheduler
+coalesces wakes, reruns after a wake during a scan and scans on reconnect. Its minute scan covers missed events,
+listener outages and the Quick Notes timeout. A Room remains subject to its ten-minute quiet period.
 A restart restores pending items; after a Session is written, the subject's Wiki downstream recovery marker is saved
 before the checkpoint is committed. When a targeted source finishes later than the midnight Daily of its date, the
 same subject's Daily → Wiki → Graph for that date runs again, and the recovery marker is cleared only after the whole
@@ -685,7 +741,7 @@ subject's lane is free, so a subject still busy with its own earlier work does n
   Daily output is rewritten unchanged. Each person runs independently: scheduling isolates people and retries only
   those who failed; a manual `daily` without a subject keeps going after one person fails and reports the errors at
   the end.
-- The day read maintains memory.md in the same task as the Daily, before it: the day's raw conversations go to the model, which returns only add, replace and delete edits (a day too large for one task falls back to separate calls that read it in parts above 100,000 characters, with the Daily); an edit drawn from a Session must quote the Human's words found in that Session. The checked edits become one new TeamHub `user_memory_revisions` version for the day, projected to the read-only `me/memory.md`. Days without Sessions skip the step. Each written Weekly updates it the same way, and TeamHub calls `POST /internal/v1/profile-memory-syncs` about a minute after each Profile publication, merging the newer Revision against memory.md's `base_profile_revision_id` (the first one builds memory.md); a sync that keeps failing leaves the last good version. Apart from those Profile syncs, memory.md has no daytime writes. Rollback: `pnpm --filter @linger/node-services memory:user-memory:rollback <memory-subject-key> <version>`.
+- The day read maintains memory.md in the same task as the Daily, before it: the day's raw conversations go to the model, which returns only add, replace and delete edits (a day too large for one task falls back to separate calls that read it in parts above 100,000 characters, with the Daily); an edit drawn from a Session must quote the Human's words found in that Session. The checked edits become one new TeamHub `user_memory_revisions` version for the day, projected to the read-only `me/memory.md`. Days without Sessions skip the step. Each written Weekly updates it the same way, and TeamHub calls `POST /internal/v1/profile-memory-syncs` about a minute after each Profile publication, merging the newer Revision against memory.md's `base_profile_revision_id` (the first one builds memory.md); if local publication fails after the Profile Revision is stored, the job retries the projection and its Memory revision marker without running the model again. Syncing the same Revision also restores a missing `memory.revision` marker so the Agent can mount Memory again. Apart from those Profile syncs, memory.md has no daytime writes. Rollback: `pnpm --filter @linger/node-services memory:user-memory:rollback <memory-subject-key> <version>`.
 - Weekly on its set day (`weekly`): per AnotherMe, isolated and in parallel, each Subject with its own collection and
   prompt. It still waits for the same midnight's Daily task to succeed (when every AnotherMe fails, Daily still blocks
   Weekly). One person's Weekly failure does not interrupt others; when a person finishes, `timeline/weekly/<weekStart>.md`
@@ -703,14 +759,17 @@ the lock is renewed continuously and a lock left by a crash can be recovered aft
 ownership fails closed and never keeps writing alongside the new holder. Atomic JSON and directory replacement still
 bound each individual write.
 
+Recording and Room collection writers publish `collection.json` by atomic rename. A Wiki scan can
+read the last complete collection while another recording is staged.
+
 The Wiki sync sends TeamHub no Session content: after it indexes the subject's Session Raw it calls
 `POST /v0/personal-wikis/{actorId}/memory-refresh` with the date, and for a meeting (a recording run,
 `--capture-id`) the recording's `capture_id`. TeamHub reads the Sessions from `memory_index` and keys the refresh
 intent by the Session set it saw, so a retry of the same Sessions replays the same refresh. A meeting is not
 admitted while another refresh runs (`in_progress`): the sync waits until the Wiki is no longer refreshing and
-sends it again, at most three times, then logs `memory_meeting_wiki_refresh_skipped` (ERROR) and leaves the
-meeting to the night's refresh. No run waits for a publication: Daily, memory.md and Tracking Items read the raw
-conversations.
+sends it again up to three times. If admission is still busy it logs `memory_meeting_wiki_refresh_busy`
+and fails the attempt. The durable trigger retries with backoff. A completed Tracking Items receipt
+prevents another extraction during replay. After admission the caller returns without waiting for publication.
 
 The Daily and Weekly file scope is enforced by
 `apps/node-services/src/memory/sync-policy.ts`, and the prompt shows the same
@@ -931,7 +990,7 @@ The published Wiki pages and the Daily/Weekly reports are sources of the same `m
   by the scheduler's minute-long reconciliation, which also handles edits and deletions. An unreadable directory keeps the
   indexed reports.
 - `readIndexedWiki` and `indexedWikiRevision` read the `wiki` sources for flashback, the knowledge graph and
-  the meeting summary; the revision is a digest of the indexed page versions.
+  the fallback for meeting summaries. The revision is a digest of the indexed page versions.
 - A failed index does not roll back the Wiki or report generation.
 - Session Raw is indexed as `room` and `recording` sources, and those are the Wiki's Session sources: TeamHub
   reads them from this index (`wiki_session_sources`), freezes each at its `source_versions` SHA-256, and the

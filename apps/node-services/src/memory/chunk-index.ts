@@ -273,6 +273,18 @@ export class MemoryChunkIndex implements ChunkSearchProvider {
     );
   }
 
+  /** Refresh only the renamed recording. A stale wake fails the manifest
+   * check in readRawSource and cannot replace a newer title or transcript. */
+  syncRecordingTitle(source: RawSource): Promise<boolean> {
+    const agentId = source.identity.agent_id;
+    return this.#runAgentOperation(
+      agentId,
+      `title:${source.id}:${source.anchorHash}`,
+      () =>
+        this.#indexSource(agentWorkspaceRoot(this.#dataRoot, agentId), source),
+    );
+  }
+
   async #syncRawSources(agentId: string): Promise<number> {
     const workspaceRoot = agentWorkspaceRoot(this.#dataRoot, agentId);
     const { sources } = await this.#localRawSources(agentId);
@@ -602,13 +614,9 @@ export class MemoryChunkIndex implements ChunkSearchProvider {
     );
     indexed += sourceResults.filter((result) => result.changed).length;
     skipped += sourceResults.filter((result) => !result.changed).length;
-    if (failures.length) {
-      throw new AggregateError(
-        failures,
-        `Chunk reconciliation failed for ${failures.length} source(s): ${failures[0]!.message}`,
-      );
-    }
-    // Session facts follow indexed Raw without delaying chunk indexing.
+    // Session facts follow indexed Raw without delaying chunk indexing. A
+    // source that failed keeps its last indexed version, so it must not hold
+    // back the facts of every source that did index.
     if (this.afterAgentSync)
       void this.afterAgentSync(agentId).catch((error: unknown) => {
         memoryLogger().log("error", "memory.session_fact_sync_failed", {
@@ -616,6 +624,12 @@ export class MemoryChunkIndex implements ChunkSearchProvider {
           error,
         });
       });
+    if (failures.length) {
+      throw new AggregateError(
+        failures,
+        `Chunk reconciliation failed for ${failures.length} source(s): ${failures[0]!.message}`,
+      );
+    }
     // A missing local projection is not an authoritative deletion. Only the
     // source owner's lifecycle deletes Raw: a TeamHub inventory without the
     // document, a deleted Room, a revoked Another Me.

@@ -38,6 +38,22 @@ afterEach(async () => {
 });
 
 describe("Wiki refresh candidate HTTP API", () => {
+  it("rejects arbitrary output language instructions before dispatch", async () => {
+    const { httpUrl } = await startServer({
+      backend: {
+        id: "test",
+        async generate() {
+          throw new Error("unexpected dispatch");
+        },
+      },
+    });
+    const result = await fetch(
+      `${httpUrl}/internal/v1/wiki-refreshes/refresh-a/candidates`,
+      requestInit(candidateRequest(), "en, other"),
+    );
+    expect(result.status).toBe(400);
+  });
+
   it("stages a Session from the index with its routing and message citations", async () => {
     const backendRequests: LlmWikiGenerateRequest[] = [];
     const inputs: string[] = [];
@@ -112,10 +128,11 @@ describe("Wiki refresh candidate HTTP API", () => {
 
     const response = await fetch(
       `${httpUrl}/internal/v1/wiki-refreshes/refresh-a/candidates`,
-      requestInit(request),
+      requestInit(request, "zh-CN"),
     );
 
     expect(response.status).toBe(200);
+    expect(backendRequests[0]?.outputLanguage).toBe("zh-CN");
     expect(backendRequests[0]?.changes.added).toMatchObject([
       {
         title: "2026-11-04 Launch.md",
@@ -887,10 +904,16 @@ describe("Wiki refresh candidate HTTP API", () => {
     await service.stop();
     // TeamHub runs a generation a restart stopped again without spending
     // an attempt.
-    await expect(generation).rejects.toMatchObject({
+    const stopping = {
       code: "WIKI_SERVICE_STOPPING",
       disposition: "retryable",
-    });
+      status: 503,
+    };
+    await expect(generation).rejects.toMatchObject(stopping);
+    // An HTTP request can finish reading its body after shutdown starts.
+    await expect(
+      service.generate("refresh-a", candidateRequest(1)),
+    ).rejects.toMatchObject(stopping);
     await expect(readdir(join(stateDirectory, "operations"))).resolves.toEqual(
       [],
     );
@@ -1004,10 +1027,11 @@ async function startServer(input: {
   };
 }
 
-function requestInit(body: unknown): RequestInit {
+function requestInit(body: unknown, language?: string): RequestInit {
   return {
     body: JSON.stringify(body),
     headers: {
+      ...(language && { "X-Linger-Output-Language": language }),
       authorization: `Bearer ${serviceToken}`,
       "content-type": "application/json",
     },
