@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   CapabilityLocalModelsKitExecute,
@@ -67,8 +66,7 @@ async function connect(
   });
   const sent: AgentToDaemonEnvelope[] = [];
   const close = vi.fn();
-  const connection = await acceptNegotiatedConnection(
-    gateway,
+  const connection = await gateway.acceptConnection(
     {
       runnerId: target.computerId,
       credentialGeneration: 0,

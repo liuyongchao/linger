@@ -906,9 +906,7 @@ export async function readByokEnvironment(home: string): Promise<
       !parsed.mode ||
       !["local", "subscription", "byok"].includes(parsed.mode) ||
       !parsed.runtime ||
-      !["claude", "codex", "pi", "antigravity", "freehand"].includes(
-        parsed.runtime,
-      )
+      !["claude", "codex", "pi", "antigravity"].includes(parsed.runtime)
     )
       return undefined;
     const environment: Record<string, string> = {};

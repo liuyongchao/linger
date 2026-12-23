@@ -13,6 +13,8 @@ import {
   LocalDownloadSourceError,
   LocalModelSourceError,
   LocalRuntimeSetupError,
+  LocalCcdtError,
+  type LocalCcdtCommand,
   LocalSkillOperationError,
   type LocalBrowserConnectionCommand,
   type LocalComputerPermissionCommand,
@@ -95,6 +97,7 @@ export interface LocalComputerRouteHandlers {
   ): Promise<Response> | Response;
   getLocalComputerPermissions(context: Context): Promise<Response> | Response;
   actOnLocalComputerPermission(context: Context): Promise<Response> | Response;
+  actOnLocalComputerCcdt(context: Context): Promise<Response> | Response;
   getLocalComputerRuntimeSetup(context: Context): Promise<Response> | Response;
   actOnLocalComputerRuntimeSetup(
     context: Context,
@@ -267,6 +270,12 @@ export const createLocalComputerRouteHandlers = (options: {
       options,
       context,
       parseComputerPermissionAction(await options.readJsonBody(context)),
+    ),
+  actOnLocalComputerCcdt: async (context) =>
+    ccdtStep(
+      options,
+      context,
+      parseCcdtRequest(await options.readJsonBody(context)),
     ),
   getLocalComputerRuntimeSetup: (context) =>
     runtimeSetup(options, context, {
@@ -934,8 +943,7 @@ const isModelSourceRuntime = (
   value === "claude" ||
   value === "codex" ||
   value === "pi" ||
-  value === "antigravity" ||
-  value === "freehand";
+  value === "antigravity";
 
 const parseByokTestRequest = (value: unknown): ByokConfigInput => {
   if (!isRecord(value) || Object.keys(value).some((key) => key !== "byok")) {
@@ -1250,6 +1258,127 @@ const runtimeSetup = async (
     throw runtimeSetupRequestError(error);
   }
 };
+
+const ccdtStep = async (
+  options: {
+    readonly localComputerManagement: LocalComputerManagement | undefined;
+    readonly pathId: (context: Context, name: string) => string;
+  },
+  context: Context,
+  step: Pick<LocalCcdtCommand, "action" | "connection">,
+): Promise<Response> => {
+  const management = requireLocalComputerManagement(
+    options.localComputerManagement,
+  );
+  if (!management.ccdt) {
+    throw new LocalComputerHttpError(
+      503,
+      "ccdt_unavailable",
+      "CCDT is unavailable",
+    );
+  }
+  try {
+    const status = await management.ccdt({
+      tenantId: options.pathId(context, "tenantId"),
+      ownerActorId: options.pathId(context, "ownerActorId"),
+      computerId: options.pathId(context, "computerId"),
+      ...step,
+      signal: context.req.raw.signal,
+    });
+    return writeJson(context, 200, status);
+  } catch (error) {
+    if (error instanceof LocalComputerNotFoundError) {
+      throw new LocalComputerHttpError(
+        404,
+        "local_computer_not_found",
+        error.message,
+      );
+    }
+    if (error instanceof LocalComputerOfflineError) {
+      throw new LocalComputerHttpError(
+        503,
+        "local_computer_offline",
+        error.message,
+      );
+    }
+    if (error instanceof LocalComputerCapabilityError) {
+      throw new LocalComputerHttpError(
+        409,
+        "ccdt_capability_unavailable",
+        error.message,
+      );
+    }
+    if (error instanceof LocalCcdtError) {
+      throw error.code === "CCDT_TIMEOUT"
+        ? new LocalComputerHttpError(503, error.code, error.message)
+        : new LocalComputerHttpError(502, error.code, error.message);
+    }
+    throw error;
+  }
+};
+
+const parseCcdtRequest = (
+  value: unknown,
+): Pick<LocalCcdtCommand, "action" | "connection"> => {
+  const invalid = () =>
+    new LocalComputerHttpError(
+      400,
+      "invalid_ccdt_request",
+      "CCDT request is invalid",
+    );
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => key !== "action" && key !== "connection")
+  ) {
+    throw invalid();
+  }
+  const action = value.action;
+  if (action !== "configure" && action !== "test" && action !== "clear") {
+    throw invalid();
+  }
+  if (value.connection === undefined) {
+    if (action === "configure") throw invalid();
+    return { action };
+  }
+  const connection = value.connection;
+  if (
+    action !== "configure" ||
+    !isRecord(connection) ||
+    typeof connection.server_url !== "string" ||
+    !connection.server_url.startsWith("wss://") ||
+    connection.server_url.length > 512 ||
+    typeof connection.fingerprint !== "string" ||
+    connection.fingerprint.length < 1 ||
+    connection.fingerprint.length > 200 ||
+    typeof connection.token !== "string" ||
+    connection.token.length < 1 ||
+    connection.token.length > 4096 ||
+    typeof connection.revision !== "number" ||
+    !Number.isSafeInteger(connection.revision) ||
+    connection.revision < 1
+  ) {
+    throw invalid();
+  }
+  return {
+    action,
+    connection: {
+      server_url: connection.server_url,
+      fingerprint: connection.fingerprint,
+      token: connection.token,
+      revision: connection.revision,
+    },
+  };
+};
+
+export function registerLocalComputerCcdtRoutes(
+  app: Hono,
+  handlers: Pick<LocalComputerRouteHandlers, "actOnLocalComputerCcdt">,
+): void {
+  const path =
+    "/v1/tenants/:tenantId/owners/:ownerActorId/local-computers/:computerId/ccdt";
+  app.post(path, handlers.actOnLocalComputerCcdt);
+  app.all(path, (context) => methodNotAllowed(context, "POST"));
+}
 
 export function registerLocalComputerRuntimeSetupRoutes(
   app: Hono,

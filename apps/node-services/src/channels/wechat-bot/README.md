@@ -178,3 +178,12 @@ Run `pnpm --filter @linger/node-services exec vitest run tests/channels`.
 For database coverage set `MEMORY_SOURCE_TEST_DATABASE_URL` to a disposable,
 migrated localhost `memory_source_test` database. The test uses a dedicated
 schema and fake Native endpoints. It does not send real WeChat messages.
+
+## Reply failures
+
+When the reply to an incoming message is dropped or its arrival cannot be
+confirmed, the channel logs the status, reason code and job identifiers, then
+sends `delivery_failed` to TeamHub, which writes one Room notice in the bound
+Direct Room. Logs and notices never carry chat text or credentials. A notice
+that cannot be delivered is logged and not retried. Scheduled pushes answer no
+message and get no notice.

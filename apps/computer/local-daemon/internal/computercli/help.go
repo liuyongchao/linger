@@ -5,8 +5,7 @@ import "strings"
 const runtimePathOptions = `  --codex-path <path>          Use this Codex executable
   --claude-path <path>         Use this Claude Code executable
   --pi-path <path>             Use this Pi executable
-  --antigravity-path <path>    Use this Antigravity (agy) executable
-  --freehand-path <path>       Use this FreeHand executable (macOS/Linux)`
+  --antigravity-path <path>    Use this Antigravity (agy) executable`
 
 const configOption = `  --config <path>              Use another Computer config file`
 
@@ -99,15 +98,15 @@ Options:
   linger-computer daemon service stop <name>
 `,
 	"runtime": `Usage:
-  linger-computer runtime check [codex|claude|pi|antigravity|freehand] [options]
-  linger-computer runtime login <codex|claude|antigravity|freehand> [options]
+  linger-computer runtime check [codex|claude|pi|antigravity] [options]
+  linger-computer runtime login <codex|claude|antigravity> [options]
 
 Commands:
-  check                        Check the supported runtimes on this computer
-  login                        Open a subscription runtime here so you can sign in to it
+  check                        Check Codex, Claude Code, Pi, and Antigravity on this computer
+  login                        Open Codex, Claude Code, or Antigravity here so you can sign in to it
 `,
 	"runtime login": `Usage:
-  linger-computer runtime login <codex|claude|antigravity|freehand> [options]
+  linger-computer runtime login <codex|claude|antigravity> [options]
 
 Open a subscription runtime on this terminal so you can sign in to it. The
 runtime starts the way the daemon starts it: its native entry point and, on
@@ -118,7 +117,7 @@ Linger for local models and BYOK (configure it in Settings > Models).
 Options:
 ` + runtimePathOptions + "\n" + configOption + "\n",
 	"runtime check": `Usage:
-  linger-computer runtime check [codex|claude|pi|antigravity|freehand] [options]
+  linger-computer runtime check [codex|claude|pi|antigravity] [options]
 
 Check whether each runtime is installed, signed in, and compatible.
 Works without login and without a running daemon.

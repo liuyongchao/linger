@@ -3892,9 +3892,9 @@ describe("ModelQueue BYOK scheduling", () => {
     // resolveQueueEndpoint maps pi-default and legacy local/BYOK aliases onto concrete lanes.
     const catalog = {
       codex: [],
+      ccdt: [],
       claude: [],
       antigravity: [],
-      freehand: [],
       pi: [
         {
           id: modelA,

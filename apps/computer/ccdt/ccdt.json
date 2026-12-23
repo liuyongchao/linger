@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "version": "0.3.30",
+  "release_url": "https://github.com/sun168567/cc-desk-tunnel/releases/download/v0.3.30",
+  "targets": {
+    "win32-x64": {
+      "archive": "ccdt-0.3.30-windows-x64.zip",
+      "sha256": "8b896a61b529fb95b99f5a7efb7029d16ba6c1ffa3af6086f1cf20bf0219205a"
+    },
+    "darwin-arm64": {
+      "archive": "ccdt-0.3.30-mac-arm64.tar.gz",
+      "sha256": "e36a6a9213784abf2a9cd9570c65547bd5c0a3381438408d08be1e02c81b5d1e"
+    },
+    "darwin-x64": {
+      "archive": "ccdt-0.3.30-mac-x64.tar.gz",
+      "sha256": "fd59947f1208801bd6ca2ce9f2050395fc729c4c5810af3ed8b8ba29dcf46d6c"
+    }
+  }
+}

@@ -10,7 +10,6 @@ const hostDefaults: Readonly<Record<string, string>> = {
   "codex-default": "Codex",
   "pi-default": "Pi",
   "antigravity-default": "Antigravity",
-  "freehand-default": "FreeHand",
 };
 
 const DEFAULT_PREFIX_RE = /^default(?:\s*\(recommended\))?\s*[·•]\s*(.+)$/i;

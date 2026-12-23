@@ -63,19 +63,6 @@ func (e *probePreparationError) Unwrap() error {
 }
 
 func probeRuntime(ctx context.Context, runtimeType, executable string, environment map[string]string, timeout time.Duration, options probeOptions) runtimeProbeOutcome {
-	if runtimeType == "freehand" {
-		catalog, ready, err := native.ProbeFreeHandConfiguration(environment)
-		if err != nil {
-			return runtimeProbeOutcome{Status: "error", Code: "RUNTIME_DIAGNOSTIC_FAILED", Message: err.Error()}
-		}
-		if err := probeRuntimeProtocol(ctx, runtimeType, executable, environment, timeout, options.tempBase); err != nil {
-			return runtimeProbeOutcome{Status: "incompatible", Code: "RUNTIME_INCOMPATIBLE", Message: "FreeHand ACP handshake failed"}
-		}
-		if !ready {
-			return runtimeProbeOutcome{Status: "authentication_required", Code: "RUNTIME_AUTHENTICATION_REQUIRED", Message: "Sign in to FreeHand for its configured provider", protocolVerified: true}
-		}
-		return runtimeProbeOutcome{Status: "ready", protocolVerified: true, catalog: &catalog}
-	}
 	if runtimeType == "pi" {
 		return probePiRuntime(ctx, executable, environment, timeout, options)
 	}
@@ -123,9 +110,6 @@ func probeRuntimeProtocol(ctx context.Context, runtimeType, executable string, e
 		// make the probe report a false protocol incompatibility.
 		payload = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"linger-computer-doctor","title":"Linger Computer Doctor","version":"1.0.0"},"capabilities":null}}` + "\n"
 
-	case "freehand":
-		args = []string{"acp"}
-		payload = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` + "\n"
 	case "antigravity":
 		probeArgs, releaseProbe, err := native.PrepareAntigravityProtocolProbe(tempBase)
 		if err != nil {
@@ -203,7 +187,7 @@ func protocolProbeResponseMatches(runtimeType string, response map[string]any) b
 	case "codex":
 		_, result := response["result"].(map[string]any)
 		return response["id"] == float64(1) && result
-	case "antigravity", "freehand":
+	case "antigravity":
 		result, ok := response["result"].(map[string]any)
 		return ok && response["id"] == float64(1) && result["protocolVersion"] == float64(1)
 

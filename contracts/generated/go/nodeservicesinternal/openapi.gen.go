@@ -371,6 +371,57 @@ func (e CancelAgentRunResultStatus) Valid() bool {
 	}
 }
 
+// Defines values for CcdtAction.
+const (
+	CcdtActionClear     CcdtAction = "clear"
+	CcdtActionConfigure CcdtAction = "configure"
+	CcdtActionTest      CcdtAction = "test"
+)
+
+// Valid indicates whether the value is a known member of the CcdtAction enum.
+func (e CcdtAction) Valid() bool {
+	switch e {
+	case CcdtActionClear:
+		return true
+	case CcdtActionConfigure:
+		return true
+	case CcdtActionTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CcdtComputerState.
+const (
+	CcdtComputerStateCleared     CcdtComputerState = "cleared"
+	CcdtComputerStateDisabled    CcdtComputerState = "disabled"
+	CcdtComputerStateFailed      CcdtComputerState = "failed"
+	CcdtComputerStateOffline     CcdtComputerState = "offline"
+	CcdtComputerStateReady       CcdtComputerState = "ready"
+	CcdtComputerStateUnsupported CcdtComputerState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the CcdtComputerState enum.
+func (e CcdtComputerState) Valid() bool {
+	switch e {
+	case CcdtComputerStateCleared:
+		return true
+	case CcdtComputerStateDisabled:
+		return true
+	case CcdtComputerStateFailed:
+		return true
+	case CcdtComputerStateOffline:
+		return true
+	case CcdtComputerStateReady:
+		return true
+	case CcdtComputerStateUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComputerPermissionActionAction.
 const (
 	ComputerPermissionActionOpenSettings ComputerPermissionActionAction = "open_settings"
@@ -1663,7 +1714,6 @@ const (
 	ManagedSetupRuntimeAntigravity ManagedSetupRuntime = "antigravity"
 	ManagedSetupRuntimeClaude      ManagedSetupRuntime = "claude"
 	ManagedSetupRuntimeCodex       ManagedSetupRuntime = "codex"
-	ManagedSetupRuntimeFreehand    ManagedSetupRuntime = "freehand"
 )
 
 // Valid indicates whether the value is a known member of the ManagedSetupRuntime enum.
@@ -1674,8 +1724,6 @@ func (e ManagedSetupRuntime) Valid() bool {
 	case ManagedSetupRuntimeClaude:
 		return true
 	case ManagedSetupRuntimeCodex:
-		return true
-	case ManagedSetupRuntimeFreehand:
 		return true
 	default:
 		return false
@@ -1852,7 +1900,6 @@ const (
 	ModelSourceRuntimeAntigravity ModelSourceRuntime = "antigravity"
 	ModelSourceRuntimeClaude      ModelSourceRuntime = "claude"
 	ModelSourceRuntimeCodex       ModelSourceRuntime = "codex"
-	ModelSourceRuntimeFreehand    ModelSourceRuntime = "freehand"
 	ModelSourceRuntimePi          ModelSourceRuntime = "pi"
 )
 
@@ -1864,8 +1911,6 @@ func (e ModelSourceRuntime) Valid() bool {
 	case ModelSourceRuntimeClaude:
 		return true
 	case ModelSourceRuntimeCodex:
-		return true
-	case ModelSourceRuntimeFreehand:
 		return true
 	case ModelSourceRuntimePi:
 		return true
@@ -2411,6 +2456,24 @@ func (e WikiRefreshSessionSourceKind) Valid() bool {
 	}
 }
 
+// Defines values for GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage.
+const (
+	En   GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage = "en"
+	ZhCN GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage = "zh-CN"
+)
+
+// Valid indicates whether the value is a known member of the GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage enum.
+func (e GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case ZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
 // AgentDebugHistoryInstructionBlock defines model for AgentDebugHistoryInstructionBlock.
 type AgentDebugHistoryInstructionBlock struct {
 	ContentOrdinal *int   `json:"content_ordinal,omitempty"`
@@ -2774,6 +2837,41 @@ type CancelAgentRunResult struct {
 
 // CancelAgentRunResultStatus defines model for CancelAgentRunResult.Status.
 type CancelAgentRunResultStatus string
+
+// CcdtAction configure signs a Computer in, test checks its connection again, clear signs it out.
+type CcdtAction string
+
+// CcdtCommandRequest One CCDT step for an owned Local Computer; configure carries the connection.
+type CcdtCommandRequest struct {
+	// Action configure signs a Computer in, test checks its connection again, clear signs it out.
+	Action     CcdtAction `json:"action"`
+	Connection *struct {
+		Fingerprint string `json:"fingerprint"`
+		Revision    int    `json:"revision"`
+		ServerUrl   string `json:"server_url"`
+		Token       string `json:"token"`
+	} `json:"connection,omitempty"`
+}
+
+// CcdtCommandStatus What one Computer reported after a CCDT step.
+type CcdtCommandStatus struct {
+	CheckedAt  time.Time  `json:"checked_at"`
+	Error      *CcdtError `json:"error,omitempty"`
+	ModelCount int        `json:"model_count"`
+
+	// State ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+	State   CcdtComputerState `json:"state"`
+	Version *string           `json:"version,omitempty"`
+}
+
+// CcdtComputerState ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+type CcdtComputerState string
+
+// CcdtError defines model for CcdtError.
+type CcdtError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
 
 // CommentAnchorDocumentChange Marks a Comment thread on the selection a read-only commenter quoted; an editable session writes the mark itself.
 type CommentAnchorDocumentChange struct {
@@ -4825,6 +4923,15 @@ type GetMemoryRebuildParams struct {
 	OwnerActorId *AgentId `form:"owner_actor_id,omitempty" json:"owner_actor_id,omitempty"`
 }
 
+// GenerateWikiRefreshCandidatesParams defines parameters for GenerateWikiRefreshCandidates.
+type GenerateWikiRefreshCandidatesParams struct {
+	// XLingerOutputLanguage The Wiki owner's explicit language choice. Without it, follow the source language.
+	XLingerOutputLanguage *GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage `json:"X-Linger-Output-Language,omitempty"`
+}
+
+// GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage defines parameters for GenerateWikiRefreshCandidates.
+type GenerateWikiRefreshCandidatesParamsXLingerOutputLanguage string
+
 // NormalizeDocumentParams defines parameters for NormalizeDocument.
 type NormalizeDocumentParams struct {
 	// XSourceMediaType Canonical media type recorded for the immutable source Version.
@@ -4914,6 +5021,9 @@ type ConfigureLocalComputerBrowserConnectionJSONRequestBody = BrowserConnectionC
 
 // StartLocalComputerBrowserPairingJSONRequestBody defines body for StartLocalComputerBrowserPairing for application/json ContentType.
 type StartLocalComputerBrowserPairingJSONRequestBody = BrowserPairingStartRequest
+
+// ActOnLocalComputerCcdtJSONRequestBody defines body for ActOnLocalComputerCcdt for application/json ContentType.
+type ActOnLocalComputerCcdtJSONRequestBody = CcdtCommandRequest
 
 // SetLocalComputerDownloadSourceJSONRequestBody defines body for SetLocalComputerDownloadSource for application/json ContentType.
 type SetLocalComputerDownloadSourceJSONRequestBody = DownloadSourcePreferenceRequest
@@ -6035,9 +6145,9 @@ type ClientInterface interface {
 	TranscribeLocalAsr(ctx context.Context, body TranscribeLocalAsrJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GenerateWikiRefreshCandidatesWithBody request with any body
-	GenerateWikiRefreshCandidatesWithBody(ctx context.Context, wikiRefreshId TeamHubId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GenerateWikiRefreshCandidatesWithBody(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	GenerateWikiRefreshCandidates(ctx context.Context, wikiRefreshId TeamHubId, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GenerateWikiRefreshCandidates(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetLlmWikiReadiness request
 	GetLlmWikiReadiness(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6123,6 +6233,11 @@ type ClientInterface interface {
 
 	// SkipLocalComputerBrowserConnection request
 	SkipLocalComputerBrowserConnection(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ActOnLocalComputerCcdtWithBody request with any body
+	ActOnLocalComputerCcdtWithBody(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ActOnLocalComputerCcdt(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, body ActOnLocalComputerCcdtJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetLocalComputerDownloadSource request
 	GetLocalComputerDownloadSource(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6599,8 +6714,8 @@ func (c *Client) TranscribeLocalAsr(ctx context.Context, body TranscribeLocalAsr
 	return c.Client.Do(req)
 }
 
-func (c *Client) GenerateWikiRefreshCandidatesWithBody(ctx context.Context, wikiRefreshId TeamHubId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGenerateWikiRefreshCandidatesRequestWithBody(c.Server, wikiRefreshId, contentType, body)
+func (c *Client) GenerateWikiRefreshCandidatesWithBody(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateWikiRefreshCandidatesRequestWithBody(c.Server, wikiRefreshId, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -6611,8 +6726,8 @@ func (c *Client) GenerateWikiRefreshCandidatesWithBody(ctx context.Context, wiki
 	return c.Client.Do(req)
 }
 
-func (c *Client) GenerateWikiRefreshCandidates(ctx context.Context, wikiRefreshId TeamHubId, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGenerateWikiRefreshCandidatesRequest(c.Server, wikiRefreshId, body)
+func (c *Client) GenerateWikiRefreshCandidates(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGenerateWikiRefreshCandidatesRequest(c.Server, wikiRefreshId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -6997,6 +7112,30 @@ func (c *Client) StartLocalComputerBrowserPairing(ctx context.Context, tenantId 
 
 func (c *Client) SkipLocalComputerBrowserConnection(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSkipLocalComputerBrowserConnectionRequest(c.Server, tenantId, ownerActorId, computerId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ActOnLocalComputerCcdtWithBody(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewActOnLocalComputerCcdtRequestWithBody(c.Server, tenantId, ownerActorId, computerId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ActOnLocalComputerCcdt(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, body ActOnLocalComputerCcdtJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewActOnLocalComputerCcdtRequest(c.Server, tenantId, ownerActorId, computerId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8221,18 +8360,18 @@ func NewTranscribeLocalAsrRequestWithBody(server string, contentType string, bod
 }
 
 // NewGenerateWikiRefreshCandidatesRequest calls the generic GenerateWikiRefreshCandidates builder with application/json body
-func NewGenerateWikiRefreshCandidatesRequest(server string, wikiRefreshId TeamHubId, body GenerateWikiRefreshCandidatesJSONRequestBody) (*http.Request, error) {
+func NewGenerateWikiRefreshCandidatesRequest(server string, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, body GenerateWikiRefreshCandidatesJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewGenerateWikiRefreshCandidatesRequestWithBody(server, wikiRefreshId, "application/json", bodyReader)
+	return NewGenerateWikiRefreshCandidatesRequestWithBody(server, wikiRefreshId, params, "application/json", bodyReader)
 }
 
 // NewGenerateWikiRefreshCandidatesRequestWithBody generates requests for GenerateWikiRefreshCandidates with any type of body
-func NewGenerateWikiRefreshCandidatesRequestWithBody(server string, wikiRefreshId TeamHubId, contentType string, body io.Reader) (*http.Request, error) {
+func NewGenerateWikiRefreshCandidatesRequestWithBody(server string, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -8263,6 +8402,21 @@ func NewGenerateWikiRefreshCandidatesRequestWithBody(server string, wikiRefreshI
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.XLingerOutputLanguage != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-Linger-Output-Language", *params.XLingerOutputLanguage, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("X-Linger-Output-Language", headerParam0)
+		}
+
+	}
 
 	return req, nil
 }
@@ -9183,6 +9337,67 @@ func NewSkipLocalComputerBrowserConnectionRequest(server string, tenantId Tenant
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewActOnLocalComputerCcdtRequest calls the generic ActOnLocalComputerCcdt builder with application/json body
+func NewActOnLocalComputerCcdtRequest(server string, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, body ActOnLocalComputerCcdtJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewActOnLocalComputerCcdtRequestWithBody(server, tenantId, ownerActorId, computerId, "application/json", bodyReader)
+}
+
+// NewActOnLocalComputerCcdtRequestWithBody generates requests for ActOnLocalComputerCcdt with any type of body
+func NewActOnLocalComputerCcdtRequestWithBody(server string, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "tenantId", tenantId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "ownerActorId", ownerActorId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "computerId", computerId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tenants/%s/owners/%s/local-computers/%s/ccdt", pathParam0, pathParam1, pathParam2)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -10322,9 +10537,9 @@ type ClientWithResponsesInterface interface {
 	TranscribeLocalAsrWithResponse(ctx context.Context, body TranscribeLocalAsrJSONRequestBody, reqEditors ...RequestEditorFn) (*TranscribeLocalAsrResponse, error)
 
 	// GenerateWikiRefreshCandidatesWithBodyWithResponse request with any body
-	GenerateWikiRefreshCandidatesWithBodyWithResponse(ctx context.Context, wikiRefreshId TeamHubId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error)
+	GenerateWikiRefreshCandidatesWithBodyWithResponse(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error)
 
-	GenerateWikiRefreshCandidatesWithResponse(ctx context.Context, wikiRefreshId TeamHubId, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error)
+	GenerateWikiRefreshCandidatesWithResponse(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error)
 
 	// GetLlmWikiReadinessWithResponse request
 	GetLlmWikiReadinessWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetLlmWikiReadinessResponse, error)
@@ -10410,6 +10625,11 @@ type ClientWithResponsesInterface interface {
 
 	// SkipLocalComputerBrowserConnectionWithResponse request
 	SkipLocalComputerBrowserConnectionWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, reqEditors ...RequestEditorFn) (*SkipLocalComputerBrowserConnectionResponse, error)
+
+	// ActOnLocalComputerCcdtWithBodyWithResponse request with any body
+	ActOnLocalComputerCcdtWithBodyWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ActOnLocalComputerCcdtResponse, error)
+
+	ActOnLocalComputerCcdtWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, body ActOnLocalComputerCcdtJSONRequestBody, reqEditors ...RequestEditorFn) (*ActOnLocalComputerCcdtResponse, error)
 
 	// GetLocalComputerDownloadSourceWithResponse request
 	GetLocalComputerDownloadSourceWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, reqEditors ...RequestEditorFn) (*GetLocalComputerDownloadSourceResponse, error)
@@ -11865,6 +12085,42 @@ func (r SkipLocalComputerBrowserConnectionResponse) ContentType() string {
 	return ""
 }
 
+type ActOnLocalComputerCcdtResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *CcdtCommandStatus
+	JSON400      *BadRequest
+	JSON401      *Unauthenticated
+	JSON404      *NotFound
+	JSON409      *Conflict
+	JSON502      *BadGateway
+	JSON503      *ServiceUnavailable
+}
+
+// Status returns HTTPResponse.Status
+func (r ActOnLocalComputerCcdtResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ActOnLocalComputerCcdtResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ActOnLocalComputerCcdtResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetLocalComputerDownloadSourceResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -12788,16 +13044,16 @@ func (c *ClientWithResponses) TranscribeLocalAsrWithResponse(ctx context.Context
 }
 
 // GenerateWikiRefreshCandidatesWithBodyWithResponse request with arbitrary body returning *GenerateWikiRefreshCandidatesResponse
-func (c *ClientWithResponses) GenerateWikiRefreshCandidatesWithBodyWithResponse(ctx context.Context, wikiRefreshId TeamHubId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error) {
-	rsp, err := c.GenerateWikiRefreshCandidatesWithBody(ctx, wikiRefreshId, contentType, body, reqEditors...)
+func (c *ClientWithResponses) GenerateWikiRefreshCandidatesWithBodyWithResponse(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error) {
+	rsp, err := c.GenerateWikiRefreshCandidatesWithBody(ctx, wikiRefreshId, params, contentType, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
 	return ParseGenerateWikiRefreshCandidatesResponse(rsp)
 }
 
-func (c *ClientWithResponses) GenerateWikiRefreshCandidatesWithResponse(ctx context.Context, wikiRefreshId TeamHubId, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error) {
-	rsp, err := c.GenerateWikiRefreshCandidates(ctx, wikiRefreshId, body, reqEditors...)
+func (c *ClientWithResponses) GenerateWikiRefreshCandidatesWithResponse(ctx context.Context, wikiRefreshId TeamHubId, params *GenerateWikiRefreshCandidatesParams, body GenerateWikiRefreshCandidatesJSONRequestBody, reqEditors ...RequestEditorFn) (*GenerateWikiRefreshCandidatesResponse, error) {
+	rsp, err := c.GenerateWikiRefreshCandidates(ctx, wikiRefreshId, params, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -13079,6 +13335,23 @@ func (c *ClientWithResponses) SkipLocalComputerBrowserConnectionWithResponse(ctx
 		return nil, err
 	}
 	return ParseSkipLocalComputerBrowserConnectionResponse(rsp)
+}
+
+// ActOnLocalComputerCcdtWithBodyWithResponse request with arbitrary body returning *ActOnLocalComputerCcdtResponse
+func (c *ClientWithResponses) ActOnLocalComputerCcdtWithBodyWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ActOnLocalComputerCcdtResponse, error) {
+	rsp, err := c.ActOnLocalComputerCcdtWithBody(ctx, tenantId, ownerActorId, computerId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseActOnLocalComputerCcdtResponse(rsp)
+}
+
+func (c *ClientWithResponses) ActOnLocalComputerCcdtWithResponse(ctx context.Context, tenantId TenantId, ownerActorId OwnerActorId, computerId ComputerId, body ActOnLocalComputerCcdtJSONRequestBody, reqEditors ...RequestEditorFn) (*ActOnLocalComputerCcdtResponse, error) {
+	rsp, err := c.ActOnLocalComputerCcdt(ctx, tenantId, ownerActorId, computerId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseActOnLocalComputerCcdtResponse(rsp)
 }
 
 // GetLocalComputerDownloadSourceWithResponse request returning *GetLocalComputerDownloadSourceResponse
@@ -15340,6 +15613,74 @@ func ParseSkipLocalComputerBrowserConnectionResponse(rsp *http.Response) (*SkipL
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Unauthenticated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest NotFound
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest BadGateway
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ServiceUnavailable
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseActOnLocalComputerCcdtResponse parses an HTTP response from a ActOnLocalComputerCcdtWithResponse call
+func ParseActOnLocalComputerCcdtResponse(rsp *http.Response) (*ActOnLocalComputerCcdtResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ActOnLocalComputerCcdtResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CcdtCommandStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthenticated

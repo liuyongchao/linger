@@ -206,34 +206,29 @@ func resizeImageRGBA(src image.Image, dstW, dstH int) *image.RGBA {
 // retain full source resolution. Images already within maxEdge preserve existing
 // PNG/JPEG compaction semantics.
 func prepareOptimalImagePart(part json.RawMessage, maxEdge int, surface string, isViewport bool) (deliveredPart json.RawMessage, info imageScaleInfo, rawSource []byte, scaleNote string, ok bool, err error) {
-	// Optional compaction must preserve the original part on a format failure.
-	original := func() (json.RawMessage, imageScaleInfo, []byte, string, bool, error) {
-		return part, info, rawSource, "", rawSource != nil, nil
-	}
 	var imgPart struct {
 		Type     string `json:"type"`
 		MimeType string `json:"mimeType"`
 		Data     string `json:"data"`
 	}
 	if json.Unmarshal(part, &imgPart) != nil || imgPart.Type != "image" || imgPart.Data == "" {
-		return original()
+		return part, imageScaleInfo{}, nil, "", false, nil
 	}
 	rawBytes, decErr := base64.StdEncoding.DecodeString(imgPart.Data)
 	if decErr != nil {
-		return original()
+		return part, imageScaleInfo{}, nil, "", false, nil
 	}
 	decoded, format, decodeErr := decodeImageBounded(rawBytes)
 	if decodeErr != nil {
 		if errors.Is(decodeErr, errDecodePixelBudgetExceeded) {
 			return nil, imageScaleInfo{}, nil, "", false, decodeErr
 		}
-		return original()
+		return part, imageScaleInfo{}, nil, "", false, nil
 	}
 	srcW, srcH := decoded.Bounds().Dx(), decoded.Bounds().Dy()
 	if srcW <= 0 || srcH <= 0 {
-		return original()
+		return part, imageScaleInfo{}, nil, "", false, nil
 	}
-	rawSource = rawBytes
 	dstW, dstH, scaled := optimalGroundingSize(srcW, srcH, maxEdge)
 	info = imageScaleInfo{
 		LogicalWidth:  srcW,
@@ -264,7 +259,7 @@ func prepareOptimalImagePart(part json.RawMessage, maxEdge int, surface string, 
 	downscaled := downscaleImage(decoded, dstW, dstH)
 	mimeType, encodedData, err := encodeCompactedImage(downscaled, screenshotJPEGQuality)
 	if err != nil {
-		info = imageScaleInfo{
+		return part, imageScaleInfo{
 			LogicalWidth:  srcW,
 			LogicalHeight: srcH,
 			ImageWidth:    srcW,
@@ -272,18 +267,17 @@ func prepareOptimalImagePart(part json.RawMessage, maxEdge int, surface string, 
 			ScaleX:        1,
 			ScaleY:        1,
 			Scaled:        false,
-		}
-		return original()
+		}, rawBytes, "", true, nil
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(part, &fields) != nil {
-		return original()
+		return part, info, rawBytes, "", true, nil
 	}
 	fields["mimeType"], _ = json.Marshal(mimeType)
 	fields["data"], _ = json.Marshal(encodedData)
 	updated, err := json.Marshal(fields)
 	if err != nil {
-		return original()
+		return part, info, rawBytes, "", true, nil
 	}
 	switch {
 	case isViewport:
@@ -909,7 +903,8 @@ func drawBitmapText(img *image.RGBA, x, y int, text string, scale int, fg color.
 			cx += 6 * scale
 			continue
 		}
-		for row, bits := range glyph {
+		for row := range 7 {
+			bits := glyph[row]
 			for col := range 5 {
 				if bits&(1<<(4-col)) != 0 {
 					for sy := range scale {

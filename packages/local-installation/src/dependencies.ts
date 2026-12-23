@@ -10,7 +10,7 @@ import {
   type RuntimeDependencies,
 } from "./managed-runtimes.js";
 
-export type Dependency = "codex" | "claude" | "pi" | "antigravity" | "freehand";
+export type Dependency = "codex" | "claude" | "pi" | "antigravity";
 export interface PreparationOptions {
   home: string;
   dependency: Dependency;

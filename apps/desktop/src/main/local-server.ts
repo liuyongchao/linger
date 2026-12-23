@@ -287,7 +287,6 @@ export interface LocalServerPlan {
     | "claude"
     | "pi"
     | "antigravity"
-    | "freehand"
     | "local";
   // Optional BYOK configuration connected directly to Linger's bundled Pi.
   readonly byok?: SetupByokConfig;
@@ -295,12 +294,7 @@ export interface LocalServerPlan {
   readonly keys?: ProviderKeyChanges;
   // Other subscription runtimes signed in here that the installation also
   // configures beside the one it runs by default (codex, claude, or antigravity).
-  readonly linkedRuntimes?: readonly (
-    | "codex"
-    | "claude"
-    | "antigravity"
-    | "freehand"
-  )[];
+  readonly linkedRuntimes?: readonly ("codex" | "claude" | "antigravity")[];
   // The local model picked on the page (`<catalog id>:<quant>`); the local
   // runtime installs exactly it.
   readonly localModel?: string;
@@ -396,12 +390,7 @@ export interface LocalServerLocation {
   readonly minFreeBytes?: number;
 }
 
-export type LocalRuntime =
-  | "codex"
-  | "claude"
-  | "pi"
-  | "antigravity"
-  | "freehand";
+export type LocalRuntime = "codex" | "claude" | "pi" | "antigravity";
 
 // The AI runtime's own sign-in, which the installer runs; while the setup
 // page waits for it. No secret passes through here: the person signs in on
@@ -2601,7 +2590,6 @@ export class LocalServerModule implements Module {
       "claude",
       "pi",
       "antigravity",
-      "freehand",
     ]);
     const runtimes: SetupDetectedRuntime[] = Array.isArray(report.runtimes)
       ? report.runtimes.flatMap((entry): SetupDetectedRuntime[] => {
@@ -2829,12 +2817,6 @@ export class LocalServerModule implements Module {
   }
 
   async #install(plan: LocalServerPlan): Promise<void> {
-    if (
-      (plan.runtime === "freehand" ||
-        plan.linkedRuntimes?.includes("freehand")) &&
-      (this.#options.platform ?? process.platform) === "win32"
-    )
-      throw new Error("FreeHand is not supported on Windows.");
     const status = this.status();
     if (!status.available)
       throw new Error("Running Linger on this computer is not supported here");
@@ -2859,8 +2841,7 @@ export class LocalServerModule implements Module {
         ? "local"
         : plan.runtime === "codex" ||
             plan.runtime === "claude" ||
-            plan.runtime === "antigravity" ||
-            plan.runtime === "freehand"
+            plan.runtime === "antigravity"
           ? "subscription"
           : undefined;
     this.#attempt += 1;
@@ -7212,7 +7193,6 @@ const RUNTIME_NAMES: Record<string, string> = {
   claude: "Claude Code",
   pi: "Pi",
   antigravity: "Antigravity",
-  freehand: "FreeHand",
 };
 
 const RUNTIME_STATES: Record<string, string> = {
@@ -7885,8 +7865,7 @@ export class InstallerApi {
       const linkedRuntimes =
         setupChoice === "codex" ||
         setupChoice === "claude" ||
-        setupChoice === "antigravity" ||
-        setupChoice === "freehand"
+        setupChoice === "antigravity"
           ? (plan.linkedRuntimes ?? []).filter(
               (runtime) => runtime !== setupChoice,
             )
@@ -8375,8 +8354,7 @@ const setupRuntime = (choice: string | undefined): LocalRuntime | undefined =>
     : choice === "codex" ||
         choice === "claude" ||
         choice === "pi" ||
-        choice === "antigravity" ||
-        choice === "freehand"
+        choice === "antigravity"
       ? choice
       : undefined;
 

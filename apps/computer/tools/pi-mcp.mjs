@@ -3,11 +3,6 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { isAbsolute, win32 } from "node:path";
 import {
-  CHARACTER_SCAN_STOP_ERROR,
-  REPEAT_LOOP_STOP_ERROR,
-  registerLoopRecovery,
-} from "./pi-loop-recovery.mjs";
-import {
   buildUiObservationMaskStub,
   extractUiExecObservationMeta,
   isPlainRecord,
@@ -69,7 +64,6 @@ const UI_FEATURE_KEYS = [
   "browser_fast",
   "mask",
   "think_gears",
-  "pi_recovery",
   "micro_prefix",
   "app_hints",
   "pip",
@@ -642,7 +636,6 @@ function uiExecCodeSignature(input) {
 // to REPEAT_LOOP_MAX_PERIOD calls coming round again with the same results.
 const REPEAT_LOOP_WARN_THRESHOLD = 3;
 const REPEAT_LOOP_BLOCK_THRESHOLD = 5;
-const REPEAT_LOOP_STOP_TURNS = 3;
 const REPEAT_LOOP_MAX_PERIOD = 3;
 const REPEAT_LOOP_HISTORY =
   REPEAT_LOOP_MAX_PERIOD * (REPEAT_LOOP_BLOCK_THRESHOLD + 1);
@@ -726,25 +719,12 @@ function repeatLoopOf(history) {
   return found;
 }
 
-function requestedCalls(message) {
-  return Array.isArray(message?.content)
-    ? message.content.filter((block) => block?.type === "toolCall")
-    : [];
-}
-
-function requestedCallKey(call) {
-  return repeatLoopCall({ toolName: call.name, input: call.arguments });
-}
-
 class FailureLoopTracker {
   #streakSignature = "";
   #streakCount = 0;
   #uiConsecutiveErrors = 0;
   #repeatHistory = [];
   #repeatWarned = false;
-  #blockedRepeatIds = new Set();
-  #blockedRepeatTurns = [];
-  #blockedBeforeReread = [];
 
   reset() {
     this.#streakSignature = "";
@@ -752,72 +732,10 @@ class FailureLoopTracker {
     this.#uiConsecutiveErrors = 0;
     this.#repeatHistory = [];
     this.#repeatWarned = false;
-    this.#blockedRepeatIds.clear();
-    this.#blockedRepeatTurns = [];
-    this.#blockedBeforeReread = [];
   }
 
   beforeToolCall(event) {
-    const failure = this.#blockFailureLoop(event);
-    // The failure guard can also match a repeat. Keep its advice, but count the block.
-    const repeat = this.#blockRepeatLoop(event);
-    if (repeat && event.toolCallId)
-      this.#blockedRepeatIds.add(event.toolCallId);
-    return failure ?? repeat;
-  }
-
-  onTurnEnd(message) {
-    const calls = requestedCalls(message);
-    this.#blockedBeforeReread = [];
-    if (
-      calls.length &&
-      calls.every((call) => this.#blockedRepeatIds.has(call.id))
-    ) {
-      // Pi can coerce arguments before tool_call. Match the next response
-      // against what the model requested, using IDs to confirm actual blocks.
-      this.#blockedRepeatTurns.push(new Set(calls.map(requestedCallKey)));
-      if (this.#blockedRepeatTurns.length > REPEAT_LOOP_STOP_TURNS)
-        this.#blockedRepeatTurns.shift();
-    } else {
-      // A different read limit can return the exact same text. Allow that
-      // read, but remember the blocked calls for just the next response.
-      const last = this.#repeatHistory.at(-1);
-      if (
-        this.#blockedRepeatTurns.length >= REPEAT_LOOP_STOP_TURNS - 1 &&
-        calls.length === 1 &&
-        last?.readId &&
-        last.readId === calls[0].id &&
-        this.#repeatHistory.findLast(
-          (entry) => entry !== last && entry.region === last.region,
-        )?.result === last.result
-      ) {
-        this.#blockedBeforeReread = this.#blockedRepeatTurns;
-      }
-      this.#blockedRepeatTurns = [];
-    }
-    this.#blockedRepeatIds.clear();
-  }
-
-  shouldStopRepeatedTurn(message) {
-    const blocked = this.#blockedBeforeReread.length
-      ? this.#blockedBeforeReread
-      : this.#blockedRepeatTurns;
-    if (
-      blocked.length < REPEAT_LOOP_STOP_TURNS - 1 ||
-      (message.stopReason !== "toolUse" && message.stopReason !== "stop")
-    )
-      return false;
-    const calls = requestedCalls(message);
-    return (
-      calls.length > 0 &&
-      calls.every((call) => {
-        const key = requestedCallKey(call);
-        return (
-          blocked.some((turn) => turn.has(key)) ||
-          this.#blockRepeatLoop({ toolName: call.name, input: call.arguments })
-        );
-      })
-    );
+    return this.#blockFailureLoop(event) ?? this.#blockRepeatLoop(event);
   }
 
   onToolResult(event) {
@@ -869,14 +787,7 @@ class FailureLoopTracker {
     }
     const call = repeatLoopCall(event);
     const history = this.#repeatHistory;
-    const result = repeatLoopResult(event);
-    const entry = { call, key: `${call}\0${result}` };
-    if (event.toolName === "read" && !event.isError && event.input?.path) {
-      entry.readId = event.toolCallId;
-      entry.region = stableJson([event.input.path, event.input.offset ?? 1]);
-      entry.result = result;
-    }
-    history.push(entry);
+    history.push({ call, key: `${call}\0${repeatLoopResult(event)}` });
     if (history.length > REPEAT_LOOP_HISTORY) history.shift();
     const { period, rounds } = repeatLoopOf(history);
     if (rounds < REPEAT_LOOP_WARN_THRESHOLD) {
@@ -3790,152 +3701,11 @@ export {
   buildIncompleteResponseRetryPrompt,
 };
 
-function nextCharacterRead(message, last) {
-  if (message.stopReason !== "toolUse" && message.stopReason !== "stop") return;
-  if (!Array.isArray(message.content)) return;
-  const calls = message.content.filter((block) => block?.type === "toolCall");
-  if (calls.length !== 1) return;
-  const [call] = calls;
-  const toolName = call.name;
-  if (toolName !== "bash" && toolName !== "powershell") return;
-  const command = call.arguments?.command;
-  if (!call.id || typeof command !== "string") return;
-  // Match a real operand, keeping trailing whitespace out of the pattern.
-  const trimmed = command.trimEnd();
-  const match =
-    (toolName === "bash" &&
-      /^[ \t]*cut[ \t]+-c[ \t]*(\d+)[ \t]+[^\s;&|<>$\x60][^;&|<>$\x60\r\n]*$/d.exec(
-        trimmed,
-      )) ||
-    (trimmed.includes(".read(") &&
-      /\bprint\(\s*(?:\w+|open\([^;\r\n)]*\)\.read\(\))\[\s*(?:\w+\s*\+\s*)?(\d+)\s*\]\s*\)(?:\s*["'])?$/d.exec(
-        trimmed,
-      ));
-  if (!match) return;
-  const offset = Number(match[1]);
-  if (!Number.isSafeInteger(offset)) return;
-  const [start, end] = match.indices[1];
-  const key = stableJson({
-    ...call.arguments,
-    command: [command.slice(0, start), command.slice(end)],
-  });
-  const continued =
-    last?.toolName === toolName &&
-    last.key === key &&
-    offset === last.offset + 1;
-  return {
-    id: call.id,
-    toolName,
-    offset,
-    key,
-    count: continued ? last.count + 1 : 1,
-  };
-}
-
-function createCharacterScanTracker() {
-  let pendingRead;
-  let lastRead;
-  function reset() {
-    pendingRead = undefined;
-    lastRead = undefined;
-  }
-
-  function onToolResult(event) {
-    const read = pendingRead;
-    pendingRead = undefined;
-    if (
-      !read ||
-      event.toolCallId !== read.id ||
-      event.isError ||
-      event.toolName !== read.toolName ||
-      !repeatLoopWatches(event)
-    )
-      return;
-    const block = event.content?.[0];
-    if (
-      event.content?.length !== 1 ||
-      block?.type !== "text" ||
-      typeof block.text !== "string" ||
-      !/^(?:\r?\n|.)(?:\r?\n)?$/su.test(block.text)
-    )
-      return;
-    lastRead = read;
-    if (read.count === REPEAT_LOOP_WARN_THRESHOLD) {
-      return {
-        content: [
-          block,
-          {
-            type: "text",
-            text: "\n\n[Linger loop guard] Reading one character per call. Read a range in one call or finish with what you have.",
-          },
-        ],
-        ...(event.structuredContent !== undefined
-          ? { structuredContent: event.structuredContent }
-          : {}),
-      };
-    }
-  }
-  function shouldStop(message) {
-    pendingRead = nextCharacterRead(message, lastRead);
-    lastRead = undefined;
-    if (pendingRead?.count > REPEAT_LOOP_BLOCK_THRESHOLD) {
-      pendingRead = undefined;
-      return true;
-    }
-    return false;
-  }
-  return { reset, onToolResult, shouldStop };
-}
-
 export function registerIncompleteResponseGuard(pi, opts = {}) {
-  const registered = registerIncompleteResponseGuardImpl(pi, opts, {
+  return registerIncompleteResponseGuardImpl(pi, opts, {
     extractRequestMaxTokens,
     lengthIndicatesContextOverflow,
   });
-  if (!registered) return false;
-  if (activeUiFeatures.pi_recovery)
-    registerLoopRecovery(pi, REPEAT_LOOP_STOP_TURNS - 1);
-
-  // Loop stops never request an incomplete-response retry.
-  const { failureLoop } = opts;
-  const stopped = new WeakSet();
-  const reads = createCharacterScanTracker();
-  pi.on("tool_result", reads.onToolResult);
-  pi.on("agent_start", reads.reset);
-  pi.on("agent_end", reads.reset);
-  pi.on("message_end", (event) => {
-    const message = event?.message;
-    if (message?.role === "user") reads.reset();
-    if (message?.role !== "assistant") return;
-    const repeated = failureLoop?.shouldStopRepeatedTurn(message);
-    if (!repeated && !reads.shouldStop(message)) return;
-    stopped.add(message);
-    return {
-      message: {
-        ...message,
-        stopReason: "error",
-        errorMessage: repeated
-          ? REPEAT_LOOP_STOP_ERROR
-          : CHARACTER_SCAN_STOP_ERROR,
-      },
-    };
-  });
-
-  pi.on("turn_end", (event) => {
-    failureLoop?.onTurnEnd(event?.message);
-    if (!stopped.delete(event?.message) || !event?.messageEntryId) return;
-    return {
-      entries: [
-        ...(Array.isArray(event.entries) ? event.entries : []),
-        {
-          type: "context_edit",
-          targetId: event.messageEntryId,
-          replacement: null,
-        },
-      ],
-    };
-  });
-  return true;
 }
 
 export {
@@ -3987,7 +3757,6 @@ export default async function managedExtension(
   registerProviderRequestTelemetry(pi);
   registerKvCacheTelemetry(pi, { strataPinActive: Boolean(strataPinConfig) });
   registerCompactionGuard(pi);
-  const failureLoop = createFailureLoopTracker();
   // Always register so before_provider_headers strips any stray progress
   // headers on pin, disabled, or ineligible runs; opt-in header injection and
   // SSE progress forwarding activate only when explicitly enabled by the Daemon.
@@ -3998,10 +3767,11 @@ export default async function managedExtension(
   if (strataPinConfig) {
     registerStrataPinHooks(pi, strataPinConfig);
   } else {
-    registerIncompleteResponseGuard(pi, { failureLoop });
+    registerIncompleteResponseGuard(pi);
     registerUiObservationMasking(pi, { hookOut: uiMaskHooks });
     registerThinkingBudgetGears(pi);
   }
+  const failureLoop = createFailureLoopTracker();
   let cachedPowerShell51;
   const isPowerShell51 = () => {
     if (cachedPowerShell51 === undefined) {

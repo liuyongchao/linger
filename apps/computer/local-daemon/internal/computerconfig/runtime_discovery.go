@@ -8,10 +8,9 @@ import (
 	"time"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/workspace"
 )
 
-var allRuntimeTypes = []string{"codex", "claude", "pi", "antigravity", "freehand"}
+var allRuntimeTypes = []string{"codex", "claude", "pi", "antigravity"}
 
 // SelectedRuntimePath returns the executable path selected by LINGER_<TYPE>_PATH
 // in the source environment.
@@ -23,8 +22,6 @@ func SelectedRuntimePath(environment map[string]string, runtimeType string) stri
 		return environment["LINGER_CLAUDE_PATH"]
 	case "pi":
 		return environment["LINGER_PI_PATH"]
-	case "freehand":
-		return environment["LINGER_FREEHAND_PATH"]
 	case "antigravity":
 		return environment["LINGER_ANTIGRAVITY_PATH"]
 	default:
@@ -36,7 +33,6 @@ func SelectedRuntimePath(environment map[string]string, runtimeType string) stri
 // shared between the local control CLI (`linger-computer`) and the daemon's
 // stateless `probe-runtimes` and `runtime-setup` commands.
 type RuntimeDiscoveryRequest struct {
-	HarnessRoot      string
 	ConfiguredPaths  map[string]string
 	ManagedPaths     map[string]string
 	BundledPaths     map[string]string
@@ -83,14 +79,13 @@ func RuntimeDiscoveryOptions(request RuntimeDiscoveryRequest) (provider.Discover
 		}
 	}
 	return provider.DiscoveryOptions{
-		ConfiguredPaths:     selected,
-		FreeHandAccountHome: workspace.FreeHandAccountHome(request.HarnessRoot),
-		ManagedPaths:        request.ManagedPaths,
-		BundledPaths:        request.BundledPaths,
-		Environment:         RuntimeEnvironment(request.Environment, ""),
-		Runtimes:            request.Runtimes,
-		SkipModelCatalog:    request.SkipModelCatalog,
-		Timeout:             request.Timeout,
-		TempBase:            tempBase,
+		ConfiguredPaths:  selected,
+		ManagedPaths:     request.ManagedPaths,
+		BundledPaths:     request.BundledPaths,
+		Environment:      RuntimeEnvironment(request.Environment, ""),
+		Runtimes:         request.Runtimes,
+		SkipModelCatalog: request.SkipModelCatalog,
+		Timeout:          request.Timeout,
+		TempBase:         tempBase,
 	}, nil
 }

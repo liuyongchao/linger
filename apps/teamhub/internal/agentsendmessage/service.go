@@ -44,13 +44,11 @@ var (
 )
 
 type Input struct {
-	// Server policy, never supplied by message metadata or included in the receipt.
-	LargeMessageFiles bool
-	Atomic            *AtomicInput
-	SourceInboxIDs    []string
-	InvocationID      string
-	InboxID           string
-	SourceMessageID   string
+	Atomic          *AtomicInput
+	SourceInboxIDs  []string
+	InvocationID    string
+	InboxID         string
+	SourceMessageID string
 	// Continues declares that more work in the same turn follows this message.
 	Continues bool
 	// messageSegments is the Atomic message projected for canonical

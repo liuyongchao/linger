@@ -134,7 +134,6 @@ func requestRuntimeChecks(ctx context.Context, types []string, request runtimeRe
 		managedPaths = layers.Managed
 	}
 	options, err := computerconfig.RuntimeDiscoveryOptions(computerconfig.RuntimeDiscoveryRequest{
-		HarnessRoot:     localmodels.HarnessRoot(request.localModelsStateDir),
 		ConfiguredPaths: configuredPaths,
 		ManagedPaths:    managedPaths,
 		BundledPaths:    bundledPaths,

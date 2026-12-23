@@ -660,34 +660,6 @@ describe("MessageComposer", () => {
     });
   });
 
-  it("checks the 1 GiB boundary per file before staging attachments", async () => {
-    const onStageAttachment = vi.fn().mockResolvedValue(undefined);
-    const file = (name: string, size: number) => {
-      const original = new File([], name);
-      Object.defineProperty(original, "size", { value: size });
-      return original;
-    };
-    render(
-      <MessageComposer
-        attachmentEnabled
-        onSend={vi.fn()}
-        onStageAttachment={onStageAttachment}
-      />,
-    );
-    const picker = screen.getByLabelText("Choose message attachments");
-    fireEvent.change(picker, {
-      target: { files: [file("over.bin", 1024 ** 3 + 1)] },
-    });
-    const warning = await screen.findByRole("alert");
-    expect(warning).toHaveTextContent("1 GiB");
-    expect(warning).toHaveTextContent((1024 ** 3 + 1).toLocaleString());
-    expect(onStageAttachment).not.toHaveBeenCalled();
-    fireEvent.change(picker, {
-      target: { files: [file("exact.mp4", 1024 ** 3), file("extra.zip", 2)] },
-    });
-    await waitFor(() => expect(onStageAttachment).toHaveBeenCalledTimes(2));
-  });
-
   it("names the file's size and the attachment limit when TeamHub refuses a large file", async () => {
     const onStageAttachment = vi.fn().mockRejectedValue(
       new TeamHubError({

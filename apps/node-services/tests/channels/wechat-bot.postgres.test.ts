@@ -370,10 +370,17 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
 
   it("keeps awaiting a Skill on old TeamHub but retires rejected turns and dispatches", async () => {
     const attempts = [400, 400, 403, 503, 409, 400, 403];
+    const announced: string[] = [];
     const hub = new HttpChannelsTeamHubClient({
       baseUrl: "https://hub.invalid",
       credential: "test",
-      fetchImpl: async () => new Response(null, { status: attempts.shift() }),
+      fetchImpl: async (_url, init) => {
+        const request = JSON.parse(init?.body as string) as { action: string };
+        if (request.action !== "delivery_failed")
+          return new Response(null, { status: attempts.shift() });
+        announced.push(request.action);
+        return Response.json({ message_id: "noticed" });
+      },
     });
     const recovery = new Worker(
       journal,
@@ -400,6 +407,7 @@ describe.runIf(Boolean(database))("Native WeChat durable channel", () => {
     await recovery.deliver("send");
     expect(await journal.next()).toBeUndefined();
     expect(attempts).toHaveLength(0);
+    expect(announced).toHaveLength(3);
   });
 
   it("fails closed on lost receipts and revocation, and resumes a known receipt without a second send", async () => {

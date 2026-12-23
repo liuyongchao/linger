@@ -106,6 +106,13 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `voice` (voice features), `imchannel` (network IM channel bindings, sealed
   credentials via `secretbox`, interactive pairing, and inbound/outbound Another
   Me routing), and the older feature packages.
+- `internal/document` owns Library batch moves and trash. The caller supplies
+  one view, the expected folder (omitted for root), and 1–500 unique Document
+  IDs. Recheck the entire selection in a single transaction. Personal moves
+  lock Document rows first, then acquire the full set of Document event locks
+  in canonical order before writing placement events. Moving in Shared
+  with me only changes the Human's private mappings. Trashing affects the
+  originals and must use the same lifecycle as single-Document trash.
 - The optional WeChat Bot uses `imchannel.WeChatBot` separately from the
   pairing flow. TeamHub forwards the Human session identity to Channels for
   management. Agent commands require a live Room Run whose inputs identify
@@ -522,6 +529,16 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `capture_id` so Web leaves them in chat. Only TeamHub supplies this ID and
   forwards omit it. Settling Quick Notes advances the Capture update time
   so Memory can discover a late title during incremental sync.
+  `memory_source.meeting_summary_inputs` waits for promised Quick Notes for up
+  to the card's 12-minute pending window and supplies the summary owner's
+  generation language. The Meetings list and file delivery stay independent.
+  Committing a finalized transcript or settling Quick Notes wakes Memory through
+  the empty PostgreSQL notification `memory_meeting_ready`. The consumer reads
+  the authorized view again and retains its periodic fallback.
+  After saving a personal summary, Memory calls `memory_source.notify_meeting_summary_ready`.
+  The `meetings` hint is account-scoped. The SSE handler must match both Tenant
+  and Account before replacing the internal Account ID with the Tenant ID.
+  Only the authorized Meetings endpoints return recording IDs and content.
 - Voice: `TEAMHUB_VOICE_MEDIA` (`on` by default) builds the voice media plane
   over LiveKit; `off`, a missing `LINGER_SECRET_SEED`, or missing ffmpeg keep
   voice off (the last two log `voice.media_unavailable`) without stopping
@@ -600,15 +617,14 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   `web_search_settings`. Per-Human local search preferences (`enabled`,
   1–7 browser `sources`, `free_sources`, `result_limit`) live in
   `web_local_search_preferences` and 24-hour search tip notice throttles live in
-  `web_search_notice_throttles` (migration `00932`); `GET /v0/web-search/backends`
+  `web_search_notice_throttles` (migration `00929`); `GET /v0/web-search/backends`
   and `PUT /v0/web-search/local-search` scope reads/writes to the caller's
   Human actor (`tenant_id` rejected with `400` when unrecognized), and
   `POST /api/agent/v1/web/local-search/config` reads preferences or mutates them
   only during a live Human-initiated direct-chat Run (emitting a non-waking
-  `web_local_search_updated` Room notice). Retired backends (`duckduckgo`, `you`) are removed from
-  active lists and answer `400 invalid_input` with `details.next`; persisted
-  retired defaults are treated as unset. Migration `00930` retains the original
-  settings and encrypted keys for rollback and rejects new retired keys.
+  `web_local_search_updated` Room notice). Retired backends (`duckduckgo`, `you`)
+  are removed from active lists and answer `400 invalid_input` with `details.next`;
+  persisted retired defaults are treated as unset and cleaned up by migration `00927`.
   TeamHub calls only the providers' fixed API hosts; the CLI reads `direct`
   pages itself. Without a named backend, search picks the chosen default when
   usable else the first usable key (`tavily` → `brave` → `firecrawl` → `exa`).
@@ -646,7 +662,7 @@ search_key_requested`) with request replay on key save. `include_quota=false`
   comparisons and quoted attribute boundaries. The formatter decodes entities
   once after tokenization and then applies the character limit.
   Signed-in local browser reading is authorized per `(tenant, human, agent,
-registrable domain)` in `web_site_authorizations` (migration `00931`):
+registrable domain)` in `web_site_authorizations` (migration `00928`):
   `POST /api/agent/v1/web/site-authorizations/check` verifies active grants
   and, when `request_if_missing` is true, posts a blocking `web_site_auth`
   decision card (30-minute TTL; `once` grants expire after 1 hour, `always`
@@ -701,12 +717,6 @@ registrable domain)` in `web_site_authorizations` (migration `00931`):
   `TerminateComputerModelWork` before forwarding). `sanitizeLocalModelsSnapshot`
   and `localModelsView` validate and scrub `engine_update` diagnostics and strip
   non-owner error details/paths.
-- FreeHand is an additive Local Runtime placement and managed setup choice.
-  Its diagnostic inventory uses the configured model or `freehand-default`
-  without inferring model capabilities. Computer 0.80.0 and the negotiated
-  `freehand_runtime` service feature own availability; Windows is unsupported.
-  Existing placements retain their runtime and data. Migration 00926 extends
-  the placement constraint without rewriting migration history.
 - A Computer's model source lives on the Computer
   (`internal/app/handlers_model_source.go`); TeamHub never stores a BYOK key.
   On direct-Pi Computers (`ModelSourceStatus.direct_pi == true`), BYOK and
@@ -819,6 +829,28 @@ registrable domain)` in `web_site_authorizations` (migration `00931`):
   header, and defers River background workers until the fence file is cleared so
   pre-commit rollbacks can restore a consistent database snapshot with zero
   lost writes.
+- `PUT /v0/account/generation-language` saves an explicit interface language
+  for the signed-in Account. A restored device choice only fills an unset
+  preference. Profile supplements, activity sync and Another Me's
+  `personal-profile show` use the owner's choice (English by default).
+  Wiki dispatch sends the Wiki owner's explicit choice to Node Services in
+  `X-Linger-Output-Language`. An unset preference leaves Wiki generation in
+  the source language. Changing the setting starts no jobs or revisions.
+  Each generated Profile revision records its output language separately from
+  the Account setting. A substantive update preserves unaffected prose if the
+  tags match and translates the full Profile if they differ. For an untagged
+  revision the same call infers the baseline language. The Agent reads
+  `current.language` and `current.translate_on_update` and echoes the selected
+  `output_language` on write. Changed prose from older clients that omit this
+  tag stays untagged until a later update can infer its language.
+  Human Markdown edits, timeline backfills and
+  source-only writes preserve the prior tag. No existing revisions are retagged.
+  Activity sync permits translation of read-only modules while preserving
+  their structure and verified timeline identities. `memory.md` stays English.
+  Only new Wiki pages and personal meeting summaries take the owner's current
+  setting. Published pages keep their language on subsequent updates.
+  Shared Quick Notes use the recording creator's setting at generation time
+  for the title, headings and bullets, falling back to the meeting language.
 - Temporary legacy Personal Profile timeline backfill
   (`internal/personalprofile/timeline_backfill.go`) runs a 10-minute sweep over
   online Another Me owners whose current revision has untyped timeline entries

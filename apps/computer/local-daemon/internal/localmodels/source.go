@@ -143,7 +143,7 @@ func ReadOverlay(stateDir string) *OverlayState {
 		env["PI_CODING_AGENT_DIR"] = filepath.Clean(value)
 	}
 	paths := make(map[string]string)
-	for _, rt := range []string{"claude", "codex", "pi", "antigravity", "freehand"} {
+	for _, rt := range []string{"claude", "codex", "pi", "antigravity"} {
 		if value := strings.TrimSpace(doc.RuntimePaths[rt]); value != "" && filepath.IsAbs(value) {
 			paths[rt] = filepath.Clean(value)
 		}
@@ -373,7 +373,7 @@ func OverlayEnvironment(base map[string]string, stateDir string) map[string]stri
 	return result
 }
 
-var managedRuntimeNames = []string{"claude", "codex", "pi", "antigravity", "freehand"}
+var managedRuntimeNames = []string{"claude", "codex", "pi", "antigravity"}
 
 // RuntimePathLayers separates explicit configured Runtime paths (checked
 // before user PATH) from harness-managed fallback paths (checked after
@@ -1220,9 +1220,6 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 			Code:    "MODEL_SOURCE_INVALID",
 			Message: "Unsupported AI runtime.",
 		}
-	}
-	if apply.Runtime == "freehand" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return wire.ModelSourceStatus{}, &ModelSourceError{Code: "MODEL_SOURCE_UNSUPPORTED", Message: "FreeHand supports macOS and Linux only."}
 	}
 	if apply.Mode == "subscription" && apply.Runtime == "pi" {
 		return wire.ModelSourceStatus{}, &ModelSourceError{

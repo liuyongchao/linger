@@ -57,7 +57,7 @@ func (a *App) listPersonalProfileGenerations(c *gin.Context) {
 }
 
 func (a *App) getPersonalProfile(c *gin.Context) {
-	profile, err := a.personalProfile.GetProfileWithLanguage(c.Request.Context(), currentPrincipal(c).Session.AccountID, c.Param("tenantId"), c.Query("lang"))
+	profile, err := a.personalProfile.GetProfile(c.Request.Context(), currentPrincipal(c).Session.AccountID, c.Param("tenantId"))
 	if a.writePersonalProfileError(c, "get Personal Profile", err) {
 		return
 	}
@@ -72,18 +72,6 @@ func (a *App) getPersonalProfile(c *gin.Context) {
 	if profile.BuildingSince != nil {
 		since := profile.BuildingSince.UTC()
 		model.BuildingSince = &since
-	}
-	if profile.Translation != nil {
-		tr := httpapi.PersonalProfileTranslation{
-			Language:   profile.Translation.Language,
-			Status:     httpapi.PersonalProfileTranslationStatus(profile.Translation.Status),
-			RevisionId: profile.Translation.RevisionID,
-		}
-		if profile.Translation.Profile != nil {
-			doc := profileDocumentModel(*profile.Translation.Profile)
-			tr.Profile = &doc
-		}
-		model.Translation = &tr
 	}
 	c.JSON(http.StatusOK, model)
 }
@@ -118,6 +106,9 @@ func (a *App) replacePersonalProfile(c *gin.Context) {
 
 func profileRevisionModel(value personalprofile.Revision) httpapi.PersonalProfileRevision {
 	model := httpapi.PersonalProfileRevision{Id: value.ID, TenantId: value.TenantID, PromptVersion: value.PromptVersion, Profile: profileDocumentModel(value.Profile), Markdown: value.Markdown, CreatedAt: value.CreatedAt}
+	if value.Language != "" {
+		model.Language = ptr(value.Language)
+	}
 	if value.SourceApps != nil {
 		model.SourceApps = &value.SourceApps
 	}

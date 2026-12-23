@@ -8,11 +8,16 @@ import {
 } from "../teamhub-client.js";
 import type { BotConfig } from "./config.js";
 import type { Job, Journal, Lane } from "./journal.js";
-import type { NativeClient, OutgoingFile } from "./native.js";
+import {
+  NativeRequestFailed,
+  type NativeClient,
+  type OutgoingFile,
+} from "./native.js";
 import { BotFault, requireValue } from "./policy.js";
 
 type Dispatch = components["schemas"]["WeChatBotInternalRequest"];
 type Result = components["schemas"]["WeChatBotInternalResponse"];
+type Failure = NonNullable<Dispatch["failure"]>;
 
 function parts(job: Job, result?: Result) {
   if (job.native_message_id === null) {
@@ -66,6 +71,15 @@ function parts(job: Job, result?: Result) {
   }
   requireValue(output.length && index === files.length);
   return output;
+}
+
+// Identifiers only: chat text and names stay out of logs.
+function jobFields(job: Job) {
+  return {
+    source_key: job.source_key,
+    message_id: job.message_id,
+    run_id: job.run_id,
+  };
 }
 
 export class Worker {
@@ -148,22 +162,11 @@ export class Worker {
     delete this.#deferred[lane];
     if (!job) return;
     if (!(await this.#journal.permitted(job))) {
-      await this.#journal.advance(
-        job,
-        job.state === "delivering" ? "uncertain" : "failed",
-      );
+      await this.#abandon(job, "not_permitted");
       return;
     }
     const c = this.#config;
-    const identity = {
-      tenant_id: c.tenant_id,
-      account_id: c.account_id,
-      human_id: c.human_id,
-      agent_id: c.agent_id,
-      runtime_agent_id: c.runtime_agent_id,
-      room_id: c.room_id,
-      source_key: job.source_key,
-    };
+    const identity = this.#identity(job);
     if (job.native_message_id === null) {
       if (job.event.mode === "text") {
         requireValue(lane === "send");
@@ -183,7 +186,7 @@ export class Worker {
       }
     } else if (job.state === "ready" || job.state === "claimed") {
       if (job.expired) {
-        await this.#journal.advance(job, "failed");
+        await this.#abandon(job, "expired");
         return;
       }
       const reply = await this.#dispatch(job, {
@@ -228,6 +231,62 @@ export class Worker {
     return this.#deliverParts(job, result);
   }
 
+  #identity(job: Job) {
+    const c = this.#config;
+    return {
+      tenant_id: c.tenant_id,
+      account_id: c.account_id,
+      human_id: c.human_id,
+      agent_id: c.agent_id,
+      runtime_agent_id: c.runtime_agent_id,
+      room_id: c.room_id,
+      source_key: job.source_key,
+    };
+  }
+
+  // Ends a job that cannot be delivered. Once a send has started, its arrival
+  // is unknown whatever stopped it.
+  async #abandon(job: Job, cause: Failure, error?: unknown) {
+    const started = job.state === "delivering";
+    await this.#journal.advance(job, started ? "uncertain" : "failed");
+    const failure = started ? "send_unconfirmed" : cause;
+    this.#logger.log("warn", "channels.wechat_bot_delivery_incomplete", {
+      state: job.state,
+      reason: failure,
+      ...(error instanceof BotFault || error instanceof NativeRequestFailed
+        ? { status: error.status }
+        : {}),
+      ...jobFields(job),
+    });
+    await this.#announce(job, failure);
+  }
+
+  // Scheduled pushes answer no incoming message, so there is no reply to report.
+  async #announce(job: Job, failure: Failure, code?: string) {
+    if (job.native_message_id === null) return;
+    try {
+      await this.#hub.dispatchWeChatBot(
+        {
+          ...this.#identity(job),
+          action: "delivery_failed",
+          text: "",
+          failure,
+          ...(code && /^[a-z_]{1,64}$/u.test(code)
+            ? { failure_code: code }
+            : {}),
+        },
+        this.#signal,
+      );
+    } catch (error) {
+      this.#logger.log("warn", "channels.wechat_bot_failure_notice_failed", {
+        ...(error instanceof DispatchRejected
+          ? { status: error.status, reason: error.reason }
+          : {}),
+        ...jobFields(job),
+      });
+    }
+  }
+
   async #deliverParts(job: Job, result?: Result) {
     try {
       const outgoing = parts(job, result);
@@ -238,13 +297,7 @@ export class Worker {
       await this.#journal.advance(job, "delivered");
     } catch (error) {
       if (!this.#signal.aborted) {
-        await this.#journal.advance(
-          job,
-          job.state === "delivering" ? "uncertain" : "failed",
-        );
-        this.#logger.log("warn", "channels.wechat_bot_delivery_incomplete", {
-          state: job.state,
-        });
+        await this.#abandon(job, "content_unsendable", error);
       }
       throw error;
     }
@@ -267,7 +320,15 @@ export class Worker {
       );
       this.#logger.log("warn", "channels.wechat_bot_dispatch_rejected", {
         operation: request.action,
+        status: error.status,
+        reason: error.reason,
+        ...jobFields(job),
       });
+      await this.#announce(
+        job,
+        job.state === "uncertain" ? "send_unconfirmed" : "check_rejected",
+        error.reason,
+      );
       return;
     }
   }

@@ -718,6 +718,61 @@ describe("Model call executions", () => {
 describe("Model chains", () => {
   afterEach(() => vi.useRealTimers());
   const owner = { tenantId: "tenant_1", ownerActorId: "alice" };
+  it("corrects a malformed personal summary step once and leaves one-shot Quick Notes unchanged", async () => {
+    const kind = "meeting_notes";
+    const input = "Meeting transcript";
+    const corrected = setup({
+      outcomes: [completed("not JSON"), completed('{"answer":"ok"}')],
+    });
+    const spec = { kind, key: "summary", owner } as const;
+    const step = {
+      step: "part",
+      input,
+      schemaName: "answer",
+      outputSchema: schema,
+    };
+    await expect(
+      corrected.modelCall.chain(spec, (chain) => chain.call(step)),
+    ).resolves.toMatchObject({ output: { answer: "ok" } });
+    expect(corrected.invokeModel).toHaveBeenCalledTimes(2);
+    expect(corrected.invokeModel.mock.calls[1]![1].input).toContain(
+      "## Required Correction",
+    );
+    expect(corrected.acquireModelCall).toHaveBeenCalledTimes(2);
+
+    const invalid = setup({ outcomes: [completed("{}"), completed("{}")] });
+    await expect(
+      invalid.modelCall.chain(spec, (chain) => chain.call(step)),
+    ).rejects.toMatchObject({ kind: "invalid_output" });
+    expect(invalid.invokeModel).toHaveBeenCalledTimes(2);
+
+    const notes = setup({ outcomes: [completed("{}")] });
+    await expect(
+      notes.modelCall.call({ ...ask, kind, owner, input }),
+    ).rejects.toMatchObject({ kind: "invalid_output" });
+    expect(notes.invokeModel).toHaveBeenCalledOnce();
+  });
+
+  it("keeps timeout retries but stops at an empty answer when corrections are disabled", async () => {
+    vi.useFakeTimers();
+    const { modelCall, invokeModel } = setup({
+      outcomes: [{ outcome: "timed_out", duration_ms: 1 }, completed("")],
+    });
+    const result = modelCall.chain({ ...work, owner }, (chain) =>
+      chain.call({
+        step: "split",
+        input: "question",
+        schemaName: "answer",
+        outputSchema: schema,
+        retryInvalidOutput: false,
+      }),
+    );
+    const failed = result.catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await failed).toMatchObject({ kind: "invalid_output" });
+    expect(invokeModel).toHaveBeenCalledTimes(2);
+  });
+
   const lease = () => ({
     release: vi.fn(),
     borrow: () => ({ release: vi.fn() }),
@@ -1677,7 +1732,10 @@ describe("Structured model invoke outcomes and interactive-isolated background b
         placement: alice,
         input: "huge prompt",
       }),
-    ).rejects.toMatchObject({ kind: "invalid_request" });
+    ).rejects.toMatchObject({
+      kind: "invalid_request",
+      runtimeOutcome: "context_too_long",
+    });
     expect(invokeModel).toHaveBeenCalledTimes(1);
   });
 

@@ -11,7 +11,6 @@ import (
 
 var teamhubEnvironment = []string{
 	"TEAMHUB_PERMISSION_REVIEW",
-	"TEAMHUB_LARGE_MESSAGE_FILES",
 	"TEAMHUB_MOBILE_LAN_ADDRESS",
 	"TEAMHUB_MOBILE_RELAY_URL",
 	"TEAMHUB_MOBILE_PUSH_SERVICE_URL",
@@ -718,22 +717,6 @@ func TestLoadEditsOutlastEnvironmentHelpers(t *testing.T) {
 	}
 }
 
-func TestLargeMessageFilesAreOptIn(t *testing.T) {
-	clearTeamHubEnvironment(t)
-	t.Setenv("TEAMHUB_DATABASE_URL", "postgres://environment.example/teamhub")
-	for _, value := range []string{"", "false", "true"} {
-		t.Setenv("TEAMHUB_LARGE_MESSAGE_FILES", value)
-		cfg, err := Load()
-		if err != nil || cfg.LargeMessageFiles != (value == "true") || cfg.ArtifactMaxBytes != 50<<20 {
-			t.Fatalf("value = %q, enabled=%v, artifact=%d, err=%v", value, cfg.LargeMessageFiles, cfg.ArtifactMaxBytes, err)
-		}
-	}
-	t.Setenv("TEAMHUB_LARGE_MESSAGE_FILES", "invalid")
-	if _, err := Load(); err == nil {
-		t.Fatal("accepted invalid large file switch")
-	}
-}
-
 func TestLoadRustXNGURLValidation(t *testing.T) {
 	t.Run("accepts valid http origin and strips trailing slash", func(t *testing.T) {
 		clearTeamHubEnvironment(t)
@@ -762,6 +745,5 @@ func TestLoadRustXNGURLValidation(t *testing.T) {
 				t.Fatalf("Load() with RUSTXNG_URL=%q succeeded, want error", bad)
 			}
 		})
-
 	}
 }

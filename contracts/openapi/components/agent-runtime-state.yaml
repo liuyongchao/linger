@@ -1644,7 +1644,7 @@ components:
           type: array
           items:
             type: string
-            enum: [codex, claude, pi, antigravity, freehand]
+            enum: [codex, claude, pi, antigravity, ccdt]
         runtime_diagnostics:
           type: array
           items:
@@ -1720,7 +1720,7 @@ components:
           type: array
           items:
             type: string
-            enum: [codex, claude, pi, antigravity, freehand]
+            enum: [codex, claude, pi, antigravity, ccdt]
         runtime_diagnostics:
           type: array
           items:
@@ -1814,7 +1814,7 @@ components:
           type: array
           items:
             type: string
-            enum: [codex, claude, pi, antigravity, freehand]
+            enum: [codex, claude, pi, antigravity, ccdt]
         runtime_diagnostics:
           type: array
           items:
@@ -2049,8 +2049,7 @@ components:
       additionalProperties: false
       required: [runtime, surface, tool]
       properties:
-        runtime:
-          { type: string, enum: [claude, codex, antigravity, pi, freehand] }
+        runtime: { type: string, enum: [claude, codex, antigravity, pi] }
         surface:
           type: string
           enum: [shell, file_edit, connected_app, browser, computer, web, other]

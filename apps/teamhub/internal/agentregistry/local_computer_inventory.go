@@ -18,8 +18,8 @@ var defaultLocalRuntimeModels = map[string]httpapi.AgentModel{
 	"claude":      {Id: "claude-default", Label: "Claude default"},
 	"codex":       {Id: "codex-default", Label: "Codex default"},
 	"pi":          {Id: "pi-default", Label: "Pi default"},
-	"freehand":    {Id: "freehand-default", Label: "FreeHand configured model"},
 	"antigravity": {Id: "antigravity-default", Label: "Antigravity default"},
+	"ccdt":        {Id: "default", Label: "CCDT default"},
 }
 
 type storedRuntimeDiagnostic struct {

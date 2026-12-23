@@ -471,12 +471,6 @@ func refreshRuntimeAuthenticationWithFilter(
 			continue
 		}
 		environment := maps.Clone(options.Environment)
-		if diagnostic.Type == "freehand" {
-			if environment == nil {
-				environment = make(map[string]string)
-			}
-			environment["FREEHAND_HOME"] = options.FreeHandAccountHome
-		}
 		if diagnostic.ExecutionPath != "" {
 			if environment == nil {
 				environment = make(map[string]string)
@@ -495,7 +489,7 @@ func refreshRuntimeAuthenticationWithFilter(
 		} else {
 			diagnostic.Error = &DiagnosticError{Code: outcome.Code, Message: outcome.Message}
 		}
-		if (diagnostic.Type == "pi" || diagnostic.Type == "antigravity" || diagnostic.Type == "freehand") && diagnostic.Status == "ready" {
+		if (diagnostic.Type == "pi" || diagnostic.Type == "antigravity") && diagnostic.Status == "ready" {
 			previousModels := diagnostic.Models
 			catalogBudget := boundedAuthTimeout(options.Timeout)
 			if diagnostic.Type == "antigravity" {

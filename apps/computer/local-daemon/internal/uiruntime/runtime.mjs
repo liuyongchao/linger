@@ -3245,9 +3245,6 @@ const bridgeBytecode =
   'use strict';
   const stringify = globalThis.JSON.stringify, parse = globalThis.JSON.parse;
   const JSON = Object.freeze({ stringify, parse });
-  const SafeMap = Map;
-  const mapGet = Function.prototype.call.bind(Map.prototype.get);
-  const mapSet = Function.prototype.call.bind(Map.prototype.set);
   const wmGet = Function.prototype.call.bind(WeakMap.prototype.get);
   const wmSet = Function.prototype.call.bind(WeakMap.prototype.set);
   const wmHas = Function.prototype.call.bind(WeakMap.prototype.has);
@@ -5809,7 +5806,7 @@ const bridgeBytecode =
         return Boolean(m && isSensitiveField(m[2], unquoteRowField(m[3] || ''), line));
       });
     };
-    const redactSensitiveViewText = (rawText, surfaceKind, forceFocusedJson = false, sensitiveRows) => {
+    const redactSensitiveViewText = (rawText, surfaceKind, forceFocusedJson = false) => {
       if (!rawText) return '';
       const lines = normalizeLF(rawText).split('\\n');
       if (surfaceKind === 'page') {
@@ -5821,15 +5818,12 @@ const bridgeBytecode =
           if (sensitiveParentIndent >= 0 && trimmed && indent <= sensitiveParentIndent) {
             sensitiveParentIndent = -1;
           }
+          const node = parsePageControlLine(line);
           if (sensitiveParentIndent >= 0) {
             return redactPageDescendantLine(line);
           }
-          // Only a byte-for-byte match can reuse a row. Descendants were handled above.
-          const known = sensitiveRows ? mapGet(sensitiveRows, line) : undefined;
-          if (known === -1) return line;
-          const node = known === undefined ? parsePageControlLine(line) : null;
-          if (known !== undefined || node?.sensitive) {
-            sensitiveParentIndent = known ?? node.indent;
+          if (node && node.sensitive) {
+            sensitiveParentIndent = node.indent;
             return redactPageLineValue(line);
           }
           return line;
@@ -5861,14 +5855,12 @@ const bridgeBytecode =
         return line;
       }).join('\\n');
     };
-    const parsePageControls = (text, inlineRows, sensitiveRows) => {
+    const parsePageControls = (text, inlineRows) => {
       const controls = [];
       const stack = [];
       const seenRefs = new Set();
       for (const rawLine of extractSnapshotLines(text)) {
         const node = parsePageControlLine(rawLine);
-        // Keep the original row's sensitivity before the tree walk marks descendants.
-        if (sensitiveRows) mapSet(sensitiveRows, rawLine, node?.sensitive ? node.indent : -1);
         if (!node) continue;
         while (stack.length > 0 && stack[stack.length - 1].indent >= node.indent) {
           stack.pop();
@@ -6251,20 +6243,20 @@ const bridgeBytecode =
         truncated: true,
       };
     };
-    const makeRedactedSoftView = (view, surfaceKind, sensitiveRows) => {
+    const makeRedactedSoftView = (view, surfaceKind) => {
       if (!view || typeof view !== 'object') return view;
       const origText = typeof view.text === 'string' ? view.text : '';
       const allPartsText = Array.isArray(view.content)
         ? origText + '\\n' + view.content.map(p => (p && p.type === 'text' && typeof p.text === 'string' ? p.text : '')).join('\\n')
         : origText;
       const focusedSensitive = surfaceKind !== 'page' && hasFocusedSensitiveDesktopRow(allPartsText);
-      const redactedText = redactSensitiveViewText(origText, surfaceKind, focusedSensitive, sensitiveRows);
+      const redactedText = redactSensitiveViewText(origText, surfaceKind, focusedSensitive);
       let redactedContent = view.content;
       let contentChanged = false;
       if (Array.isArray(view.content)) {
         redactedContent = view.content.map(part => {
           if (part && part.type === 'text' && typeof part.text === 'string') {
-            const nextText = part.text === origText ? redactedText : redactSensitiveViewText(part.text, surfaceKind, focusedSensitive, sensitiveRows);
+            const nextText = redactSensitiveViewText(part.text, surfaceKind, focusedSensitive);
             if (nextText !== part.text) {
               contentChanged = true;
               return Object.freeze({ ...part, text: nextText });
@@ -6287,7 +6279,7 @@ const bridgeBytecode =
       if (inlineRows) wmSet(pageViewInlineRows, wrapped, inlineRows);
       return wrapped;
     };
-    const throwExpectationFailed = (spec, evalRes, elapsedMs, latestView, latestText, surfaceKind, sensitiveRows) => {
+    const throwExpectationFailed = (spec, evalRes, elapsedMs, latestView, latestText, surfaceKind) => {
       const payload = buildBoundedExpectPayload(spec.expectedSummary, evalRes.actual, evalRes.diff, evalRes.alerts, elapsedMs);
       const payloadJson = safeJsonStringify(payload);
       const diffParts = evalRes.diff.slice(0, 4).map(d => d.field + ': expected ' + safeJsonStringify(d.expected) + ', actual ' + safeJsonStringify(d.actual));
@@ -6301,8 +6293,7 @@ const bridgeBytecode =
         sanitizeInline(diffParts.join('; ') || safeJsonStringify(payload.actual), 260) +
         alertsNote +
         '. Do not blindly replay the write if the UI already changed or shows an error.';
-      const failureView = makeRedactedSoftView(latestView, surfaceKind, sensitiveRows);
-      const redactedText = (surfaceKind === 'page' && latestText === latestView?.text ? failureView.text : redactSensitiveViewText(latestText, surfaceKind)).trim();
+      const redactedText = redactSensitiveViewText(latestText, surfaceKind).trim();
       const clipped = redactedText
         ? (redactedText.length > 4000 ? redactedText.slice(0, 4000) + '\\n...(truncated)' : redactedText)
         : '';
@@ -6315,7 +6306,7 @@ const bridgeBytecode =
         diff: { value: guestCopy.diff, enumerable: true },
         alerts: { value: guestCopy.alerts, enumerable: true },
         elapsedMs: { value: elapsedMs, enumerable: true },
-        view: { value: failureView, enumerable: true },
+        view: { value: makeRedactedSoftView(latestView, surfaceKind), enumerable: true },
         __noAutoContext: { value: true },
       });
       wmSet(expectationErrorDetails, err, payloadJson);
@@ -6416,12 +6407,9 @@ const bridgeBytecode =
         }
         return false;
       };
-      let sensitiveRows;
-      const controlsForView = (view, fullText) => {
-        if (surfaceKind !== 'page') return parseDesktopControls(view, fullText);
-        sensitiveRows = new SafeMap();
-        return parsePageControls(fullText, wmGet(pageViewInlineRows, view), sensitiveRows);
-      };
+      const controlsForView = (view, fullText) => surfaceKind === 'page'
+        ? parsePageControls(fullText, wmGet(pageViewInlineRows, view))
+        : parseDesktopControls(view, fullText);
       const evaluate = view => {
         assertExpectNotAborted(view);
         const unreadable = unreadableForExpect(view);
@@ -6624,7 +6612,7 @@ const bridgeBytecode =
       if (opt.soft) {
         return Object.freeze({
           ok: false,
-          view: makeRedactedSoftView(current, surfaceKind, sensitiveRows),
+          view: makeRedactedSoftView(current, surfaceKind),
           expected: deepFreezeClone(spec.expectedSummary),
           actual: deepFreezeClone(evalRes.actual),
           diff: deepFreezeClone(evalRes.diff),
@@ -6632,7 +6620,7 @@ const bridgeBytecode =
           elapsedMs,
         });
       }
-      throwExpectationFailed(spec, evalRes, elapsedMs, current, textForExpect(current), surfaceKind, sensitiveRows);
+      throwExpectationFailed(spec, evalRes, elapsedMs, current, textForExpect(current), surfaceKind);
     };
     const failExpectCallBudget = (target, opts) => {
       const spec = parseExpectTarget(target);
@@ -6772,10 +6760,6 @@ const bridgeBytecode =
       if (snapshot?._meta?.hasSnapshot === false || snapshot?._meta?.ariaEmpty === true) return false;
       // Fast substring precheck keeps huge 20,000-row snapshots O(1) inside QuickJS-WASI.
       if (!rawText || (!rawText.includes('canvas') && !rawText.includes('Canvas') && !rawText.includes('CANVAS'))) return false;
-      // A label can mention canvas on a huge button-only page. Only scan the
-      // fenced YAML when a role prefix (including quotes or extra spacing) is possible.
-      if (!rawText.includes('- c') && !rawText.includes('- C') && !rawText.includes("- '") &&
-          !rawText.includes('-  ') && !rawText.includes('-\\t') && !rawText.includes('- \\t')) return false;
       const snap = findLastSnapshotYaml(normalizeLF(rawText));
       if (!snap || !snap.body) return false;
       // Stop at any subsequent markdown section heading so an unclosed YAML fence

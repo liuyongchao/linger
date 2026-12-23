@@ -85,8 +85,6 @@ type DiscoveryResult struct {
 
 type DiscoveryOptions struct {
 	RuntimeHomeRoot string
-	// FreeHandAccountHome is the Linger-managed account shared by setup and execution.
-	FreeHandAccountHome string
 	// TempBase holds per-probe temporary directories inside the Daemon's
 	// private state directory; empty falls back to the OS temporary directory.
 	TempBase        string
@@ -119,7 +117,7 @@ var runtimeDefinitions = []runtimeDefinition{
 	{"claude", "claude", "stream-json"},
 	{"pi", "pi", "rpc"},
 	{"antigravity", "agy", "acp"},
-	{"freehand", "freehand", "acp"},
+	{"ccdt", "ccdt", "acp"},
 }
 
 // AllRuntimeTypes returns every supported Runtime type in canonical discovery order.
@@ -275,10 +273,8 @@ func diagnose(ctx context.Context, kind, executable, protocol string, options Di
 		Models:     []RuntimeModel{},
 		searchPath: options.Environment["PATH"],
 	}
-	if kind == "freehand" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		base.Status = "incompatible"
-		base.Error = &DiagnosticError{Code: "RUNTIME_INCOMPATIBLE", Message: "FreeHand supports macOS and Linux only"}
-		return base
+	if kind == "ccdt" {
+		return diagnoseCCDT(base, options)
 	}
 	candidates := resolveExecutableCandidates(ctx, kind, executable, options)
 	if len(candidates) == 0 {
@@ -495,13 +491,6 @@ func diagnoseCandidate(ctx context.Context, kind, protocol string, candidate exe
 	probe, cancel := context.WithTimeout(ctx, probeBudget)
 	defer cancel()
 	environment := options.Environment
-	if kind == "freehand" {
-		environment = make(map[string]string, len(options.Environment)+1)
-		for key, value := range options.Environment {
-			environment[key] = value
-		}
-		environment["FREEHAND_HOME"] = options.FreeHandAccountHome
-	}
 	if kind == "codex" {
 		// Discovery lists models, so its home reuses a Context's catalog
 		// instead of fetching it on every refresh.

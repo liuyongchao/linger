@@ -24,6 +24,7 @@ export type AgentToDaemonEnvelope =
   | CapabilityModelSource
   | CapabilityDownloadSource
   | CapabilityRuntimeSetup
+  | CapabilityCcdt
   | OperationPrepare
   | ProviderPrepare
   | SessionCompact
@@ -82,7 +83,6 @@ export type ServiceFeature =
   | "byok_concurrency"
   | "model_invoke_delta"
   | "antigravity_model_source"
-  | "freehand_runtime"
   | "activity_progress";
 export type JsonValue =
   | null
@@ -306,7 +306,7 @@ export type CapabilityModelSource = LocalSkillCommandIdentity & {
   kind: "model_source";
   action: "status" | "test" | "models" | "apply";
   mode?: "local" | "subscription" | "byok";
-  runtime?: "claude" | "codex" | "pi" | "antigravity" | "freehand";
+  runtime?: "claude" | "codex" | "pi" | "antigravity";
   local_model_id?: LocalModelId;
   byok?: ByokConfigInput;
 };
@@ -327,10 +327,16 @@ export type CapabilityDownloadSource = LocalSkillCommandIdentity & {
 export type CapabilityRuntimeSetup = LocalSkillCommandIdentity & {
   type: "execute";
   kind: "runtime_setup";
-  runtime: "codex" | "claude" | "antigravity" | "freehand";
+  runtime: "codex" | "claude" | "antigravity";
   action: "status" | "install" | "update" | "login" | "submit_code" | "cancel";
   method?: "browser" | "device";
   code?: string;
+};
+export type CapabilityCcdt = LocalSkillCommandIdentity & {
+  type: "execute";
+  kind: "ccdt";
+  action: "configure" | "test" | "clear";
+  connection?: CcdtConnection;
 };
 export type OperationPrepare = OperationIdentity & {
   type: "prepare";
@@ -363,7 +369,7 @@ export type OperationIdentity = OperationScope & {
   generation: PositiveInteger;
   execution_lease_id: Id;
   workspace_grant_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
 };
 export type OperationStart = OperationScope & {
   type: "operation.start";
@@ -383,7 +389,7 @@ export type OperationStart = OperationScope & {
   generation: PositiveInteger;
   execution_lease_id: Id;
   workspace_grant_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   host_access?: "trusted";
   request: RuntimeOperationRequest;
 };
@@ -409,7 +415,6 @@ export type OperationAck = OperationIdentity & {
 export type DaemonToAgentEnvelope =
   | RunnerHello
   | RunnerHeartbeat
-  | RunnerActiveOperations
   | RunnerRuntimeDiagnostics
   | RunnerLocalModels
   | RunnerLocalModelsKit
@@ -448,7 +453,9 @@ export type DaemonToAgentEnvelope =
   | CapabilityDownloadSourceSucceeded
   | CapabilityDownloadSourceFailed
   | CapabilityRuntimeSetupSucceeded
+  | CapabilityCcdtSucceeded
   | CapabilityRuntimeSetupFailed
+  | CapabilityCcdtFailed
   | OperationPrepared
   | ProviderPrepared
   | SessionCompacted
@@ -464,11 +471,10 @@ export type DaemonToAgentEnvelope =
   | OperationCancelled
   | ComputerToolResult;
 /**
- * @minItems 0
+ * @minItems 1
  * @maxItems 5
  */
 export type RuntimeDiagnostics =
-  | []
   | [RuntimeDiagnostic]
   | [RuntimeDiagnostic, RuntimeDiagnostic]
   | [RuntimeDiagnostic, RuntimeDiagnostic, RuntimeDiagnostic]
@@ -539,29 +545,12 @@ export type ActiveOperation = OperationScope & {
   generation: PositiveInteger;
   execution_lease_id: Id;
   workspace_grant_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   kind: "run.start";
   last_emitted_seq: NonNegativeInteger;
   last_acked_seq: NonNegativeInteger;
 };
 export type NonNegativeInteger = number;
-/**
- * @minItems 0
- * @maxItems 5
- */
-export type RuntimeDiagnostics1 =
-  | []
-  | [RuntimeDiagnostic]
-  | [RuntimeDiagnostic, RuntimeDiagnostic]
-  | [RuntimeDiagnostic, RuntimeDiagnostic, RuntimeDiagnostic]
-  | [RuntimeDiagnostic, RuntimeDiagnostic, RuntimeDiagnostic, RuntimeDiagnostic]
-  | [
-      RuntimeDiagnostic,
-      RuntimeDiagnostic,
-      RuntimeDiagnostic,
-      RuntimeDiagnostic,
-      RuntimeDiagnostic,
-    ];
 /**
  * Why a Computer reports no model library: TOOL_NOT_INSTALLED when the Computer config names no localmodels tool, TOOL_FAILED when the tool did not answer library status.
  */
@@ -1146,16 +1135,30 @@ export type CapabilityDownloadSourceFailed = LocalSkillCommandIdentity & {
 export type CapabilityRuntimeSetupSucceeded = LocalSkillCommandIdentity & {
   type: "executed";
   kind: "runtime_setup";
-  runtime: "codex" | "claude" | "antigravity" | "freehand";
+  runtime: "codex" | "claude" | "antigravity";
   action: "status" | "install" | "update" | "login" | "submit_code" | "cancel";
   status: RuntimeSetupStatus;
+  outcome: "succeeded";
+};
+export type CapabilityCcdtSucceeded = LocalSkillCommandIdentity & {
+  type: "executed";
+  kind: "ccdt";
+  action: "configure" | "test" | "clear";
+  status: CcdtStatus;
   outcome: "succeeded";
 };
 export type CapabilityRuntimeSetupFailed = LocalSkillCommandIdentity & {
   type: "executed";
   kind: "runtime_setup";
-  runtime: "codex" | "claude" | "antigravity" | "freehand";
+  runtime: "codex" | "claude" | "antigravity";
   action: "status" | "install" | "update" | "login" | "submit_code" | "cancel";
+  error: AgentRunnerError;
+  outcome: "failed";
+};
+export type CapabilityCcdtFailed = LocalSkillCommandIdentity & {
+  type: "executed";
+  kind: "ccdt";
+  action: "configure" | "test" | "clear";
   error: AgentRunnerError;
   outcome: "failed";
 };
@@ -1528,7 +1531,7 @@ export interface RuntimeRegistration {
 export interface RuntimeRegistrationObservation {
   tenant_id: Id;
   owner_actor_id: Id;
-  provider_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  provider_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   status: "online" | "offline" | "unavailable";
   revision: PositiveInteger;
   capabilities: Id[];
@@ -1548,7 +1551,7 @@ export interface AgentRunnerWireIdentity {
   runner_revision: PositiveInteger;
 }
 export interface RuntimeConfig {
-  type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   model?: string;
   reasoning_effort?: ReasoningEffort;
 }
@@ -1611,6 +1614,15 @@ export interface ByokConfigInput {
   concurrency?: number;
   reuse_saved_key?: boolean;
 }
+/**
+ * A CC Desk Tunnel server the owner signed in to from Settings. The token travels only between the Agent Service and the owner's Computers.
+ */
+export interface CcdtConnection {
+  server_url: string;
+  fingerprint: string;
+  token: string;
+  revision: PositiveInteger;
+}
 export interface OperationScope {
   protocol_version: ProtocolVersion;
   host_access: "trusted";
@@ -1653,7 +1665,7 @@ export interface ProviderPrepare {
   connection_epoch: PositiveInteger;
   agent_id: Id;
   workspace_grant_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   execution_context_key: ExecutionContextKey;
   runtime_instance_id: ExecutionContextKey;
   context_view_ref: ContextViewRef;
@@ -1680,7 +1692,7 @@ export interface SessionCompact {
   runner_id: Id;
   connection_epoch: PositiveInteger;
   agent_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   execution_context_key: ExecutionContextKey;
   instructions?: string;
   kind: "session_compact";
@@ -1698,7 +1710,7 @@ export interface ModelInvoke {
   tenant_id: Id;
   owner_actor_id: Id;
   agent_id: Id;
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   /**
    * Explicit provider model to run on this Runtime. Omitted leaves selection to the Runtime's own default; sent only to a Computer release that decodes it.
    */
@@ -1754,7 +1766,7 @@ export interface ContextRunStartRequest {
  * Identifies the superseded native session of this Context so a fresh run.start can export its local transcript (current Daemon builds write ./playground/.previous-context/<idx>.md) and inject the exported path into the turn's <system-reminder>.
  */
 export interface PreviousRuntimeSession {
-  provider_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  provider_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   session_id: string;
 }
 export interface AgentInput {
@@ -1865,7 +1877,7 @@ export interface RunnerHello {
   /**
    * @minItems 0
    */
-  runtimes: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
+  runtimes: ("codex" | "claude" | "pi" | "antigravity" | "ccdt")[];
   runtime_diagnostics: RuntimeDiagnostics;
   capabilities: RunnerCapability[];
   workspace_grants: WorkspaceGrant[];
@@ -1873,7 +1885,7 @@ export interface RunnerHello {
   active_operations: ActiveOperation[];
 }
 export interface RuntimeDiagnostic {
-  type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   status:
     | "not_installed"
     | "authentication_required"
@@ -1966,23 +1978,13 @@ export interface RunnerHeartbeat {
   active_operation_ids: Id[];
   managed_services?: ManagedServices;
 }
-/**
- * The exact FreeHand operation inventory omitted from runner.hello, sent once after a welcome advertising freehand_runtime and before retained operation events.
- */
-export interface RunnerActiveOperations {
-  type: "runner.active_operations";
-  protocol_version: ProtocolVersion;
-  runner_id: Id;
-  connection_epoch: PositiveInteger;
-  active_operations: ActiveOperation[];
-}
 export interface RunnerRuntimeDiagnostics {
   type: "runner.runtime_diagnostics";
   protocol_version: ProtocolVersion;
   runner_id: Id;
   sent_at: Timestamp;
   revision: PositiveInteger;
-  runtime_diagnostics: RuntimeDiagnostics1;
+  runtime_diagnostics: RuntimeDiagnostics;
   /**
    * Whether this Windows Computer has a usable non-WSL Git Bash runtime for dual-shell Pi runs. Sent only when runner.welcome service_features advertises windows_git_bash.
    */
@@ -3526,7 +3528,7 @@ export interface ModelSourceStatus {
   /**
    * Active runtime for the model source; "antigravity" is sent only after a runner.welcome whose service_features names antigravity_model_source.
    */
-  runtime: "claude" | "codex" | "pi" | "antigravity" | "freehand";
+  runtime: "claude" | "codex" | "pi" | "antigravity";
   /**
    * After apply, the model the Computer's Agents run: the target model when the active Runtime offers it, else that Runtime's default.
    */
@@ -3585,7 +3587,7 @@ export interface DownloadSourceState {
   env_forced: boolean;
 }
 export interface RuntimeSetupStatus {
-  runtime: "codex" | "claude" | "antigravity" | "freehand";
+  runtime: "codex" | "claude" | "antigravity";
   phase:
     | "idle"
     | "installing"
@@ -3603,6 +3605,16 @@ export interface RuntimeSetupStatus {
 export interface RuntimeSetupProgress {
   completed: number;
   total?: number;
+}
+export interface CcdtStatus {
+  state: "ready" | "failed" | "cleared";
+  checked_at: Timestamp;
+  version?: string;
+  /**
+   * @maxItems 100
+   */
+  models: RuntimeModel[];
+  error?: AgentRunnerError;
 }
 export interface NativeResumeMeasurement {
   duration_ms: NonNegativeInteger;
@@ -3784,7 +3796,7 @@ export interface RuntimeExecutionFailure {
     | "model_service_error"
     | "timeout"
     | "execution_failed";
-  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  runtime_type: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
   runtime_version?: string;
   detail?: string;
 }

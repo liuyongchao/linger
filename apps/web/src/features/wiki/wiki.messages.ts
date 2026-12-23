@@ -78,6 +78,7 @@ export const wikiMessages = defineMessages("wiki", {
   // The Profile tab.
   background: "Background",
   employment: "Employment",
+  ongoingPeriod: "Present",
   education: "Education",
   communicationStyle: "Communication style",
   workingStyle: "Working style",
@@ -139,12 +140,6 @@ export const wikiMessages = defineMessages("wiki", {
   editHint:
     "Use the standard <code>##</code> sections (at least one must have content; empty sections are hidden). Under Background, <code>### Employment</code> and <code>### Education</code> (or <code>### Timeline</code>) list <code>- years · organization</code> entries (or <code>- organization</code> when years are unknown) newest first with years only (<code>2021</code> start, <code>–2013</code> end, <code>2021–Present</code> or <code>Present</code> ongoing); any other <code>###</code> starts a point.",
   profileMarkdown: "Profile Markdown",
-  machineTranslated: "Machine translated",
-  showOriginal: "Show original",
-  showTranslation: "Show translation",
-  translatingProfile: "Translating profile…",
-  translationUnavailable: "Translation unavailable; showing original.",
-  translationReference: "Translated reference",
 
   // The Sources row of the Profile infobox.
   sources: "Sources",

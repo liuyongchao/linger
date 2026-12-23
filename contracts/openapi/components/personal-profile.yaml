@@ -165,6 +165,9 @@ components:
           $ref: "./common.yaml#/components/schemas/Id"
         prompt_version:
           type: string
+        language:
+          type: string
+          description: BCP 47 language of this revision's prose. Absent for untagged revisions.
         profile:
           $ref: "#/components/schemas/PersonalProfileDocument"
         markdown:
@@ -181,24 +184,6 @@ components:
             pattern: "^[a-z0-9][a-z0-9_-]{0,119}$"
         created_at:
           $ref: "./common.yaml#/components/schemas/Timestamp"
-    PersonalProfileTranslationStatus:
-      type: string
-      enum: [ready, pending, unavailable]
-    PersonalProfileTranslation:
-      type: object
-      additionalProperties: false
-      required: [language, status, revision_id]
-      properties:
-        language:
-          type: string
-          minLength: 2
-          maxLength: 32
-        status:
-          $ref: "#/components/schemas/PersonalProfileTranslationStatus"
-        revision_id:
-          $ref: "./common.yaml#/components/schemas/Id"
-        profile:
-          $ref: "#/components/schemas/PersonalProfileDocument"
     PersonalProfile:
       type: object
       additionalProperties: false
@@ -219,8 +204,6 @@ components:
           description: >-
             Set while the Profile is being written, by an Agent's build or a queued
             or running generation; when it started.
-        translation:
-          $ref: "#/components/schemas/PersonalProfileTranslation"
     PersonalProfileGenerationStatus:
       type: string
       enum: [queued, running, succeeded, failed]
@@ -279,6 +262,17 @@ components:
           maxLength: 320
         updated_at:
           $ref: "./common.yaml#/components/schemas/Timestamp"
+    GenerationLanguageRequest:
+      type: object
+      additionalProperties: false
+      required: [language]
+      properties:
+        language:
+          type: string
+          enum: [en, zh-CN]
+        only_if_unset:
+          type: boolean
+          description: Restore a device's saved choice only if the Account has none.
     AccountProfileUpdateRequest:
       type: object
       additionalProperties: false

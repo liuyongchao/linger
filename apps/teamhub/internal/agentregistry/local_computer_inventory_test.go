@@ -243,17 +243,3 @@ func TestStoredRuntimeModelsCapsEffortsAndResolvesDefaultAlias(t *testing.T) {
 		t.Fatalf("claude-default without is_default resolved to found=%v id=%q, want claude-first", found, claudeDefault.Id)
 	}
 }
-
-func TestProjectStoredFreeHandRuntime(t *testing.T) {
-	now := time.Now()
-	row := storedLocalComputer("online", now)
-	row.RuntimeDiagnostics = []byte(`[{"type":"freehand","status":"ready","protocol":"acp","checked_at":"2026-12-12T00:00:00Z"}]`)
-	item, listed, err := projectStoredLocalComputer(row, "tenant_1", now)
-	if err != nil || !listed || len(item.Runtimes) != 1 {
-		t.Fatalf("listed=%v runtimes=%+v err=%v", listed, item.Runtimes, err)
-	}
-	runtime := item.Runtimes[0]
-	if runtime.Type != "freehand" || len(runtime.Models) != 1 || runtime.Models[0].Id != "freehand-default" {
-		t.Fatalf("runtime=%+v", runtime)
-	}
-}

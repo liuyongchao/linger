@@ -67,8 +67,6 @@ type Config struct {
 	CORSAllowedOrigins          []string
 	ArtifactStorageRoot         string
 	ArtifactMaxBytes            int64
-	LargeMessageFiles           bool
-	PersonalProfileTranslation  bool
 	DocumentPreviewPublicOrigin string
 	// SigningKey signs the short-lived capabilities TeamHub hands to browsers:
 	// Document preview URLs and message attachment upload credentials.
@@ -263,20 +261,6 @@ type MigrationConfig struct {
 func Load(edits ...func(*Config)) (Config, error) {
 	cfg := Default()
 	applyEnvironment(&cfg)
-	if value := strings.TrimSpace(os.Getenv("TEAMHUB_LARGE_MESSAGE_FILES")); value != "" {
-		enabled, err := strconv.ParseBool(value)
-		if err != nil {
-			return Config{}, errors.New("TEAMHUB_LARGE_MESSAGE_FILES must be true or false")
-		}
-		cfg.LargeMessageFiles = enabled
-	}
-	if value := strings.TrimSpace(os.Getenv("TEAMHUB_PERSONAL_PROFILE_TRANSLATION")); value != "" {
-		enabled, err := strconv.ParseBool(value)
-		if err != nil {
-			return Config{}, errors.New("TEAMHUB_PERSONAL_PROFILE_TRANSLATION must be true or false")
-		}
-		cfg.PersonalProfileTranslation = enabled
-	}
 	if err := applyPermissionReview(&cfg); err != nil {
 		return Config{}, err
 	}

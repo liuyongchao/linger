@@ -12,11 +12,7 @@ import {
 } from "@/features/teamhub/teamhub-runtime";
 import { useT } from "@/i18n/use-translation";
 
-import {
-  downloadLatestFile,
-  loadArtifactPreview,
-  needsBrowserDownload,
-} from "./artifact-preview-loader";
+import { loadArtifactPreview } from "./artifact-preview-loader";
 import {
   chatImageSize,
   localMessageImage,
@@ -97,21 +93,24 @@ export function MessageFileAttachment({
     canOpen && documentId && versionId && renderer === "image"
       ? { documentId, versionId }
       : undefined;
+  // Target the latest document (matching Web's downloadLatestDocument below)
+  // so updated documents never download stale pinned versions on Desktop.
   const desktopActions = useDesktopArtifactFileActions({
     disabled: !canOpen,
     documentId: activeDocumentId,
     filename: resolvedFilename,
     mediaType,
-    sizeBytes,
   });
   const download = useFileDownload({
     download:
       activeDocumentId && client && (!desktopActions || Boolean(image))
-        ? (options) =>
-            downloadLatestFile(client, activeDocumentId, {
-              ...options,
-              preferBrowser: needsBrowserDownload(sizeBytes),
-            })
+        ? async ({ onProgress, signal }) =>
+            (
+              await client.downloadLatestDocument(activeDocumentId, {
+                onProgress,
+                signal,
+              })
+            ).blob
         : undefined,
     filename: resolvedFilename,
     resetKey: activeDocumentId,

@@ -230,8 +230,3 @@ or global Computer to run acceptance.
   private PostgreSQL cluster (`startNativeDatabaseOnly`, never TeamHub,
   node-services, web, or LiveKit) during post-reboot V2 pre-commit crash
   recovery so atomic database restore can run before application services boot.
-
-FreeHand setup, inspection, and browser sign-in delegate to the Computer
-daemon using the same harness root. Windows refuses installation and sign-in
-before launching the runtime. Older daemons without FreeHand require an
-update; setup never sends FreeHand plans to an unsupported localmodels kit.

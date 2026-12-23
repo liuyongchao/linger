@@ -45,8 +45,6 @@ async function fixture() {
       return content ? { content, sha256: sha(content) } : null;
     },
     install: vi.fn(async (filePath, content, expectedSHA256) => {
-      if (!(content instanceof Uint8Array))
-        throw new Error("unexpected stream");
       const current = disk.get(filePath);
       if ((current ? sha(current) : null) !== expectedSHA256) {
         throw new TeamHubFileError(

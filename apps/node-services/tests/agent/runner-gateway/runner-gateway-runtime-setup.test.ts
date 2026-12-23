@@ -15,10 +15,7 @@ import {
   CURRENT_RUNNER_CAPABILITIES,
   currentRunnerIdentity,
 } from "../test-support/runner-capabilities.js";
-import {
-  acknowledgeActiveOperations,
-  createTestRunnerGateway,
-} from "../test-support/runner-gateway.js";
+import { createTestRunnerGateway } from "../test-support/runner-gateway.js";
 import { runtimeDiagnostics } from "./runtime-diagnostics-fixture.js";
 
 const connections: RunnerGatewayConnection[] = [];
@@ -62,8 +59,6 @@ const connect = async (daemonVersion = "dev") => {
   );
   connections.push(connection);
 
-  await acknowledgeActiveOperations(connection, { sent });
-
   const command = async (): Promise<CapabilityRuntimeSetup> => {
     await vi.waitFor(() =>
       expect(
@@ -85,51 +80,6 @@ const connect = async (daemonVersion = "dev") => {
 };
 
 describe("Runner Gateway runtime setup", () => {
-  it.each(["0.79.0", "0.80.0", "dev"])(
-    "negotiates FreeHand only with capable Computer %s",
-    async (version) => {
-      const { gateway, connection, sent, command } = await connect(version);
-      const welcome = sent.find((frame) => frame.type === "runner.welcome");
-      if (welcome?.type !== "runner.welcome")
-        throw new Error("missing welcome");
-      const supported = version !== "0.79.0";
-      expect(welcome.service_features?.includes("freehand_runtime")).toBe(
-        supported,
-      );
-      const pending = gateway.runtimeSetup({
-        tenantId: "tenant-1",
-        ownerActorId: "actor-1",
-        computerId: "computer-local",
-        runtime: "freehand",
-        action: "install",
-      });
-      if (!supported) {
-        await expect(pending).rejects.toBeInstanceOf(
-          LocalComputerCapabilityError,
-        );
-        expect(
-          sent.some(
-            (frame) =>
-              frame.type === "execute" && frame.kind === "runtime_setup",
-          ),
-        ).toBe(false);
-        return;
-      }
-      const frame = await command();
-      expect(frame.runtime).toBe("freehand");
-      await connection.receive({
-        ...frame,
-        type: "executed",
-        outcome: "succeeded",
-        status: { runtime: "freehand", phase: "installing" },
-      });
-      await expect(pending).resolves.toEqual({
-        runtime: "freehand",
-        phase: "installing",
-      });
-    },
-  );
-
   it("forwards runtime_setup install and login commands and resolves succeeded outcomes", async () => {
     const { gateway, connection, command } = await connect("0.79.0");
 

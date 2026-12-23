@@ -52,15 +52,7 @@ func (r *codexRuntime) Start(ctx context.Context, prompt string, spec RunSpec) (
 	go func() {
 		defer cancel()
 		attempt := first
-		finish := func(out Outcome) {
-			mu.Lock()
-			finished = true
-			mu.Unlock()
-			out.retrySafe = false
-			close(events)
-			outcomes <- out
-			close(outcomes)
-		}
+		var out Outcome
 		for number := 1; ; number++ {
 			for event := range attempt.op.events {
 				select {
@@ -73,21 +65,28 @@ func (r *codexRuntime) Start(ctx context.Context, prompt string, spec RunSpec) (
 			if !ok {
 				result = Outcome{Status: statusFailed, Error: codexNoResultText}
 			}
+			out = result
 			if !result.retrySafe || number >= codexMaxAttempts || overall.Err() != nil {
-				finish(result)
-				return
+				break
 			}
 			r.profile.Logger.Warn("codex retry scheduled", "reason", "initialize", "attempt", number, "next_attempt", number+1)
 			next, err := r.startAttempt(overall, prompt, spec, number+1)
 			if err != nil {
-				finish(Outcome{Status: statusFailed, Error: err.Error()})
-				return
+				out = Outcome{Status: statusFailed, Error: err.Error()}
+				break
 			}
 			mu.Lock()
 			current = next
 			mu.Unlock()
 			attempt = next
 		}
+		mu.Lock()
+		finished = true
+		mu.Unlock()
+		out.retrySafe = false
+		close(events)
+		outcomes <- out
+		close(outcomes)
 	}()
 	steer := func(ctx context.Context, request SteerRequest) (SteerAck, error) {
 		mu.Lock()

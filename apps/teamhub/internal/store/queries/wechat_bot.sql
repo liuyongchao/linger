@@ -103,3 +103,23 @@ WHERE source.id=sqlc.arg(source_id)::text AND source.message_kind='conversation'
     AND room.id=sqlc.arg(room_id)::text AND room.tenant_id=sqlc.arg(tenant_id)::text
     AND member.actor_id=sqlc.arg(agent_actor_id)::text AND execution.agent_management_id=sqlc.arg(runtime_agent_id)::text
 ORDER BY run.run_id, output.event_ordinal;
+
+-- name: GetWeChatBotFailedJob :one
+SELECT job.chat_id,
+       EXISTS (
+           SELECT 1 FROM messages notice
+           WHERE notice.room_id=room.id AND notice.message_kind='room_notice'
+             AND notice.notice->>'type'='wechat_delivery_failed'
+             AND notice.notice->>'delivery_id'=job.source_key
+       )::boolean AS announced
+FROM wechat_bot_binding bot
+JOIN wechat_bot_events job ON job.binding=bot.singleton AND job.native_message_id IS NOT NULL
+JOIN rooms room ON room.id=bot.room_id AND room.tenant_id=bot.tenant_id
+    AND room.direct_human_actor_id=bot.human_id AND room.direct_agent_actor_id=bot.agent_id
+    AND room.deleted_at IS NULL AND room.deletion_started_at IS NULL
+JOIN actors owner ON owner.id=bot.human_id AND owner.tenant_id=bot.tenant_id
+    AND owner.account_id=bot.account_id AND owner.kind='human'
+WHERE bot.tenant_id=sqlc.arg(tenant_id)::text AND bot.account_id=sqlc.arg(account_id)::text
+    AND bot.human_id=sqlc.arg(human_id)::text AND bot.room_id=sqlc.arg(room_id)::text
+    AND bot.agent_id=sqlc.arg(agent_id)::text AND bot.runtime_agent_id=sqlc.arg(runtime_agent_id)::text
+    AND job.source_key=sqlc.arg(source_key)::text AND job.state IN ('failed','uncertain');

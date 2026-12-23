@@ -115,6 +115,7 @@ components:
         - $ref: "#/components/schemas/WebSiteAccessNotice"
         - $ref: "#/components/schemas/WebSearchTipNotice"
         - $ref: "#/components/schemas/WebLocalSearchUpdatedNotice"
+        - $ref: "#/components/schemas/WeChatDeliveryFailedNotice"
       discriminator:
         propertyName: type
         mapping:
@@ -124,6 +125,31 @@ components:
           web_site_access: "#/components/schemas/WebSiteAccessNotice"
           web_search_tip: "#/components/schemas/WebSearchTipNotice"
           web_local_search_updated: "#/components/schemas/WebLocalSearchUpdatedNotice"
+          wechat_delivery_failed: "#/components/schemas/WeChatDeliveryFailedNotice"
+    WeChatDeliveryFailedNotice:
+      type: object
+      additionalProperties: false
+      description: A reply to an incoming WeChat message did not reach WeChat, or its arrival could not be confirmed.
+      required: [type, delivery_id, reason, group]
+      properties:
+        type: { type: string, enum: [wechat_delivery_failed] }
+        delivery_id:
+          description: Identifies the incoming message, so one failure is announced once.
+          type: string
+        reason:
+          type: string
+          enum:
+            [
+              not_permitted,
+              expired,
+              check_rejected,
+              content_unsendable,
+              send_unconfirmed,
+            ]
+        code: { type: string }
+        group:
+          description: Whether the message came from a group chat rather than a private one.
+          type: boolean
     AgentCreatedNotice:
       type: object
       additionalProperties: false

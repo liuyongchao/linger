@@ -186,24 +186,13 @@ func TestRuntimeSetupCLILoginForwardsSubmittedCodeFromStdin(t *testing.T) {
 }
 
 func TestRuntimeSetupCLIValidatesFlags(t *testing.T) {
-	for _, tc := range []struct {
-		args    []string
-		message string
-	}{
-		{nil, "runtime-setup requires a subcommand: install or login."},
-		{[]string{"install", "--harness-root", "relative/path"}, "--runtime is required."},
-		{[]string{"login", "--runtime", "codex", "--harness-root", "relative/path"}, "--harness-root must be an absolute path."},
-		{[]string{"install", "codex"}, "runtime-setup does not accept positional arguments."},
-		{[]string{"login", "--jsonl=false"}, "runtime-setup only supports --jsonl output."},
-	} {
-		var out bytes.Buffer
-		if code := runRuntimeSetupCLIWithDeps(t.Context(), tc.args, nil, nil, &out, runtimeSetupCLIDeps{}); code != 2 {
-			t.Fatalf("args %v: exit code = %d, want 2", tc.args, code)
-		}
-		events := parseJSONLEvents(t, out.String())
-		if len(events) != 1 || events[0].Event != "error" || events[0].Code != "RUNTIME_SETUP_INVALID" || events[0].Message != tc.message {
-			t.Fatalf("args %v: unexpected error events: %+v", tc.args, events)
-		}
+	var out bytes.Buffer
+	if code := runRuntimeSetupCLIWithDeps(context.Background(), []string{"install", "--harness-root", "relative/path"}, nil, nil, &out, runtimeSetupCLIDeps{}); code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	events := parseJSONLEvents(t, out.String())
+	if len(events) != 1 || events[0].Event != "error" || events[0].Code != "RUNTIME_SETUP_INVALID" {
+		t.Fatalf("unexpected error events: %+v", events)
 	}
 }
 

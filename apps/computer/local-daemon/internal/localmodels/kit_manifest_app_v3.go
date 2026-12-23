@@ -163,7 +163,7 @@ func verifyDesktopAppManifestEnvelope(
 			Message: fmt.Sprintf("invalid appVersion %q", doc.AppVersion),
 		}
 	}
-	var mappedChannel string
+	mappedChannel := KitChannelStable
 	switch doc.Channel {
 	case "stable":
 		mappedChannel = KitChannelStable

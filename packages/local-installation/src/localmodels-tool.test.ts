@@ -3809,7 +3809,7 @@ test("npm-package-v2 downloads shared Python runtime once and reuses it across t
   // Tampering the shared runtime causes installedPinnedTool to fail closed.
   if (process.platform !== "win32") await chmod(expectedRuntimeDir, 0o700);
   const runtimeJsonPath = path.join(expectedRuntimeDir, "runtime.json");
-  await chmod(runtimeJsonPath, 0o600);
+  if (process.platform !== "win32") await chmod(runtimeJsonPath, 0o600);
   await writeFile(runtimeJsonPath, '{"tampered":true}');
   await expect(installedPinnedTool(home, v2Build.toolSource)).rejects.toThrow(
     /could not be verified/i,
@@ -4089,9 +4089,10 @@ test("ensureLocalmodelsTool reports changed=true on install and repair and chang
   // Tampering a kit file forces in-place repair and reports changed=true.
   const kitDir = path.dirname(installed.moduleDir);
   await reopenDirectories(kitDir);
-  const kitFile = path.join(installed.moduleDir, "localmodels/__init__.py");
-  await chmod(kitFile, 0o600);
-  await writeFile(kitFile, "corrupt");
+  await writeFile(
+    path.join(installed.moduleDir, "localmodels/__init__.py"),
+    "corrupt",
+  );
   const repaired = await ensureLocalmodelsTool(
     f.home,
     {},

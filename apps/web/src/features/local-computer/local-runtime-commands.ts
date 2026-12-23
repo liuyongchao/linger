@@ -13,7 +13,8 @@ export const loginCommands = {
   claude: "claude auth login",
   pi: "pi",
   antigravity: "agy",
-  freehand: `${computerCommand()} runtime login freehand`,
+  // CCDT ships with Linger and signs in from Settings › Models › CCDT.
+  ccdt: "",
 } satisfies Record<TeamHubLocalRuntimeType, string>;
 
 // The first Computer CLI with `runtime login`, which opens a Runtime with the
@@ -36,8 +37,7 @@ export function signInCommand(
   computer: SignInComputer | undefined,
   desktop?: Pick<DesktopComputer, "status">,
 ): string {
-  if (runtimeType === "freehand")
-    return computer?.platform === "win32" ? "" : loginCommands.freehand;
+  if (runtimeType === "ccdt") return "";
   if (desktop && !desktop.status) return loginCommands[runtimeType];
   const order = computer?.daemon_version
     ? compareComputerVersion(
@@ -61,9 +61,7 @@ export function installCommand(
   runtimeType: TeamHubLocalRuntimeType,
   platform: ComputerPlatform | undefined,
 ): string {
-  // FreeHand installation needs Linger's managed account paths, supplied only
-  // by the online managed setup flow.
-  if (runtimeType === "freehand") return "";
+  if (runtimeType === "ccdt") return "";
   if (runtimeType === "claude")
     return platform === "win32"
       ? "irm https://claude.ai/install.ps1 | iex"

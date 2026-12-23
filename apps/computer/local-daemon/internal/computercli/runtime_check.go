@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var runtimeNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "pi": "Pi", "antigravity": "Antigravity", "freehand": "FreeHand"}
+var runtimeNames = map[string]string{"codex": "Codex", "claude": "Claude Code", "pi": "Pi", "antigravity": "Antigravity"}
 
 var runtimeStatuses = map[string]string{
 	"ready":                   "READY",
@@ -38,11 +38,6 @@ func installStep(runtimeType, goos string) string {
 		return "Install: curl -fsSL https://claude.ai/install.sh | bash"
 	case "codex":
 		return "Install Codex: https://github.com/openai/codex"
-	case "freehand":
-		if goos == "windows" {
-			return "FreeHand supports macOS and Linux only"
-		}
-		return "Install FreeHand in Settings > Computers"
 	case "antigravity":
 		if goos == "windows" {
 			return "Install: irm https://antigravity.google/cli/install.ps1 | iex"
@@ -69,12 +64,6 @@ var signInSteps = map[string]string{
 // the user signs in through the CLI entry. Elsewhere the native command signs
 // in to the same Runtime state and matches the Web's guidance.
 func signInStep(runtimeType, goos, commandName string) string {
-	if runtimeType == "freehand" {
-		if goos == "windows" {
-			return "FreeHand supports macOS and Linux only"
-		}
-		return "Run " + commandName + " runtime login freehand"
-	}
 	if runtimeType == "pi" || goos != "windows" {
 		return signInSteps[runtimeType]
 	}
@@ -108,9 +97,6 @@ func newRuntimeCheckRow(check runtimeCheck, goos, commandName string) runtimeChe
 		row.NextStep = signInStep(diagnostic.Type, goos, commandName)
 	case "INCOMPATIBLE":
 		row.NextStep = "Upgrade " + name
-		if diagnostic.Type == "freehand" && goos == "windows" {
-			row.NextStep = "Use a macOS or Linux Computer"
-		}
 	default:
 		row.NextStep = "Fix the error below, then check again"
 	}

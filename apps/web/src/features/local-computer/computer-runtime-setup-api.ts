@@ -14,10 +14,7 @@ export function isManagedSetupRuntime(
   runtime: TeamHubLocalRuntimeType,
 ): runtime is ManagedSetupRuntime {
   return (
-    runtime === "codex" ||
-    runtime === "claude" ||
-    runtime === "antigravity" ||
-    runtime === "freehand"
+    runtime === "codex" || runtime === "claude" || runtime === "antigravity"
   );
 }
 

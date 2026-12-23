@@ -80,11 +80,15 @@ export function chooseLocalAgentPlacement<C extends PlacementComputer>(
     computers.find((item) => item.status === "online") ??
     computers[0];
   const runtimes: readonly Runtime[] = computer?.runtimes ?? [];
+  // CCDT runs on its owner's CC Desk Tunnel service, so it is used only when
+  // chosen, never as the default for a new Agent.
+  const defaults = runtimes.filter((item) => item.type !== "ccdt");
   const runtime =
     runtimes.find((item) => item.type === choice.runtimeType) ??
-    runtimes.find(
+    defaults.find(
       (item) => item.status === "ready" && item.models.length > 0,
     ) ??
+    defaults[0] ??
     runtimes[0];
   const grantId = computer?.workspace_grants[0]?.grant_id;
   const models: readonly Model[] =

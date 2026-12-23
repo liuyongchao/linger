@@ -21,7 +21,7 @@ export function createTeamHubAgentClient(
               type === "claude" ||
               type === "pi" ||
               type === "antigravity" ||
-              type === "freehand",
+              type === "ccdt",
           ),
         })),
       };

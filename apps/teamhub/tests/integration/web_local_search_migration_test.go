@@ -11,7 +11,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// TestWebLocalSearchMigrationUpAndDown verifies migration 00932 creates
+// TestWebLocalSearchMigrationUpAndDown verifies migration 00929 creates
 // web_local_search_preferences and web_search_notice_throttles with their
 // engine/limit check constraints, extends messages_room_notice_shape for
 // web_search_tip and web_local_search_updated, and rolls back cleanly.
@@ -23,10 +23,10 @@ func TestWebLocalSearchMigrationUpAndDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, 931); err != nil {
+	if _, err := provider.UpTo(ctx, 928); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, 932); err != nil {
+	if _, err := provider.UpTo(ctx, 929); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -59,11 +59,11 @@ func TestWebLocalSearchMigrationUpAndDown(t *testing.T) {
 		}
 	}
 
-	// DownTo 931 and re-Up cleanly.
-	if _, err := provider.DownTo(ctx, 931); err != nil {
-		t.Fatalf("DownTo 931: %v", err)
+	// DownTo 928 and re-Up cleanly.
+	if _, err := provider.DownTo(ctx, 928); err != nil {
+		t.Fatalf("DownTo 928: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 932); err != nil {
-		t.Fatalf("re-Up 932: %v", err)
+	if _, err := provider.UpTo(ctx, 929); err != nil {
+		t.Fatalf("re-Up 929: %v", err)
 	}
 }

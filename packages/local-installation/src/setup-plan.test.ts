@@ -57,21 +57,6 @@ const runner = (value: object = upstream()) =>
     }),
     stderr: "",
   }));
-it("never recommends FreeHand for a Windows Computer", async () => {
-  const report = await inspectSetup({
-    platform: "win32",
-    runDaemon: runner(upstream(false)),
-    probeRuntimes: async () => [
-      {
-        type: "freehand",
-        status: "ready",
-        installed: true,
-        authenticated: true,
-      },
-    ],
-  });
-  expect(report.recommendation).toBe("claude");
-});
 it("degrades local models when an older daemon rejects setup-inspect", async () => {
   const runDaemon = vi.fn(async () => ({
     code: 2,
@@ -1383,14 +1368,12 @@ it("keeps bundled Pi excluded from both localmodels and daemon setup inspection"
     "codex",
     "claude",
     "antigravity",
-    "freehand",
   ]);
   expect(daemonBacked.choices).toEqual([
     "local-models",
     "codex",
     "claude",
     "antigravity",
-    "freehand",
   ]);
   expect(daemonBacked.recommendation).not.toBe("pi");
   expect(daemonBacked.recommendation).toBe("claude");

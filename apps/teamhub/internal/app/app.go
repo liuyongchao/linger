@@ -24,6 +24,7 @@ import (
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentcredential"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentmessages"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentregistry"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/ccdtconnection"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/collaboration"
 	idgen "github.com/simplexai-labs/linger/apps/teamhub/internal/ids"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/retention"
@@ -141,6 +142,8 @@ type App struct {
 	voiceLocalSpeech bool
 	// webSearch runs the Agents' web searches with the saved keys.
 	webSearch *websearch.Service
+	// ccdt keeps each owner's CC Desk Tunnel service for the CCDT runtime.
+	ccdt *ccdtconnection.Service
 	// urlPreview reads sites' framing rules for the Web link preview panel.
 	urlPreview *urlpreview.Prober
 	// reconcileVoiceWorkers wakes the Node Services voice workers after a key
@@ -574,6 +577,11 @@ func (a *App) registerFeatures(ctx context.Context, cfg config.Config, deps Deps
 	if err := a.registerWebSearch(cfg, deps); err != nil {
 		return err
 	}
+	ccdtBox, err := secretBox(cfg.ExternalApps.SecretEncryptionKey)
+	if err != nil {
+		return err
+	}
+	a.ccdt = ccdtconnection.New(a.queries, ccdtBox, a.ccdtManager, a.logger)
 	a.urlPreview = urlpreview.New()
 	a.reminders = reminder.New(a.pool)
 	agentAuthorization := a.registerAgentAuthorization()
@@ -634,7 +642,6 @@ func (a *App) registerPersonalData(cfg config.Config, deps Deps, models *roomage
 		External: a.externalSources, AppImportProviderCallBudget: cfg.ExternalApps.AppImportProviderCallBudget,
 		Wiki:                   a.documents,
 		EnqueuePersonalInsight: a.personalInsights.Enqueue,
-		TranslationEnabled:     cfg.PersonalProfileTranslation,
 	}
 	a.personalProfile = personalprofile.New(a.pool, a.artifacts, personalProfileGenerator, profileOptions)
 	a.externalSources.SetMailImport(func(ctx context.Context, source externalsource.MailWikiSource) error {
@@ -680,6 +687,7 @@ func (a *App) registerCollaboration(runtimeState *agentruntimestate.Service) {
 	a.collaboration = collaboration.New(a.pool, a.artifacts, a.documents, a.typedCards, a.signingKey, a.logger)
 	a.agents = agentregistry.New(a.pool, a.artifacts, a.collaboration, a.agentManagement, a.logger)
 	runtimeState.OnLocalComputerOnline(a.agents.EnsureAnotherMe)
+	runtimeState.OnLocalComputerOnline(a.ccdt.OnComputerOnline)
 	a.typedCards.SetConnectionAuthorizer(a.externalSources)
 	if a.localComputers != nil {
 		a.typedCards.SetBrowserConnectionSkipper(localBrowserConnectionSkipper{app: a})
@@ -1279,12 +1287,15 @@ func (a *App) optionalPrincipal(c *gin.Context) (principal, bool, error) {
 	if digest, ok := mobilegateway.PhoneSession(c.Request.Context()); ok {
 		return a.principalForDigest(c, digest)
 	}
-	if value, err := c.Cookie(a.cfg.CookieName); err == nil {
-		if token, decodeErr := hex.DecodeString(value); decodeErr == nil && len(token) == 32 {
-			return a.principalForDigest(c, tokenDigest(token))
-		}
+	value, err := c.Cookie(a.cfg.CookieName)
+	if err != nil {
+		return principal{}, false, nil //nolint:nilerr // an unreadable or malformed session cookie means an anonymous request
 	}
-	return principal{}, false, nil
+	token, err := hex.DecodeString(value)
+	if err != nil || len(token) != 32 {
+		return principal{}, false, nil //nolint:nilerr // an unreadable or malformed session cookie means an anonymous request
+	}
+	return a.principalForDigest(c, tokenDigest(token))
 }
 
 // principalForDigest loads the live Session a token digest names: a browser

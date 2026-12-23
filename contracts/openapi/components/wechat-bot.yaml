@@ -338,7 +338,15 @@ components:
         action:
           {
             type: string,
-            enum: [post, resolve, result, scheduled_wake, scheduled_result],
+            enum:
+              [
+                post,
+                resolve,
+                result,
+                scheduled_wake,
+                scheduled_result,
+                delivery_failed,
+              ],
           }
         multiple:
           description: Opt in on resolve to receiving all final messages from the same verified Run, in presentation order.
@@ -360,6 +368,21 @@ components:
           type: array
           items: { $ref: "#/components/schemas/WeChatBotFile" }
         shared_room_id: { type: string }
+        failure:
+          description: Required for delivery_failed only. Why the reply to source_key did not reach WeChat.
+          type: string
+          enum:
+            [
+              not_permitted,
+              expired,
+              check_rejected,
+              content_unsendable,
+              send_unconfirmed,
+            ]
+        failure_code:
+          description: The fixed code of the check behind failure, when one is known.
+          type: string
+          pattern: "^[a-z_]{1,64}$"
     WeChatBotDownloadedFile:
       type: object
       additionalProperties: false

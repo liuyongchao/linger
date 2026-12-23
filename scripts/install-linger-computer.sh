@@ -108,6 +108,7 @@ launcher="$bin_directory/$command_name"
 dispatcher="$bin_directory/linger-computer"
 launcher_marker='# linger-computer-launcher-v2'
 dispatcher_marker='# linger-computer-dispatcher-v1'
+login_item="$home_directory/Library/LaunchAgents/com.linger.computer.$environment_name.plist"
 
 # launcher_data_root prints the install root an environment's launcher runs, so
 # reinstalling an environment upgrades it where it is.
@@ -459,6 +460,37 @@ write_launcher() {
   } > "$launcher_pending"
   chmod 755 "$launcher_pending"
   mv "$launcher_pending" "$launcher"
+}
+
+# write_login_item makes macOS start the daemon at login. The daemon runs
+# detached, so launchd runs the start command once and does not keep it alive.
+# Only hosts with a ~/Library, which is macOS, get one.
+write_login_item() {
+  [[ -d "$home_directory/Library" ]] || return 0
+  local pending="$login_item.$$"
+  local escaped_launcher
+  escaped_launcher="$(printf '%s' "$launcher" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
+  mkdir -p "$(dirname "$login_item")"
+  cat > "$pending" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.linger.computer.$environment_name</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$escaped_launcher</string>
+    <string>daemon</string>
+    <string>start</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+  chmod 644 "$pending"
+  mv "$pending" "$login_item"
 }
 
 is_managed_launcher() {
@@ -981,7 +1013,7 @@ stage_app_bundle() {
     printf '%s\n' 'Artifact must not contain runtime, cli/computer-tools, or app-sha256.' >&2
     exit 1
   fi
-  if find "$staged_bundle" -type d -name node_modules -print -quit | grep -q .; then
+  if find "$staged_bundle" -type d -name node_modules ! -path "$staged_bundle/ccdt/node_modules" -print -quit | grep -q .; then
     printf '%s\n' 'Artifact contains forbidden bundled content.' >&2
     exit 1
   fi
@@ -1024,7 +1056,7 @@ else
       if [[ -L "$web_origin_file" ]] || [[ ! -f "$web_origin_file" ]] || [[ "$(sed -n '1p' "$web_origin_file")" != "$web_origin" ]]; then
         write_private_value "$web_origin_file" "$web_origin"
       fi
-      if ! is_stage_mode; then write_launcher; fi
+      if ! is_stage_mode; then write_launcher; write_login_item; fi
       rm -rf "$staged_upgrade_directory"
     fi
     success=1
@@ -1333,6 +1365,7 @@ if (( was_running == 1 )); then
   fi
 fi
 
+if ! is_stage_mode; then write_login_item; fi
 success=1
 rm -rf "$staged_upgrade_directory"
 # Keep the new and the previous bundle, and the dependency directories they

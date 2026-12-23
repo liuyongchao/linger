@@ -143,14 +143,12 @@ export async function writeBoundedResponseToFile(
   response: Response,
   destPath: string,
   maxBytes: number,
-  onProgress?: () => void,
 ): Promise<void> {
   const contentLength = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     throw new Error("ARCHIVE_TOO_LARGE");
   }
   if (!response.body) {
-    if (contentLength > 0) throw new Error("Incomplete download");
     const buf = new Uint8Array(await response.arrayBuffer());
     if (buf.byteLength > maxBytes) throw new Error("ARCHIVE_TOO_LARGE");
     await fs.writeFile(destPath, buf, { mode: 0o600 });
@@ -163,9 +161,9 @@ export async function writeBoundedResponseToFile(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value.byteLength > 0) onProgress?.();
       total += value.byteLength;
       if (total > maxBytes) {
+        await reader.cancel();
         throw new Error("ARCHIVE_TOO_LARGE");
       }
       let written = 0;
@@ -178,16 +176,6 @@ export async function writeBoundedResponseToFile(
         written += result.bytesWritten;
       }
     }
-    if (
-      contentLength > 0 &&
-      !response.headers.has("content-encoding") &&
-      total !== contentLength
-    ) {
-      throw new Error("Incomplete download");
-    }
-  } catch (error) {
-    await reader.cancel(error).catch(() => undefined);
-    throw error;
   } finally {
     reader.releaseLock();
     await handle.close();

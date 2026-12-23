@@ -9,7 +9,6 @@ import (
 	"context"
 	"os"
 	"os/user"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -156,9 +155,6 @@ func (m *Manager) BrowserCaptured(runtimeKind string) bool {
 
 // Act dispatches a status, install, update, login, submit_code, or cancel action.
 func (m *Manager) Act(ctx context.Context, req ActRequest) (wire.RuntimeSetupStatus, error) {
-	if req.Runtime == "freehand" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		return wire.RuntimeSetupStatus{}, &SetupError{Code: "RUNTIME_SETUP_UNSUPPORTED", Message: "FreeHand supports macOS and Linux only"}
-	}
 	if !isSupportedRuntime(req.Runtime) {
 		return wire.RuntimeSetupStatus{}, &SetupError{
 			Code:      "RUNTIME_SETUP_UNSUPPORTED",

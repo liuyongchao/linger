@@ -19,7 +19,6 @@ import {
   FIRST_ANTIGRAVITY_HISTORY_COMPUTER_VERSION,
   isComputerVersionAtLeast,
   LocalComputerOfflineError,
-  LocalComputerCapabilityError,
   resolveRuntimeModel,
 } from "./local-computer-management.js";
 import { isServingConnection } from "./runner-connections.js";
@@ -52,11 +51,6 @@ export class RunnerDebugInspection {
   ): Promise<DebugHistoryInspectionResult> {
     options.signal?.throwIfAborted();
     const { placement } = options;
-    if (placement.runtimeType === "freehand") {
-      throw new LocalComputerCapabilityError(
-        "FreeHand does not expose native history inspection",
-      );
-    }
     const connection = this.owners
       .preparation()
       .requireReadyRuntime(placement.computerId, placement.runtimeType);
@@ -140,11 +134,10 @@ export class RunnerDebugInspection {
   /** Whether detached native history can be read from this Computer now. */
   canReadDetachedHistory(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     const connection = this.owners.connections().getConnection(computerId);
-    if (!isServingConnection(connection) || runtimeType === "freehand")
-      return false;
+    if (!isServingConnection(connection)) return false;
     if (
       runtimeType === "antigravity" &&
       !isComputerVersionAtLeast(
@@ -182,11 +175,6 @@ export class RunnerDebugInspection {
     readonly signal?: AbortSignal;
   }): Promise<DebugHistoryInspectionResult> {
     options.signal?.throwIfAborted();
-    if (options.request.runtime.type === "freehand") {
-      throw new LocalComputerCapabilityError(
-        "FreeHand does not expose native history inspection",
-      );
-    }
     const connection = this.owners
       .connections()
       .getConnection(options.context.computerId);

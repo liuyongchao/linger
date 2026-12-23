@@ -241,7 +241,7 @@ func (s *Service) CreateMessageAttachmentTx(
 	if command.RowsAffected() != 1 {
 		return MessageAttachmentDocument{}, ErrConflict
 	}
-	if input.RepresentationFormat == "markdown" && input.SizeBytes <= MaxImportBytes {
+	if input.RepresentationFormat == "markdown" {
 		if err := startNativeImportTx(ctx, tx, input.TenantID, documentID, versionID, false); err != nil {
 			return MessageAttachmentDocument{}, err
 		}

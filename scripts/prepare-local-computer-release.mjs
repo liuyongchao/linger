@@ -37,6 +37,7 @@ import {
   validatedComputerToolAssets,
 } from "../apps/computer/scripts/bundle-computer-tools.mjs";
 import { publishWindowsInstallers } from "./publish-windows-installers.mjs";
+import { stageCcdt } from "./ccdt-distribution.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -135,6 +136,7 @@ export async function prepareLocalComputerRelease(
     stageToolRuntime = (bundle, target) =>
       stageComputerTools(bundle, { target }),
     stageGoBinaries = stageReleaseGoBinaries,
+    stageCcdtFiles = stageCcdt,
   } = {},
 ) {
   const options = parseReleaseArguments(arguments_, environment);
@@ -178,7 +180,7 @@ export async function prepareLocalComputerRelease(
       options.targets,
       filesDirectory,
       version,
-      { hostPlatform, stageGoBinaries, temporaryRoot },
+      { hostPlatform, stageCcdtFiles, stageGoBinaries, temporaryRoot },
     );
     const targets = Object.fromEntries(
       options.targets.map((target) => [
@@ -317,7 +319,7 @@ const buildApplicationArchives = async (
   targets,
   filesDirectory,
   version,
-  { hostPlatform, stageGoBinaries, temporaryRoot },
+  { hostPlatform, stageCcdtFiles, stageGoBinaries, temporaryRoot },
 ) => {
   const applicationBundle = path.join(temporaryRoot, "application");
   await buildBundle(applicationBundle);
@@ -335,6 +337,9 @@ const buildApplicationArchives = async (
       const bundle = path.join(temporaryRoot, "app", target);
       await cp(applicationBundle, bundle, { recursive: true });
       await stageGoBinaries(bundle, target, version);
+      // Each target carries its own ccdt package; others carry none.
+      const ccdtEntries = await stageCcdtFiles(bundle, target);
+      await assertNoUnmanagedModules(bundle);
       for (const entry of [daemonEntry(target), cliEntry(target)]) {
         if (
           !hasReleaseExecutableMode(
@@ -356,6 +361,7 @@ const buildApplicationArchives = async (
       // Windows does not update itself, so it needs no bash installer.
       const entries = [
         ...cliEntries,
+        ...ccdtEntries,
         cliEntry(target),
         daemonEntry(target),
         ...(windows(target) ? [WINDOWS_LAUNCHER_ENTRY] : [INSTALLER_ENTRY]),
@@ -605,11 +611,23 @@ const validatedApplicationEntries = async (bundle) => {
   ];
 };
 
-const assertApplicationBundle = async (bundle, entries) => {
+// ccdt ships its own dependencies; the installer accepts that directory only.
+const assertNoUnmanagedModules = async (bundle) => {
   const files = await listFiles(bundle);
-  if (files.some((entry) => entry.includes("node_modules"))) {
+  if (
+    files.some((entry) =>
+      entry
+        .replace(/^ccdt\/node_modules\//u, "")
+        .split("/")
+        .includes("node_modules"),
+    )
+  ) {
     throw new Error("Release bundle contains unmanaged node_modules.");
   }
+};
+
+const assertApplicationBundle = async (bundle, entries) => {
+  const files = await listFiles(bundle);
   for (const entry of entries) {
     if (!files.includes(entry)) {
       throw new Error(`Release bundle is missing ${entry}.`);

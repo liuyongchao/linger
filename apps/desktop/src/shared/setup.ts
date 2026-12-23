@@ -197,7 +197,7 @@ export type SetupSignInReason = "unavailable" | "timed_out" | "ended";
 // in a terminal; Claude Code's page shows a code to paste back
 // (acceptsCode). failed carries why the last attempt ended.
 export interface SetupRuntimeSignIn {
-  readonly runtime: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  readonly runtime: "codex" | "claude" | "pi" | "antigravity";
   readonly state:
     | "required"
     | "starting"
@@ -257,12 +257,7 @@ export interface SetupReason {
 }
 
 // The model sources step 2 of setup offers before anything is installed.
-export type SetupRuntimeName =
-  | "codex"
-  | "claude"
-  | "pi"
-  | "antigravity"
-  | "freehand";
+export type SetupRuntimeName = "codex" | "claude" | "pi" | "antigravity";
 
 // One runtime row. installed/signedIn are what the computer has now;
 // state is what setup is doing with it.
@@ -380,7 +375,7 @@ export type SetupModelCheck =
     };
 
 export interface SetupDetectedRuntime {
-  readonly runtime: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+  readonly runtime: "codex" | "claude" | "pi" | "antigravity";
   readonly installed: boolean;
   readonly authenticated: boolean;
   readonly ready: boolean;
@@ -442,7 +437,6 @@ export type SetupLocalRuntime =
   | "claude"
   | "pi"
   | "antigravity"
-  | "freehand"
   | "local"
   // The subscription runtimes signed in on the page: Codex by default when
   // several are, the others also configured.
@@ -570,22 +564,22 @@ export type SetupCommand =
   | { readonly op: "local.runtime.install"; readonly runtime: SetupRuntimeName }
   | {
       readonly op: "local.runtime.signin";
-      readonly runtime: "codex" | "claude" | "antigravity" | "freehand";
+      readonly runtime: "codex" | "claude" | "antigravity";
       readonly device?: true;
     }
   | {
       readonly op: "local.runtime.code";
-      readonly runtime: "codex" | "claude" | "antigravity" | "freehand";
+      readonly runtime: "codex" | "claude" | "antigravity";
       readonly code: string;
     }
   | { readonly op: "local.runtime.cancel"; readonly runtime: SetupRuntimeName }
   | {
       readonly op: "local.runtime.open";
-      readonly runtime: "codex" | "claude" | "antigravity" | "freehand";
+      readonly runtime: "codex" | "claude" | "antigravity";
     }
   | {
       readonly op: "local.runtime.copy";
-      readonly runtime: "codex" | "claude" | "antigravity" | "freehand";
+      readonly runtime: "codex" | "claude" | "antigravity";
       readonly what: "url" | "code";
     }
   // From the local model's wait: stop that installation for another source;
@@ -620,7 +614,7 @@ export type SetupCommand =
   | { readonly op: "local.signin.cancel" }
   | {
       readonly op: "local.signin.switch";
-      readonly runtime: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+      readonly runtime: "codex" | "claude" | "pi" | "antigravity";
     }
   | {
       readonly op: "local.signin.byok";

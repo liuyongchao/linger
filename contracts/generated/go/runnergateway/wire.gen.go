@@ -34,7 +34,6 @@ const (
 	TypeOperationAck                = "operation.ack"
 	TypeRunnerHello                 = "runner.hello"
 	TypeRunnerHeartbeat             = "runner.heartbeat"
-	TypeRunnerActiveOperations      = "runner.active_operations"
 	TypeRunnerRuntimeDiagnostics    = "runner.runtime_diagnostics"
 	TypeRunnerLocalModels           = "runner.local_models"
 	TypeRunnerLocalModelsKit        = "runner.local_models_kit"
@@ -71,6 +70,7 @@ const (
 	KindModelSource        = "model_source"
 	KindDownloadSource     = "download_source"
 	KindRuntimeSetup       = "runtime_setup"
+	KindCcdt               = "ccdt"
 	TargetOperation        = "operation"
 	TargetProvider         = "provider"
 	KindSessionCompact     = "session_compact"
@@ -119,6 +119,7 @@ var AgentToDaemonMessages = []Message{
 	{Name: "CapabilityModelSource", Type: "execute", Match: map[string]string{"kind": "model_source"}},
 	{Name: "CapabilityDownloadSource", Type: "execute", Match: map[string]string{"kind": "download_source"}},
 	{Name: "CapabilityRuntimeSetup", Type: "execute", Match: map[string]string{"kind": "runtime_setup"}},
+	{Name: "CapabilityCcdt", Type: "execute", Match: map[string]string{"kind": "ccdt"}},
 	{Name: "OperationPrepare", Type: "prepare", Match: map[string]string{"target": "operation"}},
 	{Name: "ProviderPrepare", Type: "prepare", Match: map[string]string{"target": "provider"}},
 	{Name: "SessionCompact", Type: "execute", Match: map[string]string{"kind": "session_compact"}},
@@ -136,7 +137,6 @@ var AgentToDaemonMessages = []Message{
 var DaemonToAgentMessages = []Message{
 	{Name: "RunnerHello", Type: "runner.hello", Match: nil},
 	{Name: "RunnerHeartbeat", Type: "runner.heartbeat", Match: nil},
-	{Name: "RunnerActiveOperations", Type: "runner.active_operations", Match: nil},
 	{Name: "RunnerRuntimeDiagnostics", Type: "runner.runtime_diagnostics", Match: nil},
 	{Name: "RunnerLocalModels", Type: "runner.local_models", Match: nil},
 	{Name: "RunnerLocalModelsKit", Type: "runner.local_models_kit", Match: nil},
@@ -175,7 +175,9 @@ var DaemonToAgentMessages = []Message{
 	{Name: "CapabilityDownloadSourceSucceeded", Type: "executed", Match: map[string]string{"kind": "download_source", "outcome": "succeeded"}},
 	{Name: "CapabilityDownloadSourceFailed", Type: "executed", Match: map[string]string{"kind": "download_source", "outcome": "failed"}},
 	{Name: "CapabilityRuntimeSetupSucceeded", Type: "executed", Match: map[string]string{"kind": "runtime_setup", "outcome": "succeeded"}},
+	{Name: "CapabilityCcdtSucceeded", Type: "executed", Match: map[string]string{"kind": "ccdt", "outcome": "succeeded"}},
 	{Name: "CapabilityRuntimeSetupFailed", Type: "executed", Match: map[string]string{"kind": "runtime_setup", "outcome": "failed"}},
+	{Name: "CapabilityCcdtFailed", Type: "executed", Match: map[string]string{"kind": "ccdt", "outcome": "failed"}},
 	{Name: "OperationPrepared", Type: "prepared", Match: map[string]string{"target": "operation"}},
 	{Name: "ProviderPrepared", Type: "prepared", Match: map[string]string{"target": "provider"}},
 	{Name: "SessionCompacted", Type: "executed", Match: map[string]string{"kind": "session_compact"}},
@@ -1318,6 +1320,114 @@ func (CapabilityRuntimeSetupFailed) FixedFields() map[string]string {
 // RequiredFields lists the keys a CapabilityRuntimeSetupFailed must carry.
 func (CapabilityRuntimeSetupFailed) RequiredFields() []string {
 	return []string{"protocol_version", "command_id", "runner_id", "tenant_id", "owner_actor_id", "connection_epoch", "expires_at", "type", "kind", "runtime", "action", "error", "outcome"}
+}
+
+// CcdtConnection mirrors the CcdtConnection schema shape.
+type CcdtConnection struct {
+	ServerURL   string `json:"server_url"`
+	Fingerprint string `json:"fingerprint"`
+	Token       string `json:"token"`
+	Revision    uint64 `json:"revision"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a CcdtConnection.
+func (CcdtConnection) FixedFields() map[string]string { return nil }
+
+// RequiredFields lists the keys a CcdtConnection must carry.
+func (CcdtConnection) RequiredFields() []string {
+	return []string{"server_url", "fingerprint", "token", "revision"}
+}
+
+// CcdtStatus mirrors the CcdtStatus schema shape.
+type CcdtStatus struct {
+	State     string            `json:"state"`
+	CheckedAt string            `json:"checked_at"`
+	Version   string            `json:"version,omitempty"`
+	Models    []RuntimeModel    `json:"models"`
+	Error     *AgentRunnerError `json:"error,omitempty"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a CcdtStatus.
+func (CcdtStatus) FixedFields() map[string]string { return nil }
+
+// RequiredFields lists the keys a CcdtStatus must carry.
+func (CcdtStatus) RequiredFields() []string { return []string{"state", "checked_at", "models"} }
+
+// CapabilityCcdt mirrors the CapabilityCcdt schema shape.
+type CapabilityCcdt struct {
+	ProtocolVersion string          `json:"protocol_version"`
+	CommandID       string          `json:"command_id"`
+	RunnerID        string          `json:"runner_id"`
+	TenantID        string          `json:"tenant_id"`
+	OwnerActorID    string          `json:"owner_actor_id"`
+	ConnectionEpoch uint64          `json:"connection_epoch"`
+	ExpiresAt       string          `json:"expires_at"`
+	Type            string          `json:"type"`
+	Kind            string          `json:"kind"`
+	Action          string          `json:"action"`
+	Connection      *CcdtConnection `json:"connection,omitempty"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a CapabilityCcdt.
+func (CapabilityCcdt) FixedFields() map[string]string {
+	return map[string]string{"protocol_version": "2", "type": "execute", "kind": "ccdt"}
+}
+
+// RequiredFields lists the keys a CapabilityCcdt must carry.
+func (CapabilityCcdt) RequiredFields() []string {
+	return []string{"protocol_version", "command_id", "runner_id", "tenant_id", "owner_actor_id", "connection_epoch", "expires_at", "type", "kind", "action"}
+}
+
+// CapabilityCcdtSucceeded mirrors the CapabilityCcdtSucceeded schema shape.
+type CapabilityCcdtSucceeded struct {
+	ProtocolVersion string     `json:"protocol_version"`
+	CommandID       string     `json:"command_id"`
+	RunnerID        string     `json:"runner_id"`
+	TenantID        string     `json:"tenant_id"`
+	OwnerActorID    string     `json:"owner_actor_id"`
+	ConnectionEpoch uint64     `json:"connection_epoch"`
+	ExpiresAt       string     `json:"expires_at"`
+	Type            string     `json:"type"`
+	Kind            string     `json:"kind"`
+	Action          string     `json:"action"`
+	Status          CcdtStatus `json:"status"`
+	Outcome         string     `json:"outcome"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a CapabilityCcdtSucceeded.
+func (CapabilityCcdtSucceeded) FixedFields() map[string]string {
+	return map[string]string{"protocol_version": "2", "type": "executed", "kind": "ccdt", "outcome": "succeeded"}
+}
+
+// RequiredFields lists the keys a CapabilityCcdtSucceeded must carry.
+func (CapabilityCcdtSucceeded) RequiredFields() []string {
+	return []string{"protocol_version", "command_id", "runner_id", "tenant_id", "owner_actor_id", "connection_epoch", "expires_at", "type", "kind", "action", "status", "outcome"}
+}
+
+// CapabilityCcdtFailed mirrors the CapabilityCcdtFailed schema shape.
+type CapabilityCcdtFailed struct {
+	ProtocolVersion string           `json:"protocol_version"`
+	CommandID       string           `json:"command_id"`
+	RunnerID        string           `json:"runner_id"`
+	TenantID        string           `json:"tenant_id"`
+	OwnerActorID    string           `json:"owner_actor_id"`
+	ConnectionEpoch uint64           `json:"connection_epoch"`
+	ExpiresAt       string           `json:"expires_at"`
+	Type            string           `json:"type"`
+	Kind            string           `json:"kind"`
+	Action          string           `json:"action"`
+	Error           AgentRunnerError `json:"error"`
+	Outcome         string           `json:"outcome"`
+}
+
+// FixedFields lists the keys whose value the schema fixes for a CapabilityCcdtFailed.
+func (CapabilityCcdtFailed) FixedFields() map[string]string {
+	return map[string]string{"protocol_version": "2", "type": "executed", "kind": "ccdt", "outcome": "failed"}
+}
+
+// RequiredFields lists the keys a CapabilityCcdtFailed must carry.
+func (CapabilityCcdtFailed) RequiredFields() []string {
+	return []string{"protocol_version", "command_id", "runner_id", "tenant_id", "owner_actor_id", "connection_epoch", "expires_at", "type", "kind", "action", "error", "outcome"}
 }
 
 // ComputerPermissionStatusSubjectsItemPermissionsItem mirrors the ComputerPermissionStatusSubjectsItemPermissionsItem schema shape.
@@ -3023,25 +3133,6 @@ func (RuntimeRegistrationObserved) FixedFields() map[string]string {
 // RequiredFields lists the keys a RuntimeRegistrationObserved must carry.
 func (RuntimeRegistrationObserved) RequiredFields() []string {
 	return []string{"type", "protocol_version", "command_id", "runner_id", "connection_epoch", "observed_count"}
-}
-
-// RunnerActiveOperations mirrors the RunnerActiveOperations schema shape.
-type RunnerActiveOperations struct {
-	Type             string            `json:"type"`
-	ProtocolVersion  string            `json:"protocol_version"`
-	RunnerID         string            `json:"runner_id"`
-	ConnectionEpoch  uint64            `json:"connection_epoch"`
-	ActiveOperations []ActiveOperation `json:"active_operations"`
-}
-
-// FixedFields lists the keys whose value the schema fixes for a RunnerActiveOperations.
-func (RunnerActiveOperations) FixedFields() map[string]string {
-	return map[string]string{"type": "runner.active_operations", "protocol_version": "2"}
-}
-
-// RequiredFields lists the keys a RunnerActiveOperations must carry.
-func (RunnerActiveOperations) RequiredFields() []string {
-	return []string{"type", "protocol_version", "runner_id", "connection_epoch", "active_operations"}
 }
 
 // RunnerHeartbeat mirrors the RunnerHeartbeat schema shape.

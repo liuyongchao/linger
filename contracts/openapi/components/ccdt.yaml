@@ -1,0 +1,164 @@
+components:
+  schemas:
+    CcdtConnectionInput:
+      description: >-
+        The CC Desk Tunnel service a person's Computers sign in to for the CCDT
+        runtime: its wss address, the SHA-256 fingerprint of its certificate,
+        and the service credential. The credential is sealed at rest and never
+        returned.
+      type: object
+      additionalProperties: false
+      required: [server_url, fingerprint, token]
+      properties:
+        server_url:
+          type: string
+          pattern: "^wss://"
+          minLength: 6
+          maxLength: 512
+        fingerprint:
+          type: string
+          minLength: 1
+          maxLength: 200
+        token:
+          type: string
+          minLength: 1
+          maxLength: 4096
+    CcdtAction:
+      description: configure signs a Computer in, test checks its connection again, clear signs it out.
+      type: string
+      enum: [configure, test, clear]
+      x-enum-varnames: [CcdtActionConfigure, CcdtActionTest, CcdtActionClear]
+    CcdtCommandRequest:
+      description: One CCDT step for an owned Local Computer; configure carries the connection.
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          $ref: "#/components/schemas/CcdtAction"
+        connection:
+          type: object
+          additionalProperties: false
+          required: [server_url, fingerprint, token, revision]
+          properties:
+            server_url:
+              type: string
+              pattern: "^wss://"
+              minLength: 6
+              maxLength: 512
+            fingerprint:
+              type: string
+              minLength: 1
+              maxLength: 200
+            token:
+              type: string
+              minLength: 1
+              maxLength: 4096
+            revision:
+              type: integer
+              minimum: 1
+    CcdtError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          maxLength: 80
+        message:
+          type: string
+          maxLength: 600
+    CcdtComputerState:
+      description: >-
+        ready when the Computer signed in and opened a session, failed when it
+        could not, cleared when it is signed out, offline when it was not
+        connected, unsupported when its Linger has no bundled ccdt, and
+        disabled when its owner switched CCDT off for it.
+      type: string
+      enum: [ready, failed, cleared, offline, unsupported, disabled]
+      x-enum-varnames:
+        [
+          CcdtComputerStateReady,
+          CcdtComputerStateFailed,
+          CcdtComputerStateCleared,
+          CcdtComputerStateOffline,
+          CcdtComputerStateUnsupported,
+          CcdtComputerStateDisabled,
+        ]
+    CcdtCommandStatus:
+      description: What one Computer reported after a CCDT step.
+      type: object
+      additionalProperties: false
+      required: [state, checked_at, model_count]
+      properties:
+        state:
+          $ref: "#/components/schemas/CcdtComputerState"
+        checked_at:
+          type: string
+          format: date-time
+        version:
+          type: string
+          maxLength: 64
+        model_count:
+          type: integer
+          minimum: 0
+        error:
+          $ref: "#/components/schemas/CcdtError"
+    CcdtComputerStatus:
+      description: One owned Computer's CCDT connection.
+      type: object
+      additionalProperties: false
+      required: [computer_id, display_name, state, model_count]
+      properties:
+        computer_id:
+          type: string
+        display_name:
+          type: string
+        state:
+          $ref: "#/components/schemas/CcdtComputerState"
+        checked_at:
+          type: string
+          format: date-time
+        version:
+          type: string
+          maxLength: 64
+        model_count:
+          type: integer
+          minimum: 0
+        error:
+          $ref: "#/components/schemas/CcdtError"
+    CcdtComputerSwitch:
+      description: Switches CCDT on or off for one owned Computer.
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+    CcdtConnectionView:
+      description: >-
+        The person's saved CC Desk Tunnel service, without its credential, and
+        the CCDT connection of each of their Computers.
+      type: object
+      additionalProperties: false
+      required: [configured, computers]
+      properties:
+        configured:
+          type: boolean
+        server_url:
+          type: string
+        fingerprint:
+          type: string
+        revision:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+        storage_available:
+          description: False when the deployment has no secret encryption key, so nothing can be saved.
+          type: boolean
+        computers:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/CcdtComputerStatus"

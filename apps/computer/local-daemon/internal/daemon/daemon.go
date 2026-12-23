@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/ccdtlink"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,12 @@ type Options struct {
 	// RuntimeSetup installs or updates managed local runtimes and drives their
 	// browser OAuth and API key flows.
 	RuntimeSetup RuntimeSetupManager
+	// CCDT keeps this Computer's connection to a CC Desk Tunnel service.
+	CCDT *ccdtlink.Manager
+	// CCDTEnvironment returns the environment ccdt runs in.
+	CCDTEnvironment func() map[string]string
+	// RefreshRuntimes rediscovers and republishes Runtime diagnostics.
+	RefreshRuntimes func(context.Context)
 	// WarmupRoomPrefix runs one detached Layer-2 cold-Room ephemeral prefix
 	// warm-up turn for a single-Agent PolyStrata Meta Room. Nil disables it.
 	WarmupRoomPrefix func(ctx context.Context, req RoomPrefixWarmupRequest) (int, error)
@@ -177,7 +184,6 @@ type Daemon struct {
 	// antigravityModelSource holds whether the current Agent Service declared
 	// serviceFeatureAntigravityModelSource in its welcome.
 	antigravityModelSource atomic.Bool
-	freehandRuntime        atomic.Bool
 	// localModelsDiagnostics holds whether the current Agent Service declared
 	// serviceFeatureLocalModelsDiagnostics in its welcome.
 	localModelsDiagnostics atomic.Bool
@@ -235,14 +241,13 @@ type Daemon struct {
 	activityProgress        atomic.Bool
 	// modelInvokeOutcomes holds whether the current Agent Service declared
 	// serviceFeatureModelInvokeOutcomes in its welcome.
-	modelInvokeOutcomes     atomic.Bool
-	welcomeSeen             bool
-	helloFreehandOperations json.RawMessage
-	prewarmOnce             sync.Once
-	welcomedAt              time.Time
-	daemonID                string
-	activeMu                sync.Mutex
-	admissionMu             sync.Mutex
+	modelInvokeOutcomes atomic.Bool
+	welcomeSeen         bool
+	prewarmOnce         sync.Once
+	welcomedAt          time.Time
+	daemonID            string
+	activeMu            sync.Mutex
+	admissionMu         sync.Mutex
 	// localModelUnavailable holds whether the current Agent Service declared
 	// serviceFeatureLocalModelUnavailable in its welcome.
 	localModelUnavailable atomic.Bool
@@ -316,8 +321,11 @@ type Daemon struct {
 	modelSource         ModelSourceManager
 	// dialNetwork opens and closes one connection for the reachability check
 	// after a failed model call; nil dials for real.
-	dialNetwork  func(ctx context.Context, network, address string) error
-	runtimeSetup RuntimeSetupManager
+	dialNetwork     func(ctx context.Context, network, address string) error
+	runtimeSetup    RuntimeSetupManager
+	ccdt            *ccdtlink.Manager
+	ccdtEnvironment func() map[string]string
+	refreshRuntimes func(context.Context)
 	// localModelsMu orders runner.local_models sends with their revision.
 	localModelsMu       sync.Mutex
 	localModelsRevision uint64
@@ -480,6 +488,9 @@ func New(options Options) (*Daemon, error) {
 		legacyDownloadSourceFile: options.LegacyDownloadSourceFile,
 		downloadSourceEnv:        options.DownloadSourceEnv,
 		runtimeSetup:             options.RuntimeSetup,
+		ccdt:                     options.CCDT,
+		ccdtEnvironment:          options.CCDTEnvironment,
+		refreshRuntimes:          options.RefreshRuntimes,
 		warmupRoomPrefix:         options.WarmupRoomPrefix,
 		probeRoomWarmupCaps:      options.ProbeRoomWarmupCapabilities,
 		hostRAMBytesFn:           options.HostRAMBytes,

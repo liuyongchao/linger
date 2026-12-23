@@ -44,7 +44,10 @@ it("uses capture start times across midnight and keeps meeting links valid after
   const open = async (from: string) => {
     const markdown = await fs.readFile(path.join(memory, from), "utf8");
     const link = markdown.match(/\]\(([^)]+)\)/u)![1]!.split("#")[0]!;
-    return path.posix.join(path.posix.dirname(from), decodeURIComponent(link));
+    return path
+      .normalize(path.join(path.dirname(from), decodeURIComponent(link)))
+      .split(path.sep)
+      .join("/");
   };
   const before = await open("knowledge/projects/Website redesign.md");
   expect(before).toBe("timeline/meetings/2026-11-04 23-59-58.md");
@@ -101,7 +104,7 @@ it("includes a generated meeting title in the timeline filename and keeps cross-
       path: "sessions/2026-11-05/capture_summary.md",
     },
     content:
-      '---\ntype: Session\ntitle: "Pricing alignment"\n---\n\n# Pricing alignment\n',
+      '---\ntype: Session\nlanguage: en\ntitle: "Pricing alignment"\n---\n\n# Pricing alignment\n',
   };
   const legacyIdMeeting = {
     page: {
@@ -125,7 +128,7 @@ it("includes a generated meeting title in the timeline filename and keeps cross-
     new Map([
       ["x", { startedAt, title: "Q4 launch: review/sync" }],
       ["y", { startedAt, title: "   " }],
-      ["capture_summary", { startedAt, title: null }],
+      ["capture_summary", { startedAt, title: "Shared quick notes" }],
       ["capture_legacy", { startedAt, title: null }],
     ]),
   );
@@ -146,9 +149,12 @@ it("includes a generated meeting title in the timeline filename and keeps cross-
     "utf8",
   );
   const link = projectMarkdown.match(/\]\(([^)]+)\)/u)![1]!;
-  expect(path.posix.join("knowledge/projects", decodeURIComponent(link))).toBe(
-    "timeline/meetings/2026-11-04 23-59-58 - Q4 launch review sync.md",
-  );
+  expect(
+    path
+      .normalize(path.join("knowledge/projects", decodeURIComponent(link)))
+      .split(path.sep)
+      .join("/"),
+  ).toBe("timeline/meetings/2026-11-04 23-59-58 - Q4 launch review sync.md");
 });
 it("converts existing files, citations and evidence outside the public tree and can restart", async () => {
   const root = await fixture();

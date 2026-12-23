@@ -138,8 +138,6 @@ type Executor struct {
 	Logger          *slog.Logger
 	TempBase        string
 	RuntimeHomeRoot string
-	// FreeHandAccountHome is the managed provider account, separate from scope leases.
-	FreeHandAccountHome string
 	// CodexModelSessionHome is the model session's Codex home, one more source
 	// of a models cache for a Context's new home.
 	CodexModelSessionHome string
@@ -478,29 +476,6 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 		}
 	}
 	var runtimeHome *localworkspace.RuntimeHome
-	if spec.Provider == "freehand" {
-		if runtime.GOOS == "windows" || !filepath.IsAbs(e.FreeHandAccountHome) {
-			if operationTemp != nil {
-				_ = operationTemp.Close()
-			}
-			return nil, errors.New("FreeHand requires a managed account on macOS or Linux")
-		}
-		freehandHome, err := localworkspace.PrepareFreeHandRuntimeHome(ctx, e.RuntimeHomeRoot, localworkspace.RuntimeHomeIdentity{
-			TenantID: spec.TenantID, OwnerActorID: spec.OwnerActorID, AgentID: spec.AgentID,
-			ScopeID: spec.ScopeID, ProviderType: spec.Provider,
-		})
-		if err != nil {
-			if operationTemp != nil {
-				_ = operationTemp.Close()
-			}
-			return nil, err
-		}
-		runtimeHome = freehandHome
-		if environment == nil {
-			environment = map[string]string{}
-		}
-		environment["FREEHAND_HOME"] = e.FreeHandAccountHome
-	}
 	if e.RuntimeHomeRoot != "" && spec.Provider == "codex" {
 		sharedHome, err := localworkspace.CodexSourceHome(environment)
 		if err != nil {
@@ -829,7 +804,7 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 		execution.mu.Unlock()
 		close(execution.ready)
 		var executionFailure string
-		if spec.OperationKind == "run.start" && spec.Provider != "codex" && spec.Provider != "claude" && spec.Provider != "pi" && spec.Provider != "antigravity" {
+		if spec.OperationKind == "run.start" && !startsOwnRun(spec.Provider) {
 			payload, marshalErr := json.Marshal(map[string]any{
 				"type": "run.started", "turn_id": stableEventID("turn", spec.TaskID),
 			})
@@ -842,7 +817,7 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 			}
 		}
 		emittedResponseText := false
-		nativeRunStarted := spec.OperationKind == "run.start" && native.Supports(spec.Provider)
+		nativeRunStarted := spec.OperationKind == "run.start" && startsOwnRun(spec.Provider)
 		projection := eventProjection{
 			operationID:                   spec.TaskID,
 			canYield:                      spec.OperationKind == "run.start",
@@ -1247,4 +1222,15 @@ func (spec OperationSpec) ReviewsPermissions() bool {
 // Runtime finishes its turn.
 func (spec OperationSpec) UsesStopHook() bool {
 	return spec.StopHook && spec.OperationKind == "run.start"
+}
+
+// startsOwnRun reports whether provider's runtime emits run.started itself,
+// carrying the session checkpoint its next turn resumes; for any other
+// provider the executor emits a synthetic run.started.
+func startsOwnRun(provider string) bool {
+	switch provider {
+	case "codex", "claude", "pi", "antigravity", "ccdt":
+		return true
+	}
+	return false
 }

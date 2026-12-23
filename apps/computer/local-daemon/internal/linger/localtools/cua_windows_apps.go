@@ -1564,6 +1564,11 @@ func (c *cuaSession) normalizeWindowsWindowState(pid, window any, result json.Ra
 	return out
 }
 
+func normalizeWindowsWindowStateResult(result json.RawMessage) json.RawMessage {
+	out, _ := normalizeWindowsWindowStateResultWithHint(result, false)
+	return out
+}
+
 func normalizeWindowsWindowStateResultWithHint(result json.RawMessage, knownDialog bool) (json.RawMessage, bool) {
 	var reply map[string]json.RawMessage
 	if json.Unmarshal(result, &reply) != nil || len(reply["content"]) == 0 {
@@ -1851,11 +1856,7 @@ func (c *cuaSession) callWindowsClick(ctx context.Context, arguments map[string]
 	// If clicking Save/Open opened a child confirmation dialog (such as Confirm
 	// Save As overwrite), or if window enumeration failed / ctx was canceled,
 	// fail closed and skip both WM_COMMAND(IDOK) and fallback Enter.
-	mayRetry := func() bool {
-		hasNew, ok := c.hasNewVisibleWindowForPID(ctx, pid, windowID, arguments["session"])
-		return ok && !hasNew && ctx.Err() == nil
-	}
-	if !mayRetry() {
+	if hasNew, ok := c.hasNewVisibleWindowForPID(ctx, pid, windowID, arguments["session"]); !ok || hasNew || ctx.Err() != nil {
 		return result, nil
 	}
 	if windowsPostDialogOK(pid, windowID) {
@@ -1866,7 +1867,7 @@ func (c *cuaSession) callWindowsClick(ctx context.Context, arguments map[string]
 	}
 	idAfter := windowsInspectWindow(pid, windowID)
 	if idAfter.Exists && idAfter.Visible && idAfter.PID == pid && edit1001Token != "" && ctx.Err() == nil {
-		if mayRetry() {
+		if hasNew, ok := c.hasNewVisibleWindowForPID(ctx, pid, windowID, arguments["session"]); ok && !hasNew && ctx.Err() == nil {
 			_, pressErr := c.client.request(ctx, "tools/call", map[string]any{
 				"name": "press_key",
 				"arguments": map[string]any{

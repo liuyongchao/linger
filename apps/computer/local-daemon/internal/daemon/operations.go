@@ -81,9 +81,8 @@ func (d *Daemon) finishOperation(ctx context.Context, command protocol.Command, 
 	}
 	// Chat starts on this Runtime as soon as a yielded Task reports its
 	// terminal, so a yield whose native turn may still run must hold the
-	// Runtime. FreeHand also owns detached Bash groups that an unsettled
-	// prompt cannot prove stopped after its ACP process exits.
-	if result.CleanupUnconfirmed && (yieldRequested || spec.Provider == "freehand") {
+	// Runtime. Any other stop only reports that its cleanup is unknown.
+	if result.CleanupUnconfirmed && yieldRequested {
 		result.Status = "failed"
 		d.admissionMu.Lock()
 		d.activeMu.Lock()
@@ -373,10 +372,8 @@ func terminalPayloadFor(spec provider.OperationSpec, result provider.Result, inc
 	}
 	var session map[string]any
 	switch spec.Provider {
-	case "codex", "antigravity":
+	case "codex", "antigravity", "ccdt":
 		session = map[string]any{"threadId": sessionID}
-	case "freehand":
-		session = map[string]any{"threadId": sessionID, "provider": "freehand"}
 	case "claude", "pi":
 		session = map[string]any{"provider": spec.Provider, "sessionId": sessionID, "lingerMaterialized": true}
 	default:

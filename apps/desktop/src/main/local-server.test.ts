@@ -13275,7 +13275,6 @@ describe("LocalServerModule setup sources", () => {
       true,
       false,
       false,
-      false,
     ]);
     await f.module.beginSetup({ runtime: "subscription" });
     expect(f.api.created).toEqual([

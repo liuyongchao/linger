@@ -246,7 +246,8 @@ function TerminateTasksDialog({
 }
 
 /** Tab union for Settings → Models. */
-export type ModelsPageTab = ModelSourceMode;
+/** The model sources, and CCDT, which runs on its own service. */
+export type ModelsPageTab = ModelSourceMode | "ccdt";
 
 /** The offered model sources as a segmented control. */
 export function ModelSourceTabs({
@@ -263,7 +264,8 @@ export function ModelSourceTabs({
 
   return (
     <SegmentedTabs
-      items={modes.map((mode) => {
+      items={[...modes, "ccdt" as const].map((mode) => {
+        if (mode === "ccdt") return { id: mode, label: t(m.modeCcdt) };
         return {
           id: mode,
           label: t(modelSourceModeLabels[mode]),

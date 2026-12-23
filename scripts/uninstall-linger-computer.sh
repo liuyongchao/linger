@@ -60,6 +60,7 @@ command_name="linger-computer-$environment_name"
 launcher="$bin_directory/$command_name"
 dispatcher="$bin_directory/linger-computer"
 launcher_marker='# linger-computer-launcher-v2'
+login_item="$home_directory/Library/LaunchAgents/com.linger.computer.$environment_name.plist"
 
 # launcher_data_root prints the install root an environment's launcher runs, so
 # reinstalling an environment upgrades it where it is.
@@ -510,7 +511,7 @@ if [[ -x "$launcher" ]]; then
   fi
 fi
 
-rm -f "$launcher"
+rm -f "$launcher" "$login_item"
 # linger-computer only dispatches to environment launchers; drop it with the last one.
 removed_dispatcher=0
 remaining_launcher="$(grep -Flx "$launcher_marker" "$bin_directory"/linger-computer-* 2>/dev/null | head -n 1 || true)"

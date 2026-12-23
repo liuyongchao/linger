@@ -413,9 +413,9 @@ func (e AgentRuntimeLocalComputerPlatform) Valid() bool {
 // Defines values for AgentRuntimeLocalComputerRuntimes.
 const (
 	AgentRuntimeLocalComputerRuntimesAntigravity AgentRuntimeLocalComputerRuntimes = "antigravity"
+	AgentRuntimeLocalComputerRuntimesCcdt        AgentRuntimeLocalComputerRuntimes = "ccdt"
 	AgentRuntimeLocalComputerRuntimesClaude      AgentRuntimeLocalComputerRuntimes = "claude"
 	AgentRuntimeLocalComputerRuntimesCodex       AgentRuntimeLocalComputerRuntimes = "codex"
-	AgentRuntimeLocalComputerRuntimesFreehand    AgentRuntimeLocalComputerRuntimes = "freehand"
 	AgentRuntimeLocalComputerRuntimesPi          AgentRuntimeLocalComputerRuntimes = "pi"
 )
 
@@ -424,11 +424,11 @@ func (e AgentRuntimeLocalComputerRuntimes) Valid() bool {
 	switch e {
 	case AgentRuntimeLocalComputerRuntimesAntigravity:
 		return true
+	case AgentRuntimeLocalComputerRuntimesCcdt:
+		return true
 	case AgentRuntimeLocalComputerRuntimesClaude:
 		return true
 	case AgentRuntimeLocalComputerRuntimesCodex:
-		return true
-	case AgentRuntimeLocalComputerRuntimesFreehand:
 		return true
 	case AgentRuntimeLocalComputerRuntimesPi:
 		return true
@@ -701,9 +701,9 @@ func (e ConnectAgentRuntimeLocalComputerRequestPlatform) Valid() bool {
 // Defines values for ConnectAgentRuntimeLocalComputerRequestRuntimes.
 const (
 	ConnectAgentRuntimeLocalComputerRequestRuntimesAntigravity ConnectAgentRuntimeLocalComputerRequestRuntimes = "antigravity"
+	ConnectAgentRuntimeLocalComputerRequestRuntimesCcdt        ConnectAgentRuntimeLocalComputerRequestRuntimes = "ccdt"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesClaude      ConnectAgentRuntimeLocalComputerRequestRuntimes = "claude"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesCodex       ConnectAgentRuntimeLocalComputerRequestRuntimes = "codex"
-	ConnectAgentRuntimeLocalComputerRequestRuntimesFreehand    ConnectAgentRuntimeLocalComputerRequestRuntimes = "freehand"
 	ConnectAgentRuntimeLocalComputerRequestRuntimesPi          ConnectAgentRuntimeLocalComputerRequestRuntimes = "pi"
 )
 
@@ -712,11 +712,11 @@ func (e ConnectAgentRuntimeLocalComputerRequestRuntimes) Valid() bool {
 	switch e {
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesAntigravity:
 		return true
+	case ConnectAgentRuntimeLocalComputerRequestRuntimesCcdt:
+		return true
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesClaude:
 		return true
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesCodex:
-		return true
-	case ConnectAgentRuntimeLocalComputerRequestRuntimesFreehand:
 		return true
 	case ConnectAgentRuntimeLocalComputerRequestRuntimesPi:
 		return true
@@ -1718,9 +1718,9 @@ func (e LocalModelsUnavailableCode) Valid() bool {
 // Defines values for LocalRuntimeType.
 const (
 	LocalRuntimeTypeAntigravity LocalRuntimeType = "antigravity"
+	LocalRuntimeTypeCcdt        LocalRuntimeType = "ccdt"
 	LocalRuntimeTypeClaude      LocalRuntimeType = "claude"
 	LocalRuntimeTypeCodex       LocalRuntimeType = "codex"
-	LocalRuntimeTypeFreehand    LocalRuntimeType = "freehand"
 	LocalRuntimeTypePi          LocalRuntimeType = "pi"
 )
 
@@ -1729,11 +1729,11 @@ func (e LocalRuntimeType) Valid() bool {
 	switch e {
 	case LocalRuntimeTypeAntigravity:
 		return true
+	case LocalRuntimeTypeCcdt:
+		return true
 	case LocalRuntimeTypeClaude:
 		return true
 	case LocalRuntimeTypeCodex:
-		return true
-	case LocalRuntimeTypeFreehand:
 		return true
 	case LocalRuntimeTypePi:
 		return true
@@ -2251,7 +2251,6 @@ const (
 	RuntimePermissionActionRuntimeAntigravity RuntimePermissionActionRuntime = "antigravity"
 	RuntimePermissionActionRuntimeClaude      RuntimePermissionActionRuntime = "claude"
 	RuntimePermissionActionRuntimeCodex       RuntimePermissionActionRuntime = "codex"
-	RuntimePermissionActionRuntimeFreehand    RuntimePermissionActionRuntime = "freehand"
 	RuntimePermissionActionRuntimePi          RuntimePermissionActionRuntime = "pi"
 )
 
@@ -2263,8 +2262,6 @@ func (e RuntimePermissionActionRuntime) Valid() bool {
 	case RuntimePermissionActionRuntimeClaude:
 		return true
 	case RuntimePermissionActionRuntimeCodex:
-		return true
-	case RuntimePermissionActionRuntimeFreehand:
 		return true
 	case RuntimePermissionActionRuntimePi:
 		return true
@@ -2681,9 +2678,9 @@ func (e TaskWorkerTransitionRequestTransition) Valid() bool {
 // Defines values for TouchAgentRuntimeLocalComputerRequestRuntimes.
 const (
 	TouchAgentRuntimeLocalComputerRequestRuntimesAntigravity TouchAgentRuntimeLocalComputerRequestRuntimes = "antigravity"
+	TouchAgentRuntimeLocalComputerRequestRuntimesCcdt        TouchAgentRuntimeLocalComputerRequestRuntimes = "ccdt"
 	TouchAgentRuntimeLocalComputerRequestRuntimesClaude      TouchAgentRuntimeLocalComputerRequestRuntimes = "claude"
 	TouchAgentRuntimeLocalComputerRequestRuntimesCodex       TouchAgentRuntimeLocalComputerRequestRuntimes = "codex"
-	TouchAgentRuntimeLocalComputerRequestRuntimesFreehand    TouchAgentRuntimeLocalComputerRequestRuntimes = "freehand"
 	TouchAgentRuntimeLocalComputerRequestRuntimesPi          TouchAgentRuntimeLocalComputerRequestRuntimes = "pi"
 )
 
@@ -2692,11 +2689,11 @@ func (e TouchAgentRuntimeLocalComputerRequestRuntimes) Valid() bool {
 	switch e {
 	case TouchAgentRuntimeLocalComputerRequestRuntimesAntigravity:
 		return true
+	case TouchAgentRuntimeLocalComputerRequestRuntimesCcdt:
+		return true
 	case TouchAgentRuntimeLocalComputerRequestRuntimesClaude:
 		return true
 	case TouchAgentRuntimeLocalComputerRequestRuntimesCodex:
-		return true
-	case TouchAgentRuntimeLocalComputerRequestRuntimesFreehand:
 		return true
 	case TouchAgentRuntimeLocalComputerRequestRuntimesPi:
 		return true
@@ -3055,6 +3052,7 @@ func (e WeChatBotFileDelivery) Valid() bool {
 
 // Defines values for WeChatBotInternalRequestAction.
 const (
+	DeliveryFailed  WeChatBotInternalRequestAction = "delivery_failed"
 	Post            WeChatBotInternalRequestAction = "post"
 	Resolve         WeChatBotInternalRequestAction = "resolve"
 	Result          WeChatBotInternalRequestAction = "result"
@@ -3065,6 +3063,8 @@ const (
 // Valid indicates whether the value is a known member of the WeChatBotInternalRequestAction enum.
 func (e WeChatBotInternalRequestAction) Valid() bool {
 	switch e {
+	case DeliveryFailed:
+		return true
 	case Post:
 		return true
 	case Resolve:
@@ -3074,6 +3074,33 @@ func (e WeChatBotInternalRequestAction) Valid() bool {
 	case ScheduledResult:
 		return true
 	case ScheduledWake:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatBotInternalRequestFailure.
+const (
+	CheckRejected     WeChatBotInternalRequestFailure = "check_rejected"
+	ContentUnsendable WeChatBotInternalRequestFailure = "content_unsendable"
+	Expired           WeChatBotInternalRequestFailure = "expired"
+	NotPermitted      WeChatBotInternalRequestFailure = "not_permitted"
+	SendUnconfirmed   WeChatBotInternalRequestFailure = "send_unconfirmed"
+)
+
+// Valid indicates whether the value is a known member of the WeChatBotInternalRequestFailure enum.
+func (e WeChatBotInternalRequestFailure) Valid() bool {
+	switch e {
+	case CheckRejected:
+		return true
+	case ContentUnsendable:
+		return true
+	case Expired:
+		return true
+	case NotPermitted:
+		return true
+	case SendUnconfirmed:
 		return true
 	default:
 		return false
@@ -6532,10 +6559,16 @@ type WeChatBotInternalRequest struct {
 	Action    WeChatBotInternalRequestAction `json:"action"`
 
 	// AgentId Agent Actor ID for the Direct Room.
-	AgentId   string           `json:"agent_id"`
-	Files     *[]WeChatBotFile `json:"files,omitempty"`
-	HumanId   string           `json:"human_id"`
-	MessageId *string          `json:"message_id,omitempty"`
+	AgentId string `json:"agent_id"`
+
+	// Failure Required for delivery_failed only. Why the reply to source_key did not reach WeChat.
+	Failure *WeChatBotInternalRequestFailure `json:"failure,omitempty"`
+
+	// FailureCode The fixed code of the check behind failure, when one is known.
+	FailureCode *string          `json:"failure_code,omitempty"`
+	Files       *[]WeChatBotFile `json:"files,omitempty"`
+	HumanId     string           `json:"human_id"`
+	MessageId   *string          `json:"message_id,omitempty"`
 
 	// Multiple Opt in on resolve to receiving all final messages from the same verified Run, in presentation order.
 	Multiple           *bool   `json:"multiple,omitempty"`
@@ -6551,6 +6584,9 @@ type WeChatBotInternalRequest struct {
 
 // WeChatBotInternalRequestAction defines model for WeChatBotInternalRequest.Action.
 type WeChatBotInternalRequestAction string
+
+// WeChatBotInternalRequestFailure Required for delivery_failed only. Why the reply to source_key did not reach WeChat.
+type WeChatBotInternalRequestFailure string
 
 // WeChatBotInternalResponse defines model for WeChatBotInternalResponse.
 type WeChatBotInternalResponse struct {

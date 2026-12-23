@@ -10,8 +10,6 @@ import {
 import { logAgentEvent } from "../observability/agent-log.js";
 import {
   FIRST_STOP_HOOK_COMPUTER_VERSION,
-  FIRST_FREEHAND_COMPUTER_VERSION,
-  LocalComputerCapabilityError,
   findRuntimeModel,
   isComputerVersionAtLeast,
   LocalRuntimeAuthenticationRequiredError,
@@ -168,17 +166,6 @@ export class RunnerOperationPreparation {
     if (!isServingConnection(connection)) {
       throw new RunnerGatewayError(`Runner "${runnerId}" is not ready`);
     }
-    if (
-      runtimeType === "freehand" &&
-      !isComputerVersionAtLeast(
-        connection.hello.daemon_version,
-        FIRST_FREEHAND_COMPUTER_VERSION,
-      )
-    ) {
-      throw new LocalComputerCapabilityError(
-        "Local Computer must be upgraded to use FreeHand",
-      );
-    }
     const runtimeDiagnostic = connection.hello.runtime_diagnostics.find(
       ({ type }) => type === runtimeType,
     );
@@ -219,8 +206,7 @@ export class RunnerOperationPreparation {
     options: RunnerProviderPrepareOptions,
   ): { readonly prepareId: string } | undefined {
     const connection = this.owners.connections().getConnection(target.runnerId);
-    if (!isServingConnection(connection) || options.runtime.type === "freehand")
-      return undefined;
+    if (!isServingConnection(connection)) return undefined;
     // Resolve the model exactly as the following run.start will, so the
     // Daemon resolves the same spec and does not recycle the prepared process.
     let runtime: RuntimeConfig;

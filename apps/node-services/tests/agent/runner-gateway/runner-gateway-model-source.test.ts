@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   CapabilityModelSource,
@@ -22,8 +21,7 @@ afterEach(() => {
 const connect = async (daemonVersion: string) => {
   const gateway = createTestRunnerGateway({ heartbeatIntervalMs: 60_000 });
   const sent: AgentToDaemonEnvelope[] = [];
-  const connection = await acceptNegotiatedConnection(
-    gateway,
+  const connection = await gateway.acceptConnection(
     {
       runnerId: "computer-local",
       credentialGeneration: 0,
@@ -69,19 +67,6 @@ const target = {
 } as const;
 
 describe("Runner Gateway model source", () => {
-  it("refuses FreeHand model-source commands before the Computer runtime floor", async () => {
-    const { gateway, sent } = await connect("0.79.0");
-    await expect(
-      gateway.modelSource({
-        ...target,
-        action: "apply",
-        mode: "subscription",
-        runtime: "freehand",
-      }),
-    ).rejects.toBeInstanceOf(LocalComputerCapabilityError);
-    expect(sent.some(isModelSourceCommand)).toBe(false);
-  });
-
   it.each(["dev", "0.54.0"])(
     "sends the command to Computer %s",
     async (version) => {

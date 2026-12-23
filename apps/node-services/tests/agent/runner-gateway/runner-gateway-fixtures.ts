@@ -22,7 +22,6 @@ import {
   type RunnerGatewayPeer,
 } from "../../../src/agent/runner-gateway/runner-gateway.js";
 import {
-  acknowledgeActiveOperations,
   testRegistrationId,
   testRegistryOf,
 } from "../test-support/runner-gateway.js";
@@ -215,7 +214,6 @@ export const acknowledgeEnsuredAgent = async (
   removeCommand = false,
   cliCredential?: AgentCliCredentialReport,
 ): Promise<void> => {
-  await acknowledgeActiveOperations(connection, peer);
   const commandIndex = peer.sent
     .map(({ type }) => type)
     .lastIndexOf("agent_runner.ensure");
@@ -274,7 +272,6 @@ export const acceptReadyConnection = async (
     value,
     peer,
   );
-  await acknowledgeActiveOperations(connection, peer);
   await acknowledgeEnsuredAgent(connection, peer, true);
   return connection;
 };

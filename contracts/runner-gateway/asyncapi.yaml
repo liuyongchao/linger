@@ -17,18 +17,6 @@ info:
     connection epoch fences commands and responses after reconnect. The
     Daemon receives runner.reconciled only after the service has completed
     operation reconciliation; runner.welcome alone is not readiness.
-    A Computer can report all five Runtime diagnostics after a welcome
-    advertising freehand_runtime. The initial hello omits FreeHand for
-    compatibility with services that accept only the four older Runtimes.
-    When FreeHand is the only discovered Runtime, the initial arrays can
-    both be empty. Subsequent diagnostics must contain at least one entry.
-    Computer 0.80.0 and newer omit FreeHand operations from runner.hello and,
-    after a welcome advertising freehand_runtime, send their exact omitted
-    inventory once in runner.active_operations before replaying events. The
-    service validates its connection epoch and operation authority, merges it
-    with hello, and waits for both inventory and Agent Runner reconciliation
-    before recovering retained work or cancelling orphans. Older Computers
-    continue to reconcile from hello alone. No additional round trip is added.
     Messages come in coarse families distinguished by one field: prepare and
     prepared (target operation or provider), cancel (target operation,
     model_invoke or local_tts_stream), execute and executed (kind

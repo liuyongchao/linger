@@ -866,7 +866,7 @@ components:
           uniqueItems: true
           items:
             type: string
-            enum: [codex, claude, antigravity, freehand]
+            enum: [codex, claude, antigravity]
           description: Subscription runtimes signed in during setup that the Computer also configures beside setupChoice, which stays the default runtime. Requires setupChoice codex, claude, or antigravity.
         localModel:
           type: string
@@ -882,7 +882,7 @@ components:
           description: Explicitly review an updated plan on the previously selected GPU; approval requires a separate request.
         preparation:
           type: string
-          enum: [codex, claude, pi, antigravity, freehand]
+          enum: [codex, claude, pi, antigravity]
           description: Prepare a dependency without starting product services.
         runtimeModel:
           $ref: "#/components/schemas/ModelConfiguration"
@@ -1121,14 +1121,14 @@ components:
           properties:
             runtime:
               type: string
-              enum: [codex, claude, pi, antigravity, freehand]
+              enum: [codex, claude, pi, antigravity]
             loginCommand: *a1
             loginInstructions: *a1
         setupChoice:
           $ref: "#/components/schemas/SetupChoice"
         preparation:
           type: string
-          enum: [codex, claude, pi, antigravity, freehand]
+          enum: [codex, claude, pi, antigravity]
         id: *a1
         instance: *a1
         state:
@@ -1273,7 +1273,7 @@ components:
 
     SetupChoice:
       type: string
-      enum: [local-models, codex, claude, pi, antigravity, freehand]
+      enum: [local-models, codex, claude, pi, antigravity]
     InstanceRuntime:
       type: object
       additionalProperties: false

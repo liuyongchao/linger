@@ -123,14 +123,14 @@ components:
       default: general
     LocalRuntimeType:
       type: string
-      enum: [codex, claude, pi, antigravity, freehand]
+      enum: [codex, claude, pi, antigravity, ccdt]
       x-enum-varnames:
         [
           LocalRuntimeTypeCodex,
           LocalRuntimeTypeClaude,
           LocalRuntimeTypePi,
           LocalRuntimeTypeAntigravity,
-          LocalRuntimeTypeFreehand,
+          LocalRuntimeTypeCcdt,
         ]
     AgentRuntimePlacement:
       type: object

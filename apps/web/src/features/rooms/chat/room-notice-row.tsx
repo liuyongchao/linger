@@ -1,4 +1,5 @@
 import {
+  Alert02Icon,
   Globe02Icon,
   UserAdd01Icon,
   UserEdit01Icon,
@@ -29,6 +30,17 @@ const fieldNames: Record<string, Message<string>> = {
   instructions: chatMessages.noticeFieldInstructions,
   name: chatMessages.noticeFieldName,
   prompt: chatMessages.noticeFieldPrompt,
+};
+
+const weChatFailureReasons: Record<
+  Extract<RoomNotice, { type: "wechat_delivery_failed" }>["reason"],
+  Message<string>
+> = {
+  check_rejected: chatMessages.noticeWeChatCheckRejected,
+  content_unsendable: chatMessages.noticeWeChatContentUnsendable,
+  expired: chatMessages.noticeWeChatExpired,
+  not_permitted: chatMessages.noticeWeChatNotPermitted,
+  send_unconfirmed: chatMessages.noticeWeChatCheckInWeChat,
 };
 
 const linkClass =
@@ -334,6 +346,27 @@ function NoticeLine({
               values={{ author: author.display_name }}
             />
           )}
+        </Pill>
+      );
+    }
+    case "wechat_delivery_failed": {
+      const headline =
+        notice.reason === "send_unconfirmed"
+          ? chatMessages.noticeWeChatUnconfirmed
+          : notice.group
+            ? chatMessages.noticeWeChatNotSentToGroup
+            : chatMessages.noticeWeChatNotSentToChat;
+      return (
+        <Pill icon={Alert02Icon}>
+          {t(headline)}
+          <Separator />
+          <Words>{t(weChatFailureReasons[notice.reason])}</Words>
+          {notice.code ? (
+            <>
+              <Separator />
+              <Words>{notice.code}</Words>
+            </>
+          ) : null}
         </Pill>
       );
     }

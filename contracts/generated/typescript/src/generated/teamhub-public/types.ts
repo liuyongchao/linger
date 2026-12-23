@@ -318,6 +318,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v0/account/generation-language": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set the signed-in Account's language for future Personal Profile and Wiki generation. */
+    put: operations["setAccountGenerationLanguage"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v0/account/password": {
     parameters: {
       query?: never;
@@ -1085,6 +1102,66 @@ export interface paths {
      * @description The prompt or pane opens on that Computer, so the owner must be at it. The response settles waiting cards like a read.
      */
     post: operations["actOnLocalComputerPermission"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/tenants/{tenantId}/ccdt-connection": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    /** Read the saved CC Desk Tunnel service and the CCDT connection of each owned Computer. */
+    get: operations["getCcdtConnection"];
+    /** Save the CC Desk Tunnel service and sign every online owned Computer in to it. */
+    put: operations["saveCcdtConnection"];
+    post?: never;
+    /** Forget the CC Desk Tunnel service and sign every online owned Computer out of it. */
+    delete: operations["deleteCcdtConnection"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/tenants/{tenantId}/ccdt-connection/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check the CCDT connection of every online owned Computer again. */
+    post: operations["testCcdtConnection"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/tenants/{tenantId}/ccdt-connection/computers/{computerId}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+        computerId: components["parameters"]["ComputerId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /** Switch CCDT on or off for one owned Computer, signing it in or out. */
+    put: operations["setCcdtComputer"];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2773,7 +2850,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List Documents visible to the current Human using a permission-safe smart view. */
+    /**
+     * List Documents visible to the current Human using a permission-safe smart view.
+     * @description Recent lists user-opened My pages and Shared with me Documents by last open, newest first. Metadata reads do not affect this order.
+     */
     get: operations["listLibraryDocuments"];
     put?: never;
     post?: never;
@@ -2794,6 +2874,50 @@ export interface paths {
     get: operations["searchLibraryDocuments"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/tenants/{tenantId}/me/library/documents/move": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Move selected Documents within one personal or private shared tree atomically.
+     * @description All Documents must still be in the expected source folder. Choose exactly one destination folder or move_to_root.
+     */
+    post: operations["moveLibraryDocuments"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/tenants/{tenantId}/me/library/documents/trash": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Trash all selected Documents across Rooms and shared locations atomically.
+     * @description Requires delete permission on every Document and an unchanged source folder. A stale selection changes nothing.
+     */
+    post: operations["trashLibraryDocuments"];
     delete?: never;
     options?: never;
     head?: never;
@@ -3859,6 +3983,25 @@ export interface paths {
     put?: never;
     /** Issue one opaque collaboration credential bound to the current Membership epoch. */
     post: operations["createRoomDocumentCollaborationCredential"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/v0/documents/{documentId}/recent-open": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        documentId: components["parameters"]["DocumentId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Record a user opening a Library file in a panel without issuing a session. */
+    post: operations["recordDocumentRecentOpen"];
     delete?: never;
     options?: never;
     head?: never;
@@ -5105,6 +5248,12 @@ export interface components {
     UpdateMobileRelayNodeRequest: {
       enabled: boolean;
     };
+    GenerationLanguageRequest: {
+      /** @enum {string} */
+      language: "en" | "zh-CN";
+      /** @description Restore a device's saved choice only if the Account has none. */
+      only_if_unset?: boolean;
+    };
     PasswordChangeRequest: {
       current_password: string;
       /** @description 8-1024 UTF-8 bytes. TeamHub counts bytes; minLength and maxLength count characters, so they bound the byte rule only loosely. */
@@ -5147,7 +5296,7 @@ export interface components {
     AgentType: "general" | "anotherme";
     AgentReasoningEffort: string;
     /** @enum {string} */
-    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
     /** @description Agents run on one of the Sponsor's Local Computers. Placement requires computer_id, runtime_type, and workspace_grant_id; TeamHub validates that invariant before persistence. */
     AgentRuntimePlacement: {
       /** @enum {string} */
@@ -6719,7 +6868,7 @@ export interface components {
      * @description Agent runtime harness driving turns on the Computer.
      * @enum {string}
      */
-    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity" | "freehand";
+    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity";
     /**
      * @description Wire format of a BYOK upstream endpoint. The owner's client derives it from the end of the request address, else from the Runtime's own format; the Computer does not probe for it.
      * @enum {string}
@@ -6910,10 +7059,58 @@ export interface components {
       permission?: components["schemas"]["ComputerPermissionId"];
     };
     /**
+     * @description ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+     * @enum {string}
+     */
+    CcdtComputerState:
+      | "ready"
+      | "failed"
+      | "cleared"
+      | "offline"
+      | "unsupported"
+      | "disabled";
+    CcdtError: {
+      code: string;
+      message: string;
+    };
+    /** @description One owned Computer's CCDT connection. */
+    CcdtComputerStatus: {
+      computer_id: string;
+      display_name: string;
+      state: components["schemas"]["CcdtComputerState"];
+      /** Format: date-time */
+      checked_at?: string;
+      version?: string;
+      model_count: number;
+      error?: components["schemas"]["CcdtError"];
+    };
+    /** @description The person's saved CC Desk Tunnel service, without its credential, and the CCDT connection of each of their Computers. */
+    CcdtConnectionView: {
+      configured: boolean;
+      server_url?: string;
+      fingerprint?: string;
+      revision?: number;
+      /** Format: date-time */
+      updated_at?: string;
+      /** @description False when the deployment has no secret encryption key, so nothing can be saved. */
+      storage_available?: boolean;
+      computers: components["schemas"]["CcdtComputerStatus"][];
+    };
+    /** @description The CC Desk Tunnel service a person's Computers sign in to for the CCDT runtime: its wss address, the SHA-256 fingerprint of its certificate, and the service credential. The credential is sealed at rest and never returned. */
+    CcdtConnectionInput: {
+      server_url: string;
+      fingerprint: string;
+      token: string;
+    };
+    /** @description Switches CCDT on or off for one owned Computer. */
+    CcdtComputerSwitch: {
+      enabled: boolean;
+    };
+    /**
      * @description Subscription local runtime that supports zero-terminal installation and web OAuth setup from Linger.
      * @enum {string}
      */
-    ManagedSetupRuntime: "codex" | "claude" | "antigravity" | "freehand";
+    ManagedSetupRuntime: "codex" | "claude" | "antigravity";
     /**
      * @description Action requested for a managed runtime setup flow on an owned Local Computer. install downloads and installs the pinned CLI when missing or incompatible, update installs the latest pinned CLI even when an older compatible version is already ready, login starts its browser or device OAuth flow and returns the authorization URL, submit_code delivers a manual authorization code to an awaiting sign-in process, and cancel stops an active install, update, or login job.
      * @enum {string}
@@ -7654,6 +7851,26 @@ export interface components {
       free_sources: string[];
       limit: number;
     };
+    /** @description A reply to an incoming WeChat message did not reach WeChat, or its arrival could not be confirmed. */
+    WeChatDeliveryFailedNotice: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "wechat_delivery_failed";
+      /** @description Identifies the incoming message, so one failure is announced once. */
+      delivery_id: string;
+      /** @enum {string} */
+      reason:
+        | "not_permitted"
+        | "expired"
+        | "check_rejected"
+        | "content_unsendable"
+        | "send_unconfirmed";
+      code?: string;
+      /** @description Whether the message came from a group chat rather than a private one. */
+      group: boolean;
+    };
     /** @description Structured Room notice. Actor display names are snapshots taken when the notice was written; raw_message carries the same line as plain text. */
     MessageNotice:
       | components["schemas"]["AgentCreatedNotice"]
@@ -7661,7 +7878,8 @@ export interface components {
       | components["schemas"]["AgentProfileChangedNotice"]
       | components["schemas"]["WebSiteAccessNotice"]
       | components["schemas"]["WebSearchTipNotice"]
-      | components["schemas"]["WebLocalSearchUpdatedNotice"];
+      | components["schemas"]["WebLocalSearchUpdatedNotice"]
+      | components["schemas"]["WeChatDeliveryFailedNotice"];
     MessageThreadSummary: {
       room_id: components["schemas"]["Id"];
       /** Format: int64 */
@@ -9510,6 +9728,22 @@ export interface components {
       page: components["schemas"]["PageMeta"];
     };
     ContextDocumentCreateRequest: Record<string, never>;
+    LibraryDocumentSelection: {
+      /** @enum {string} */
+      view: "owned" | "shared";
+      /** @description Expected parent in the selected tree. Omit for the root. */
+      source_folder_id?: components["schemas"]["Id"];
+      document_ids: components["schemas"]["Id"][];
+    };
+    SharedDocumentMoveRequest: {
+      parent_id?: components["schemas"]["Id"];
+      /** @constant */
+      move_to_root?: true;
+    };
+    LibraryDocumentMoveRequest: {
+      selection: components["schemas"]["LibraryDocumentSelection"];
+      destination: components["schemas"]["SharedDocumentMoveRequest"];
+    };
     DocumentPlacementFolder: {
       id: components["schemas"]["Id"];
       /**
@@ -9568,11 +9802,6 @@ export interface components {
     };
     SharedDocumentTree: {
       items: components["schemas"]["DocumentPlacementNode"][];
-    };
-    SharedDocumentMoveRequest: {
-      parent_id?: components["schemas"]["Id"];
-      /** @constant */
-      move_to_root?: true;
     };
     DocumentCreateRequest: {
       parent_id?: components["schemas"]["Id"];
@@ -10433,20 +10662,14 @@ export interface components {
       tenant_id: components["schemas"]["Id"];
       source_profile_generation_id?: components["schemas"]["Id"];
       prompt_version: string;
+      /** @description BCP 47 language of this revision's prose. Absent for untagged revisions. */
+      language?: string;
       profile: components["schemas"]["PersonalProfileDocument"];
       /** @description The Markdown TeamHub rendered from profile. */
       markdown: string;
       /** @description App keys recorded as evidence for this revision; omitted when unknown. */
       source_apps?: string[];
       created_at: components["schemas"]["Timestamp"];
-    };
-    /** @enum {string} */
-    PersonalProfileTranslationStatus: "ready" | "pending" | "unavailable";
-    PersonalProfileTranslation: {
-      language: string;
-      status: components["schemas"]["PersonalProfileTranslationStatus"];
-      revision_id: components["schemas"]["Id"];
-      profile?: components["schemas"]["PersonalProfileDocument"];
     };
     PersonalProfile: {
       current?: components["schemas"]["PersonalProfileRevision"];
@@ -10457,7 +10680,6 @@ export interface components {
        * @description Set while the Profile is being written, by an Agent's build or a queued or running generation; when it started.
        */
       building_since?: string;
-      translation?: components["schemas"]["PersonalProfileTranslation"];
     };
     PersonalProfileReplaceRequest: {
       /** @description The current Revision the edit started from; a different current Revision is a conflict. */
@@ -11576,6 +11798,30 @@ export interface operations {
         content: {
           "text/event-stream": string;
         };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+    };
+  };
+  setAccountGenerationLanguage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["GenerationLanguageRequest"];
+      };
+    };
+    responses: {
+      /** @description The choice was saved or an existing choice was retained. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       400: components["responses"]["BadRequest"];
       401: components["responses"]["Unauthenticated"];
@@ -12937,6 +13183,140 @@ export interface operations {
       409: components["responses"]["Conflict"];
       502: components["responses"]["BadGateway"];
       503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  getCcdtConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CCDT connection view. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtConnectionView"];
+        };
+      };
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+    };
+  };
+  saveCcdtConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CcdtConnectionInput"];
+      };
+    };
+    responses: {
+      /** @description CCDT connection view after signing the Computers in. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtConnectionView"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  deleteCcdtConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CCDT connection view after signing the Computers out. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtConnectionView"];
+        };
+      };
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+    };
+  };
+  testCcdtConnection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CCDT connection view after the check. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtConnectionView"];
+        };
+      };
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+    };
+  };
+  setCcdtComputer: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+        computerId: components["parameters"]["ComputerId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CcdtComputerSwitch"];
+      };
+    };
+    responses: {
+      /** @description The Computer's CCDT connection after the switch. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtComputerStatus"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
     };
   };
   actOnLocalComputerRuntimeSetup: {
@@ -15741,6 +16121,62 @@ export interface operations {
       };
     };
   };
+  moveLibraryDocuments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LibraryDocumentMoveRequest"];
+      };
+    };
+    responses: {
+      /** @description All selected Documents moved. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+    };
+  };
+  trashLibraryDocuments: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["schemas"]["Id"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LibraryDocumentSelection"];
+      };
+    };
+    responses: {
+      /** @description All selected Documents trashed. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+    };
+  };
   getTenantMyDocumentTree: {
     parameters: {
       query?: never;
@@ -17477,7 +17913,10 @@ export interface operations {
   };
   openDocument: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Skip Recent for session renewals and panels whose explicit opens are recorded separately. */
+        background?: boolean;
+      };
       header?: never;
       path: {
         documentId: components["parameters"]["DocumentId"];
@@ -17527,6 +17966,28 @@ export interface operations {
       409: components["responses"]["Conflict"];
       429: components["responses"]["TooManyRequests"];
       503: components["responses"]["ServiceUnavailable"];
+    };
+  };
+  recordDocumentRecentOpen: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        documentId: components["parameters"]["DocumentId"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Recorded if the Document is visible in My pages or Shared with me. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      401: components["responses"]["Unauthenticated"];
+      500: components["responses"]["InternalError"];
     };
   };
   createDocumentReadSessionCredential: {
@@ -18687,10 +19148,7 @@ export interface operations {
   };
   getPersonalProfile: {
     parameters: {
-      query?: {
-        /** @description Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled. */
-        lang?: string;
-      };
+      query?: never;
       header?: never;
       path: {
         tenantId: components["parameters"]["TenantId"];

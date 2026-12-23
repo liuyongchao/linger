@@ -279,6 +279,7 @@ def stage_app(version, electron_version, workdir, cache):
     os.makedirs(computer)
     shutil.copy2(DAEMON, computer)
     computer_tools.copy(resources, "win32-x64")
+    copy_ccdt(resources)
     extract_pwsh(pwsh_zip(cache), os.path.join(resources, "runtime", "pwsh"))
     extract_git_bash(git_bash_archive(cache), os.path.join(resources, "runtime", "git-bash"))
 
@@ -333,6 +334,22 @@ def build_zip(stage, output):
 
 def report(path):
     print(f"{path} {os.path.getsize(path)} sha256={sha256(path)}", flush=True)
+
+
+REPOSITORY = os.path.join(HERE, "..", "..", "..", "..")
+
+
+def copy_ccdt(resources):
+    """Unpacks the pinned ccdt for win32-x64 into resources/ccdt/, beside
+    resources/computer/ where the daemon looks for it. The script checks the
+    official package against apps/computer/ccdt/ccdt.json."""
+    subprocess.run(
+        ["node", os.path.join(REPOSITORY, "scripts", "ccdt-distribution.mjs"),
+         "--target", "win32-x64", "--output", resources,
+         # resources/runtime/pwsh/ already holds PowerShell 7 for ccdt.
+         "--without-pwsh"],
+        check=True,
+    )
 
 
 def main():

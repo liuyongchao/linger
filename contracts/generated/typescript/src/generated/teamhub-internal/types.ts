@@ -2010,7 +2010,7 @@ export interface components {
     };
     RuntimePermissionAction: {
       /** @enum {string} */
-      runtime: "claude" | "codex" | "antigravity" | "pi" | "freehand";
+      runtime: "claude" | "codex" | "antigravity" | "pi";
       /** @enum {string} */
       surface:
         | "shell"
@@ -2158,7 +2158,7 @@ export interface components {
     AgentRuntimePositiveInt64: string;
     AgentReasoningEffort: string;
     /** @enum {string} */
-    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand";
+    LocalRuntimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt";
     AgentRuntimeSettingsSnapshot: {
       /** @constant */
       type: "local";
@@ -2856,7 +2856,7 @@ export interface components {
       credential_generation: components["schemas"]["AgentRuntimeInt64"];
       /** Format: date-time */
       last_seen_at?: string;
-      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
+      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "ccdt")[];
       runtime_diagnostics: {
         [key: string]: unknown;
       }[];
@@ -2891,7 +2891,7 @@ export interface components {
        * @description Accepted from older Agent Services and ignored by TeamHub.
        */
       capacity?: number;
-      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
+      runtimes: ("codex" | "claude" | "pi" | "antigravity" | "ccdt")[];
       runtime_diagnostics: {
         [key: string]: unknown;
       }[];
@@ -2931,7 +2931,7 @@ export interface components {
       status: "online" | "offline" | "upgrade_required";
       /** Format: date-time */
       seen_at: string;
-      runtimes?: ("codex" | "claude" | "pi" | "antigravity" | "freehand")[];
+      runtimes?: ("codex" | "claude" | "pi" | "antigravity" | "ccdt")[];
       runtime_diagnostics?: {
         [key: string]: unknown;
       }[];
@@ -4396,7 +4396,8 @@ export interface components {
         | "resolve"
         | "result"
         | "scheduled_wake"
-        | "scheduled_result";
+        | "scheduled_result"
+        | "delivery_failed";
       /** @description Opt in on resolve to receiving all final messages from the same verified Run, in presentation order. */
       multiple?: boolean;
       tenant_id: string;
@@ -4413,6 +4414,18 @@ export interface components {
       published_message_id?: string;
       files?: components["schemas"]["WeChatBotFile"][];
       shared_room_id?: string;
+      /**
+       * @description Required for delivery_failed only. Why the reply to source_key did not reach WeChat.
+       * @enum {string}
+       */
+      failure?:
+        | "not_permitted"
+        | "expired"
+        | "check_rejected"
+        | "content_unsendable"
+        | "send_unconfirmed";
+      /** @description The fixed code of the check behind failure, when one is known. */
+      failure_code?: string;
     };
     WeChatBotReply: {
       published_message_id: string;

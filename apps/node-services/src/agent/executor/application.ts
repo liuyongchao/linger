@@ -272,11 +272,11 @@ export interface AgentManagerApplicationOptions {
     readonly isLocalComputerExecutionReady: (computerId: string) => boolean;
     readonly canReadDetachedHistory?: (
       computerId: string,
-      runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+      runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
     ) => boolean;
     readonly supportsSessionCompaction?: (
       computerId: string,
-      runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+      runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
     ) => boolean;
     readonly subscribeLocalComputerReady?: (
       listener: (computerId: string) => void,

@@ -841,6 +841,41 @@ paths:
           $ref: ../components/common.yaml#/components/responses/ServiceUnavailable
       security:
         - agentManagementBearer: []
+  /v1/tenants/{tenantId}/owners/{ownerActorId}/local-computers/{computerId}/ccdt:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/OwnerActorId"
+      - $ref: "#/components/parameters/ComputerId"
+    post:
+      summary: Sign an owned Local Computer's bundled ccdt in to a CC Desk Tunnel service, check its connection, or sign it out
+      operationId: actOnLocalComputerCcdt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ../components/ccdt.yaml#/components/schemas/CcdtCommandRequest
+      responses:
+        "200":
+          description: What the Computer reported after the step.
+          content:
+            application/json:
+              schema:
+                $ref: ../components/ccdt.yaml#/components/schemas/CcdtCommandStatus
+        "400":
+          $ref: ../components/common.yaml#/components/responses/BadRequest
+        "401":
+          $ref: ../components/common.yaml#/components/responses/Unauthenticated
+        "404":
+          $ref: ../components/common.yaml#/components/responses/NotFound
+        "409":
+          $ref: ../components/common.yaml#/components/responses/Conflict
+        "502":
+          $ref: ../components/common.yaml#/components/responses/BadGateway
+        "503":
+          $ref: ../components/common.yaml#/components/responses/ServiceUnavailable
+      security:
+        - agentManagementBearer: []
   /v1/tenants/{tenantId}/owners/{ownerActorId}/local-computers/{computerId}/runtime-setup:
     parameters:
       - $ref: "#/components/parameters/TenantId"
@@ -1553,6 +1588,13 @@ paths:
           $ref: "#/components/schemas/TeamHubId"
     post:
       operationId: generateWikiRefreshCandidates
+      parameters:
+        - name: X-Linger-Output-Language
+          in: header
+          description: The Wiki owner's explicit language choice. Without it, follow the source language.
+          schema:
+            type: string
+            enum: [en, zh-CN]
       summary: Generate a complete Markdown candidate set from frozen Document Versions
       description: |
         TeamHub supplies exact immutable Version bytes from one admitted Wiki refresh.

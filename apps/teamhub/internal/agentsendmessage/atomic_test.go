@@ -2,7 +2,6 @@ package agentsendmessage
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -176,63 +175,5 @@ func TestFingerprintAtomicInputDistinguishesResourcesAndNormalizesText(t *testin
 	}
 	if !messagecreation.MatchesDuplicate(fingerprintAtomicInput(withFileA), fingerprintAtomicInput(withFileA)) {
 		t.Fatal("identical upload fingerprint failed to match itself")
-	}
-}
-
-func TestMessageFileSizesAndProcessingBudgets(t *testing.T) {
-	file := PreparedUpload{UploadID: "upload_0", Filename: "example.bin", RepresentationFormat: "binary", MediaType: "application/octet-stream", SizeBytes: 833694985, SHA256: strings.Repeat("b", 64)}
-	segment := PreparedSegment{Type: "document", UploadID: file.UploadID}
-	in := Input{InvocationID: "agent-invocation-sha256:" + strings.Repeat("a", 64), InboxID: "room:room_example", Atomic: &AtomicInput{Segments: []PreparedSegment{segment}, Uploads: []PreparedUpload{file}}}
-	check := func(ok bool) {
-		t.Helper()
-		if err := ValidateAtomicInput(in); (err == nil) != ok {
-			t.Fatalf("expected accepted=%v, got %v", ok, err)
-		}
-	}
-	check(false)
-	in.LargeMessageFiles = true
-	for _, size := range []int64{50 << 20, 50<<20 + 1, 833694985, 1<<30 - 1, 1 << 30} {
-		in.Atomic.Uploads[0].SizeBytes = size
-		check(true)
-	}
-	for _, size := range []int64{1<<30 + 1, 5 << 30, 1 << 53} {
-		in.Atomic.Uploads[0].SizeBytes = size
-		check(false)
-	}
-	in.Atomic.Uploads[0] = file
-	in.Atomic.Segments[0] = PreparedSegment{Type: "fragment", Title: "preview", UploadID: file.UploadID}
-	check(false)
-	in.Atomic.Segments[0] = PreparedSegment{Type: "document", Mode: "tree", RootName: "folder", Entries: []PreparedTreeEntry{{RelativePath: "example.bin", Kind: "file", UploadID: file.UploadID}}}
-	check(false)
-	in.Atomic.Segments[0] = segment
-	in.Atomic.Uploads[0].RepresentationFormat = "markdown"
-	check(true)
-	if nativeMarkdown(segment, in.Atomic.Uploads[0]) {
-		t.Fatal("large Markdown must stay a file")
-	}
-	in.Atomic.Segments[0].Mode = "document"
-	check(false)
-	in.Atomic.Uploads[0].SizeBytes = 1024
-	check(true)
-	in.Atomic.Uploads[0].SizeBytes = 833694985
-	in.Atomic.Segments[0].Mode = "file"
-	check(true)
-}
-
-func TestMessageFilesCanExceedLegacyAggregate(t *testing.T) {
-	in := Input{InvocationID: "agent-invocation-sha256:" + strings.Repeat("a", 64), InboxID: "room:room_example", Atomic: &AtomicInput{}}
-	for i := range 11 {
-		id := fmt.Sprintf("upload_%d", i)
-		in.Atomic.Segments = append(in.Atomic.Segments, PreparedSegment{Type: "document", UploadID: id})
-		in.Atomic.Uploads = append(in.Atomic.Uploads, PreparedUpload{UploadID: id, Filename: "f.txt", RepresentationFormat: "text", MediaType: "text/plain", SizeBytes: 50 << 20, SHA256: strings.Repeat("c", 64)})
-	}
-	if ValidateAtomicInput(in) == nil {
-		t.Fatal("disabled switch must preserve total limit")
-	}
-	in.LargeMessageFiles = true
-	// The limit is per file, not the combined size of ordinary attachments.
-	in.Atomic.Uploads[0].SizeBytes = 1 << 30
-	if err := ValidateAtomicInput(in); err != nil {
-		t.Fatal(err)
 	}
 }

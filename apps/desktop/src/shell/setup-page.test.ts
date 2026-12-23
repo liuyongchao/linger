@@ -251,7 +251,6 @@ const rows = (
   row("codex", codex),
   row("pi", pi),
   row("antigravity", antigravity),
-  row("freehand"),
 ];
 const card = (value: string) =>
   document.querySelector<HTMLButtonElement>(
@@ -1411,7 +1410,7 @@ describe("setup page subscription runtimes", () => {
       [...document.querySelectorAll<HTMLElement>(".choice.runtime")].map(
         (el) => el.dataset.runtime,
       ),
-    ).toEqual(["claude", "codex", "antigravity", "freehand"]);
+    ).toEqual(["claude", "codex", "antigravity"]);
     // A name and one status line each: no plans, versions or roles.
     for (const runtime of ["claude", "codex", "antigravity"])
       expect(inRow(runtime, "[data-runtime-sub]").textContent).toBe(
@@ -5612,47 +5611,4 @@ describe("setup page intent-triggered Pi prewarm", () => {
       false,
     );
   });
-});
-
-it("keeps FreeHand visible and noninteractive on Windows", async () => {
-  const initial = {
-    ...welcome(
-      { state: "unavailable" },
-      { runtimes: [...rows(), row("freehand")] },
-    ),
-    platform: "win32" as const,
-  };
-  const { run } = await openPage(initial, "welcome");
-  open("subscription");
-  expect(inRow("freehand", "[data-runtime-sub]").textContent).toBe(
-    "Not supported on Windows",
-  );
-  expect(
-    (inRow("freehand", "[data-runtime-install]") as HTMLButtonElement).disabled,
-  ).toBe(true);
-  inRow("freehand", "[data-runtime-install]").click();
-  expect(
-    run.mock.calls.some(
-      ([command]) =>
-        command.op === "local.runtime.install" &&
-        command.runtime === "freehand",
-    ),
-  ).toBe(false);
-});
-
-it("allows a connected FreeHand runtime to complete subscription setup on Linux", async () => {
-  const { run } = await openPage(
-    welcome(
-      { state: "unavailable" },
-      { runtimes: [row("freehand", { installed: true, signedIn: true })] },
-    ),
-    "welcome",
-  );
-  open("subscription");
-  expect(inRow("freehand", "[data-runtime-sub]").textContent).toBe("Connected");
-  expect(button("local-install").disabled).toBe(false);
-  button("local-install").click();
-  await vi.waitFor(() =>
-    expect(installed(run)[0]).toMatchObject({ runtime: "subscription" }),
-  );
 });

@@ -11,7 +11,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// Migration 00931 creates web_site_authorizations and web_site_access_receipts
+// Migration 00928 creates web_site_authorizations and web_site_access_receipts
 // with their uniqueness and scope/expiry invariants and adds web_site_auth to
 // decisions_kind_check, rolling back cleanly on Down.
 func TestWebSiteAuthorizationsMigrationUpAndDown(t *testing.T) {
@@ -22,10 +22,10 @@ func TestWebSiteAuthorizationsMigrationUpAndDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, 930); err != nil {
+	if _, err := provider.UpTo(ctx, 927); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(ctx, 931); err != nil {
+	if _, err := provider.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := pgxpool.New(ctx, databaseURL)
@@ -55,11 +55,11 @@ func TestWebSiteAuthorizationsMigrationUpAndDown(t *testing.T) {
 		t.Fatal("expected partial unique index to reject duplicate active grant")
 	}
 
-	// Verify DownTo 930 and re-Up cleanly.
-	if _, err := provider.DownTo(ctx, 930); err != nil {
-		t.Fatalf("DownTo 930: %v", err)
+	// Verify DownTo 927 and re-Up cleanly.
+	if _, err := provider.DownTo(ctx, 927); err != nil {
+		t.Fatalf("DownTo 927: %v", err)
 	}
-	if _, err := provider.UpTo(ctx, 931); err != nil {
+	if _, err := provider.Up(ctx); err != nil {
 		t.Fatalf("re-Up: %v", err)
 	}
 }

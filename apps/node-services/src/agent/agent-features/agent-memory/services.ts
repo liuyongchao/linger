@@ -31,7 +31,7 @@ export interface AgentMemoryServicesOptions {
    */
   readonly canReadHistory?: (
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ) => boolean;
   readonly now?: () => number;
 }

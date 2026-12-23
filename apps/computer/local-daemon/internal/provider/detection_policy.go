@@ -3,8 +3,6 @@ package provider
 import (
 	"context"
 	"time"
-
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 // runtimeDetectionPolicy decides how discovery checks each Runtime. The Daemon
@@ -39,16 +37,4 @@ var runtimeDetectionPolicies = map[string]runtimeDetectionPolicy{
 	},
 	"pi":          {authenticationProbe: probePiAuthentication, authenticationRefresh: true},
 	"antigravity": {authenticationProbe: probeAntigravityAuthentication, authenticationRefresh: true},
-	"freehand":    {authenticationProbe: probeFreeHandAuthentication, authenticationRefresh: true},
-}
-
-func probeFreeHandAuthentication(_ context.Context, _ string, environment map[string]string, _ time.Duration, _ probeOptions) runtimeProbeOutcome {
-	catalog, ready, err := native.ProbeFreeHandConfiguration(environment)
-	if err != nil {
-		return runtimeProbeOutcome{Status: "error", Code: "RUNTIME_DIAGNOSTIC_FAILED", Message: err.Error()}
-	}
-	if !ready {
-		return runtimeProbeOutcome{Status: "authentication_required", Code: "RUNTIME_AUTHENTICATION_REQUIRED", Message: "Sign in to FreeHand for its configured provider"}
-	}
-	return runtimeProbeOutcome{Status: "ready", catalog: &catalog}
 }

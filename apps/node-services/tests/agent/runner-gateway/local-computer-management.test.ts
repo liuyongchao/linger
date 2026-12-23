@@ -21,7 +21,7 @@ describe("Local placement admission", () => {
       "invalid",
     );
   });
-  it.each(["codex", "claude", "pi", "antigravity", "freehand"])(
+  it.each(["codex", "claude", "pi"])(
     "keeps %s admission valid",
     (runtimeType) => {
       expect(parseLocalPlacement({ ...placement, runtimeType })).toEqual({

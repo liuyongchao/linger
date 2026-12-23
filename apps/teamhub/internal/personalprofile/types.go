@@ -65,7 +65,7 @@ type GenerationSource struct {
 // Revision is one published version of a Human's private Profile.
 type Revision struct {
 	ID, TenantID, OwnerActorID, SourceProfileGenerationID string
-	PromptVersion, Markdown                               string
+	PromptVersion, Markdown, Language                     string
 	Profile                                               Document
 	SourceApps                                            []string
 	CreatedAt                                             time.Time
@@ -78,9 +78,6 @@ type Profile struct {
 	HasMore bool
 	// BuildingSince is set while the Profile is being written.
 	BuildingSince *time.Time
-	// Translation carries the optional display translation for Current when a
-	// non-English language is requested and enabled.
-	Translation *ProfileTranslation
 }
 
 type Generation struct {
@@ -92,6 +89,7 @@ type Generation struct {
 }
 
 type GenerationRequest struct {
+	OutputLanguage, BaselineLanguage string
 	// TenantID and OwnerActorID name the Human whose Profile this is and whose
 	// Another Me model is the fallback route.
 	TenantID, OwnerActorID string

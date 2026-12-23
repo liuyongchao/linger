@@ -42,8 +42,6 @@ import {
   FIRST_LOCAL_VOICE_ASR_COMPUTER_VERSION,
   FIRST_LOCAL_VOICE_TTS_COMPUTER_VERSION,
   FIRST_SERVICE_FEATURES_COMPUTER_VERSION,
-  FIRST_FREEHAND_COMPUTER_VERSION,
-  LocalComputerCapabilityError,
   resolveSupportedReasoningEffort,
   type LocalPlacementRequirement,
   type LocalReasoningEffort,
@@ -465,11 +463,7 @@ export class RunnerConnections {
       capabilities: new Set(hello.capabilities),
       connectionEpoch,
       pendingOperations,
-      reportedActiveOperations: [...hello.active_operations],
-      awaitingFreehandOperations: isComputerVersionAtLeast(
-        hello.daemon_version,
-        FIRST_FREEHAND_COMPUTER_VERSION,
-      ),
+      reportedActiveOperations: hello.active_operations,
       agentRunnerReconciliation,
       connected: true,
       retiredOperationPreparations: new Map(),
@@ -608,12 +602,6 @@ export class RunnerConnections {
               "byok_concurrency",
               "model_invoke_delta",
               "antigravity_model_source",
-              ...(isComputerVersionAtLeast(
-                connection.hello.daemon_version,
-                FIRST_FREEHAND_COMPUTER_VERSION,
-              )
-                ? ["freehand_runtime" as const]
-                : []),
               "activity_progress",
             ],
           }
@@ -685,58 +673,7 @@ export class RunnerConnections {
     if (envelope.type === "runner.hello") {
       throw new RunnerGatewayProtocolError("Runner sent runner.hello twice");
     }
-    if (envelope.type === "runner.active_operations") {
-      if (
-        !connection.awaitingFreehandOperations ||
-        envelope.connection_epoch !== connection.connectionEpoch
-      ) {
-        throw new RunnerGatewayProtocolError(
-          "Unexpected active Operation inventory",
-        );
-      }
-      const known = new Set(
-        connection.reportedActiveOperations.map(
-          (operation) => operation.operation_id,
-        ),
-      );
-      for (const operation of envelope.active_operations) {
-        if (
-          operation.runner_id !== connection.runnerId ||
-          !connection.tenantOwners.has(operation.tenant_id) ||
-          operation.runtime_type !== "freehand" ||
-          known.has(operation.operation_id)
-        ) {
-          throw new RunnerGatewayProtocolError(
-            "Active Operation inventory exceeds connection scope",
-          );
-        }
-        known.add(operation.operation_id);
-      }
-      this.owners.operations().validateReconciliationInventory({
-        ...connection.hello,
-        active_operations: envelope.active_operations,
-      });
-      connection.reportedActiveOperations.push(...envelope.active_operations);
-      connection.awaitingFreehandOperations = false;
-      if (connection.agentRunnerReconciliation.ready) {
-        await this.owners
-          .operations()
-          .completeOperationReconciliation(connection);
-      }
-      return;
-    }
     if (envelope.type === "runner.heartbeat") {
-      if (connection.awaitingFreehandOperations) {
-        // Stock >=0.80.0 daemons without the FreeHand customization never send
-        // runner.active_operations; reaching the heartbeat loop proves none is
-        // pending, so finish operation reconciliation without blocking liveness.
-        connection.awaitingFreehandOperations = false;
-        if (connection.agentRunnerReconciliation.ready) {
-          await this.owners
-            .operations()
-            .completeOperationReconciliation(connection);
-        }
-      }
       if (connection.operationReconciled) {
         const now = Date.now();
         try {
@@ -934,6 +871,10 @@ export class RunnerConnections {
         .receiveDownloadSourceOutcome(connection, envelope);
       return;
     }
+    if (envelope.type === "executed" && envelope.kind === "ccdt") {
+      this.owners.capabilities().receiveCcdtOutcome(connection, envelope);
+      return;
+    }
     if (envelope.type === "executed" && envelope.kind === "runtime_setup") {
       this.owners
         .capabilities()
@@ -1104,7 +1045,7 @@ export class RunnerConnections {
   /** Whether the Computer can compact a parked session of this Runtime now. */
   supportsSessionCompaction(
     runnerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     const connection = this.#connections.get(runnerId);
     return (
@@ -1204,11 +1145,10 @@ export class RunnerConnections {
   /** Whether the Computer can run a model invocation on this Runtime now. */
   supportsModelInvoke(
     runnerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     const connection = this.#connections.get(runnerId);
     return (
-      runtimeType !== "freehand" &&
       isServingConnection(connection) &&
       (runtimeType !== "pi" ||
         isComputerVersionAtLeast(
@@ -1316,17 +1256,6 @@ export class RunnerConnections {
       grant.scope !== "owner"
     ) {
       throw new LocalComputerPlacementError();
-    }
-    if (
-      requirement.runtimeType === "freehand" &&
-      !isComputerVersionAtLeast(
-        connection.hello.daemon_version,
-        FIRST_FREEHAND_COMPUTER_VERSION,
-      )
-    ) {
-      throw new LocalComputerCapabilityError(
-        "Local Computer must be upgraded to use FreeHand",
-      );
     }
     // A transient new-Run diagnostic must never mask a revoked owner/grant.
     if (!connection.hello.runtimes.includes(requirement.runtimeType)) {

@@ -114,13 +114,7 @@ third_party/licenses/.
    (imsg-macos.zip) when the iMessage channel is enabled; it is not bundled.
    License text: third_party/licenses/imsg-MIT.txt
 
-9. Microsoft FreeHand
-   Copyright (c) Microsoft Corporation. MIT License.
-   Source: https://github.com/microsoft/FreeHand/tree/v0.1.5
-   Web and Desktop use the upstream favicon as the runtime icon.
-   License text: third_party/licenses/freehand-MIT.txt
-
-10. RustXNG metasearch sidecar
+9. RustXNG metasearch sidecar
    Used unmodified as a separate HTTP JSON metasearch service (Docker sidecar
    or standalone native child process) under its own license:
    - RustXNG v0.40.1 (AGPL-3.0-or-later):

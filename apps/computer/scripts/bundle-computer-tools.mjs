@@ -49,7 +49,6 @@ export const QUICKJS_TOOL_ASSETS = Object.freeze(
 );
 const piExtensionFiles = [
   "pi-mcp.mjs",
-  "pi-loop-recovery.mjs",
   "pi-ui-obs-meta.mjs",
   "pi-ui-compaction.mjs",
   "pi-ui-masking.mjs",

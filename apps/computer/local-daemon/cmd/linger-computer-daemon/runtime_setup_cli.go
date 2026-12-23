@@ -159,20 +159,20 @@ func runRuntimeSetupCLI(
 	return runRuntimeSetupCLIWithDeps(sigCtx, args, environment, stdin, stdout, runtimeSetupCLIDeps{})
 }
 
-func parseRuntimeSetupCLIArgs(args []string) (runtimeSetupCLIArgs, string) {
+func parseRuntimeSetupCLIArgs(args []string) (runtimeSetupCLIArgs, error) {
 	if len(args) == 0 {
-		return runtimeSetupCLIArgs{}, "runtime-setup requires a subcommand: install or login."
+		return runtimeSetupCLIArgs{}, errors.New("runtime-setup requires a subcommand: install or login.")
 	}
 	verb := args[0]
 	if verb != "install" && verb != "login" {
-		return runtimeSetupCLIArgs{}, fmt.Sprintf("Unsupported runtime-setup subcommand: %s", verb)
+		return runtimeSetupCLIArgs{}, fmt.Errorf("Unsupported runtime-setup subcommand: %s", verb)
 	}
 
 	flags := flag.NewFlagSet("runtime-setup "+verb, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	parsed := runtimeSetupCLIArgs{verb: verb}
 	var asJSONL bool
-	flags.StringVar(&parsed.runtimeKind, "runtime", "", "runtime kind (codex, claude, antigravity, freehand)")
+	flags.StringVar(&parsed.runtimeKind, "runtime", "", "runtime kind (codex, claude, antigravity)")
 	flags.StringVar(&parsed.harnessRoot, "harness-root", "", "managed harness root directory")
 	flags.StringVar(&parsed.stateDir, "state-dir", "", "localmodels state directory")
 	flags.StringVar(&parsed.pythonPath, "python", "", "localmodels python executable")
@@ -183,17 +183,17 @@ func parseRuntimeSetupCLIArgs(args []string) (runtimeSetupCLIArgs, string) {
 	flags.StringVar(&parsed.method, "method", "", "login method for codex (browser or device)")
 	flags.BoolVar(&asJSONL, "jsonl", true, "emit newline-delimited JSON events")
 	if err := flags.Parse(args[1:]); err != nil {
-		return runtimeSetupCLIArgs{}, fmt.Sprintf("Invalid runtime-setup arguments: %v", err)
+		return runtimeSetupCLIArgs{}, fmt.Errorf("Invalid runtime-setup arguments: %w", err)
 	}
 	if flags.NArg() != 0 {
-		return runtimeSetupCLIArgs{}, "runtime-setup does not accept positional arguments."
+		return runtimeSetupCLIArgs{}, errors.New("runtime-setup does not accept positional arguments.")
 	}
 	if !asJSONL {
-		return runtimeSetupCLIArgs{}, "runtime-setup only supports --jsonl output."
+		return runtimeSetupCLIArgs{}, errors.New("runtime-setup only supports --jsonl output.")
 	}
 	parsed.runtimeKind = strings.TrimSpace(parsed.runtimeKind)
 	if parsed.runtimeKind == "" {
-		return runtimeSetupCLIArgs{}, "--runtime is required."
+		return runtimeSetupCLIArgs{}, errors.New("--runtime is required.")
 	}
 	for name, val := range map[string]string{
 		"--harness-root": parsed.harnessRoot,
@@ -206,7 +206,7 @@ func parseRuntimeSetupCLIArgs(args []string) (runtimeSetupCLIArgs, string) {
 	} {
 		trimmed := strings.TrimSpace(val)
 		if trimmed != "" && !filepath.IsAbs(trimmed) {
-			return runtimeSetupCLIArgs{}, fmt.Sprintf("%s must be an absolute path.", name)
+			return runtimeSetupCLIArgs{}, fmt.Errorf("%s must be an absolute path.", name)
 		}
 	}
 	parsed.harnessRoot = strings.TrimSpace(parsed.harnessRoot)
@@ -220,7 +220,7 @@ func parseRuntimeSetupCLIArgs(args []string) (runtimeSetupCLIArgs, string) {
 	if parsed.harnessRoot == "" && parsed.stateDir != "" {
 		parsed.harnessRoot = localmodels.HarnessRoot(parsed.stateDir)
 	}
-	return parsed, ""
+	return parsed, nil
 }
 
 func resolveRuntimeSetupCLIToolHandle(parsed runtimeSetupCLIArgs, environment map[string]string) *localmodels.ToolHandle {
@@ -249,7 +249,6 @@ func makeRuntimeSetupDiscoveryResolver(parsed runtimeSetupCLIArgs, environment m
 			managedPaths = localmodels.ResolveHarnessPaths(parsed.harnessRoot, bundledPiVersion)
 		}
 		opts, err := computerconfig.RuntimeDiscoveryOptions(computerconfig.RuntimeDiscoveryRequest{
-			HarnessRoot:          parsed.harnessRoot,
 			ConfiguredPaths:      configuredPaths,
 			ManagedPaths:         managedPaths,
 			BundledPaths:         bundledPaths,
@@ -280,9 +279,9 @@ func runRuntimeSetupCLIWithDeps(
 	deps runtimeSetupCLIDeps,
 ) int {
 	writer := &runtimeSetupCLIWriter{out: stdout}
-	parsed, invalid := parseRuntimeSetupCLIArgs(args)
-	if invalid != "" {
-		writer.err("RUNTIME_SETUP_INVALID", invalid, false)
+	parsed, err := parseRuntimeSetupCLIArgs(args)
+	if err != nil {
+		writer.err("RUNTIME_SETUP_INVALID", err.Error(), false)
 		return 2
 	}
 

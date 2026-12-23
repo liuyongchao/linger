@@ -126,58 +126,6 @@ describe("MessageFileAttachment", () => {
     ).toBeVisible();
   });
 
-  it.each([834 * 1024 * 1024, undefined])(
-    "saves an attachment of size %s through the browser at its current Version",
-    async (sizeBytes) => {
-      const f = await fixture();
-      const click = vi
-        .spyOn(HTMLAnchorElement.prototype, "click")
-        .mockImplementation(() => {});
-      render(
-        f.element({
-          filename: "field:recording.m4a",
-          mediaType: "audio/mp4",
-          sizeBytes,
-          versionId: "stale-version",
-        }),
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Download field:recording.m4a" }),
-      );
-      await waitFor(() => expect(click).toHaveBeenCalledOnce());
-      expect(click.mock.contexts[0]).toMatchObject({
-        download: "field-recording.m4a",
-        href: `${location.origin}/v0/document-versions/${f.versionId}/content`,
-      });
-      expect(f.createUrl).not.toHaveBeenCalled();
-      expect(screen.queryByText("Downloaded")).toBeNull();
-    },
-  );
-
-  it("refuses a large save when export access has been revoked", async () => {
-    const f = await fixture();
-    f.document.capabilities.export = false;
-    const click = vi
-      .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(() => {});
-    render(
-      f.element({
-        filename: "report.zip",
-        mediaType: "application/zip",
-        sizeBytes: 834 * 1024 * 1024,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Download report.zip" }),
-    );
-    expect(
-      await screen.findByRole("button", {
-        name: "Retry downloading report.zip",
-      }),
-    ).toBeVisible();
-    expect(click).not.toHaveBeenCalled();
-  });
-
   it("shows preparing and determinate progress, and cancels cleanly", async () => {
     const f = await fixture();
     let capturedOnProgress:
@@ -429,7 +377,6 @@ describe("MessageFileAttachment", () => {
         f.element({
           filename: "archive.zip",
           mediaType: "application/zip",
-          sizeBytes: 128 * 1024,
         }),
       );
 

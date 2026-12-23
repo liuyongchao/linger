@@ -194,7 +194,8 @@ func TestAgentContextChangedWakeUsesCommitAndIgnoresClaimRelease(t *testing.T) {
 	})
 	const insertedRoom = "room_wake_inserted_context"
 	insertRuntimeRoomMembership(t, env.pool, insertedRoom)
-	listener, err := pgx.Connect(t.Context(), env.pool.Config().ConnString())
+	var databaseURL string = env.pool.Config().ConnString()
+	listener, err := pgx.Connect(t.Context(), databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,6 @@ var allowedWindowsConsoleSpawns = map[string]string{
 	"cmd/linger-computer-daemon/managed_tools.go:prepareManagedToolsEnvironment": "Returns early when runtime.GOOS == windows",
 	"internal/selfupdate/stager.go:runInstaller":                                 "Unix bash ScriptStager; Windows uses WindowsStager",
 	"internal/runtimesetup/oauth_flows.go:startAntigravityPTYOAuth":              "openPTY returns errPTYUnsupported on Windows before exec.CommandContext",
-	"internal/runtimesetup/freehand.go:installFreeHand":                          "Returns unsupported on Windows before exec.CommandContext",
 	"internal/linger/localtools/agent_browser.go:launchAgentSafari":              "macOS /usr/bin/open everyday browser helper",
 	"internal/linger/localtools/agent_browser.go:lookupEverydayBrowserPID":       "macOS /bin/ps process discovery helper",
 	"internal/linger/localtools/agent_browser.go:agentFirefoxOpen":               "macOS Firefox launch helper",

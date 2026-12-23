@@ -72,6 +72,21 @@ const fixtures = {
       "Fixture Node runtime license\n",
     );
   },
+  // Stands in for the pinned ccdt package, which only desktop targets carry.
+  stageCcdtFiles: async (bundle: string, target: string) => {
+    if (target.startsWith("linux-")) return [];
+    const entries = [
+      "ccdt/ccdt.mjs",
+      ...(target.startsWith("darwin-")
+        ? ["ccdt/node_modules/ssh2/package.json"]
+        : []),
+    ];
+    for (const entry of entries) {
+      await mkdir(path.dirname(path.join(bundle, entry)), { recursive: true });
+      await writeFile(path.join(bundle, entry), "{}\n");
+    }
+    return entries;
+  },
   stageGoBinaries: async (bundle: string, target: string, version: string) => {
     const windows = target.startsWith("win32-");
     const executable = path.join(
@@ -305,6 +320,36 @@ describe("Local Computer release", () => {
     await expect(readFile(path.join(output, "release.json"))).rejects.toThrow();
   }, 30_000);
 
+  it.for([
+    "cli/node_modules/extra/package.json",
+    "ccdt/lib/node_modules/extra/package.json",
+    "ccdt/node_modules/ssh2/node_modules/extra/package.json",
+  ])(
+    "refuses to publish a target that bundles %s",
+    async (file, { skip, expect }) => {
+      if (process.platform === "win32") skip();
+      const output = path.join(await temporaryDirectory(), "release");
+
+      await expect(
+        prepareLocalComputerRelease(
+          ["--output", output, "--targets", "darwin-arm64"],
+          {
+            ...fixtures,
+            environment: {},
+            stageCcdtFiles: async (bundle: string, target: string) => {
+              await mkdir(path.dirname(path.join(bundle, file)), {
+                recursive: true,
+              });
+              await writeFile(path.join(bundle, file), "{}\n");
+              return fixtures.stageCcdtFiles(bundle, target);
+            },
+          },
+        ),
+      ).rejects.toThrow("unmanaged node_modules");
+    },
+    30_000,
+  );
+
   it("builds the app part against separately built dependency archives", async ({
     skip,
   }) => {
@@ -415,6 +460,9 @@ describe("Local Computer release", () => {
       }
       const appEntries = await tarList(path.join(output, "files", app.file));
       expect(appEntries).toEqual([...appEntries].sort());
+      expect(appEntries.includes("ccdt/node_modules/ssh2/package.json")).toBe(
+        target.startsWith("darwin-"),
+      );
       if (target.startsWith("win32-")) {
         // Windows unpacks both archives into one bundle and has no bash
         // installer to update itself with.

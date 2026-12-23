@@ -12,6 +12,8 @@ teamhub docs update --schema
 
 ## Common operations
 
+`teamhub personal-profile show --json` returns the owner's `output_language` even when `current` is null. Write all prose in that language on creation or a substantive update. A language change alone requires no revision. `current.language` records the published revision language. When `current.translate_on_update` is true, translate the entire Profile on the next substantive write. When false, preserve unaffected prose. If absent, infer the baseline language from the existing prose. Pass the chosen `output_language` as `--language` to `personal-profile write`, outside the document JSON.
+
 Pass a body directly with `--content`, or read UTF-8 with `--file <path>`; `--file -` reads stdin, such as a quoted heredoc (`<<'EOF'`), which keeps `$` and backticks as typed. A byte-order mark at the start of a file or stdin names the encoding rather than the text, so `--file` and `--file -` read it correctly, including JSON inputs. `docs update --command str_replace` and `docs comment replace` drop the line break that ends a file or heredoc, since their text replaces a run of text in place. `--json` returns business JSON.
 
 ```bash
@@ -29,8 +31,6 @@ teamhub room collaborate --file ./team.md --json
 ```
 
 Messages go to the configured Room or Task by default; `--thread <thread-id>` picks a Thread in that Room, and `--alterego <task-id>` and `--meta <task-id>` are for permitted private collaboration. `message read --inbox` accepts `room:`, `thread:`, `task:`, `meta:` and `taskmeta:` addresses, so another authorized Room is read with `--inbox room:<room-id>`; a Meta reads a Task's public messages with `--inbox task:<task-id>`. Publishing files and submitting the message are one atomic operation. For complex ordered resources use `--message` or `--message-file` with an object holding the full `segments` array; private targets accept no uploads, media or segments. A structured mention in a message is written `[@name](user:actor_id)` or `[@name](agent:actor_id)`; a plain `@name` mentions no one.
-
-With `TEAMHUB_LARGE_MESSAGE_FILES=true` on TeamHub and its Web host, send a large original with `teamhub message send --attach ./recording.mp4 --json`. Ordinary attachments of any type can be up to 1 GiB (1,073,741,824 bytes) each. Keep the source unchanged until the message receipt arrives. Use `teamhub docs get <document-id> --raw -o ./recording.mp4 --json` to save the original. The server still needs available storage and any intermediate proxy must permit the request. Native document imports, folders, fragments and external messaging channels retain their own limits.
 
 `room collaborate` publishes the Room's `team.md` and `room protocol` reads the current one. A Room where none has been published yet, the normal state of a new Room, is not an error: `room protocol` prints that no protocol has been published, and `--json` returns `published: false` with `revision: 0`.
 

@@ -12,7 +12,6 @@ func TestTerminalRuntimeFailure(t *testing.T) {
 		name, raw string
 		valid     bool
 	}{
-		{"FreeHand session failure", `{"type":"failed","failure":{"code":"session_not_found","runtime_type":"freehand","runtime_version":"0.1.5"}}`, true},
 		{"legacy", `{"type":"failed","error":"private error"}`, true},
 		{"unknown execution outcome", `{"type":"failed","failure":{"code":"execution_outcome_unknown","runtime_type":"claude"}}`, true},
 		{"reply never reached the Room", `{"type":"failed","error":"Agent reply was not delivered to the Room","failure":{"code":"reply_undelivered","runtime_type":"pi"}}`, true},

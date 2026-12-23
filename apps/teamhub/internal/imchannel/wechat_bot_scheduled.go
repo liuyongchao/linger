@@ -53,7 +53,7 @@ func validScheduledCommand(req node.WeChatBotAgentRequest) bool {
 func (b *WeChatBot) dispatchScheduled(ctx context.Context, req wire.WeChatBotInternalRequest) (wire.WeChatBotInternalResponse, error) {
 	var out wire.WeChatBotInternalResponse
 	if req.Text != "" || req.SharedRoomId != nil {
-		return out, ErrInvalid
+		return out, reject(ErrInvalid, "request_fields_invalid")
 	}
 	binding := store.GetWeChatBotScheduledJobParams{
 		SourceKey: req.SourceKey, TenantID: req.TenantId, AccountID: req.AccountId, HumanID: req.HumanId,
@@ -61,17 +61,17 @@ func (b *WeChatBot) dispatchScheduled(ctx context.Context, req wire.WeChatBotInt
 	}
 	if req.Action == "scheduled_wake" {
 		if req.Files != nil || req.MessageId != nil || req.PublishedMessageId != nil || req.RunId != nil {
-			return out, ErrInvalid
+			return out, reject(ErrInvalid, "request_fields_invalid")
 		}
 		id, err := b.wakeScheduled(ctx, binding)
 		return wire.WeChatBotInternalResponse{MessageId: id}, err
 	}
 	if req.Files == nil || len(*req.Files) == 0 || req.MessageId == nil || req.RunId == nil || req.PublishedMessageId == nil {
-		return out, ErrInvalid
+		return out, reject(ErrInvalid, "request_fields_invalid")
 	}
 	job, err := b.queries.GetWeChatBotScheduledJob(ctx, binding)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "job_not_found")
 	}
 	if err != nil {
 		return out, err
@@ -79,15 +79,15 @@ func (b *WeChatBot) dispatchScheduled(ctx context.Context, req wire.WeChatBotInt
 	if (job.State != "published" && job.State != "delivering") || !job.MessageID.Valid || job.MessageID.String != *req.MessageId ||
 		!job.PublishedMessageID.Valid || job.PublishedMessageID.String != *req.PublishedMessageId ||
 		!job.RunID.Valid || job.RunID.String != *req.RunId || job.FinalText.String != "" {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "job_binding_mismatch")
 	}
 	var files []wire.WeChatBotFile
 	if json.Unmarshal(job.Files, &files) != nil || !slices.Equal(files, *req.Files) {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "files_mismatch")
 	}
 	for _, file := range files {
 		if !validDigestFile(file.Name, file.Sha256, string(file.Delivery)) {
-			return out, ErrForbidden
+			return out, reject(ErrForbidden, "attachment_not_png")
 		}
 	}
 	// The Run may have finished. Still require one explicit quoted response to
@@ -97,26 +97,26 @@ func (b *WeChatBot) dispatchScheduled(ctx context.Context, req wire.WeChatBotInt
 		RunID: *req.RunId, Scheduled: true,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "wake_not_in_run")
 	}
 	if err != nil {
 		return out, err
 	}
 	if source != *req.MessageId {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "wake_not_in_run")
 	}
 	reply, err := b.queries.GetWeChatBotReply(ctx, store.GetWeChatBotReplyParams{
 		TenantID: req.TenantId, RoomID: req.RoomId, AgentActorID: req.AgentId,
 		MessageID: *req.PublishedMessageId, RunID: *req.RunId, SourceID: source,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "reply_not_quoting_wake")
 	}
 	if err != nil {
 		return out, err
 	}
 	if int(reply.FileCount) != len(files) || !matchesBotText(reply, "") {
-		return out, ErrForbidden
+		return out, reject(ErrForbidden, "reply_content_mismatch")
 	}
 	downloads, err := b.download(ctx, req, []wire.WeChatBotReply{{PublishedMessageId: *req.PublishedMessageId, Files: files}})
 	if err != nil {
@@ -139,7 +139,7 @@ func (b *WeChatBot) wakeScheduled(ctx context.Context, binding store.GetWeChatBo
 	}
 	job, err := q.GetWeChatBotScheduledJob(ctx, binding)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrForbidden
+		return "", reject(ErrForbidden, "job_not_found")
 	}
 	if err != nil {
 		return "", err
@@ -160,7 +160,7 @@ func (b *WeChatBot) wakeScheduled(ctx context.Context, binding store.GetWeChatBo
 			return "", nil
 		}
 	default:
-		return "", ErrConflict
+		return "", reject(ErrConflict, "job_state_not_wakeable")
 	}
 	id, err := reminder.WakeWeChatDigestTx(ctx, tx, binding, job.RoutineID.String)
 	if err != nil {
@@ -171,7 +171,7 @@ func (b *WeChatBot) wakeScheduled(ctx context.Context, binding store.GetWeChatBo
 		return "", err
 	}
 	if count != 1 {
-		return "", ErrConflict
+		return "", reject(ErrConflict, "wake_not_recorded")
 	}
 	return id, tx.Commit(ctx)
 }

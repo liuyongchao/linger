@@ -54,6 +54,9 @@ type Notice struct {
 	Sources             *[]string       `json:"sources,omitempty"`
 	FreeSources         *[]string       `json:"free_sources,omitempty"`
 	Limit               int             `json:"limit,omitempty"`
+	DeliveryID          string          `json:"delivery_id,omitempty"`
+	Code                string          `json:"code,omitempty"`
+	Group               *bool           `json:"group,omitempty"`
 }
 
 // AgentCreated announces an Agent the author created. Without approvedBy it
@@ -136,6 +139,12 @@ func WebLocalSearchUpdated(enabled bool, sources, freeSources []string, limit in
 	}
 }
 
+// WeChatDeliveryFailed announces that the reply to one incoming WeChat message
+// did not arrive. It carries fixed codes only, never chat content.
+func WeChatDeliveryFailed(deliveryID, reason, code string, group bool) Notice {
+	return Notice{Type: "wechat_delivery_failed", DeliveryID: deliveryID, Reason: reason, Code: code, Group: &group}
+}
+
 // Empty reports an identity change notice with nothing to announce.
 func (n Notice) Empty() bool {
 	return n.Type == "agent_profile_changed" && (n.Changes == nil || len(*n.Changes) == 0) &&
@@ -165,6 +174,14 @@ func (n Notice) Text(author store.Actor) string {
 			return "Search provider quota was reached; switched to local and free search. Manage Web search in Connectors."
 		}
 		return "Searched via local and free sources. Configure Web search in Connectors."
+	case "wechat_delivery_failed":
+		if n.Reason == "send_unconfirmed" {
+			return "WeChat delivery of this reply could not be confirmed."
+		}
+		if n.Group != nil && *n.Group {
+			return "This reply was not sent to the group."
+		}
+		return "This reply was not sent to the chat."
 	case "web_local_search_updated":
 		if n.Enabled != nil && !*n.Enabled {
 			return fmt.Sprintf("%s disabled local search.", author.DisplayName)

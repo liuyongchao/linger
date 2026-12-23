@@ -11,6 +11,8 @@ import type {
   CapabilityModelSourceSucceeded,
   CapabilityRuntimeSetupFailed,
   CapabilityRuntimeSetupSucceeded,
+  CapabilityCcdtFailed,
+  CapabilityCcdtSucceeded,
   CapabilitySkillsScanned,
   DaemonToAgentEnvelope,
   DownloadSourceState,
@@ -27,7 +29,6 @@ import {
   FIRST_DOWNLOAD_SOURCE_COMPUTER_VERSION,
   FIRST_MODEL_SOURCE_COMPUTER_VERSION,
   FIRST_RUNTIME_SETUP_COMPUTER_VERSION,
-  FIRST_FREEHAND_COMPUTER_VERSION,
   isComputerVersionAtLeast,
   LocalBrowserConnectionError,
   LocalComputerCapabilityError,
@@ -37,6 +38,9 @@ import {
   LocalDownloadSourceError,
   LocalModelSourceError,
   LocalRuntimeSetupError,
+  LocalCcdtError,
+  type LocalCcdtCommand,
+  type LocalCcdtStatus,
   LocalSkillOperationError,
   type LocalBrowserConnectionCommand,
   type LocalBrowserConnectionStatus,
@@ -123,6 +127,20 @@ export class RunnerLocalCapabilities {
       readonly action: LocalModelSourceCommand["action"];
       readonly resolve: (
         outcome: CapabilityModelSourceSucceeded | CapabilityModelSourceFailed,
+      ) => void;
+      readonly reject: (error: unknown) => void;
+    }
+  >();
+
+  readonly #ccdtWaiters = new Map<
+    string,
+    {
+      readonly connection: ConnectedRunner;
+      readonly tenantId: string;
+      readonly ownerActorId: string;
+      readonly action: LocalCcdtCommand["action"];
+      readonly resolve: (
+        outcome: CapabilityCcdtSucceeded | CapabilityCcdtFailed,
       ) => void;
       readonly reject: (error: unknown) => void;
     }
@@ -426,17 +444,6 @@ export class RunnerLocalCapabilities {
         "Local Computer must be upgraded to use Antigravity as a model source",
       );
     }
-    if (
-      command.runtime === "freehand" &&
-      !isComputerVersionAtLeast(
-        connection.hello.daemon_version,
-        FIRST_FREEHAND_COMPUTER_VERSION,
-      )
-    ) {
-      throw new LocalComputerCapabilityError(
-        "Local Computer must be upgraded to use FreeHand",
-      );
-    }
     const timeoutMs =
       command.action === "apply"
         ? MODEL_SOURCE_APPLY_TIMEOUT_MS
@@ -626,17 +633,6 @@ export class RunnerLocalCapabilities {
         "Local Computer must be upgraded to run one-click runtime setup",
       );
     }
-    if (
-      command.runtime === "freehand" &&
-      !isComputerVersionAtLeast(
-        connection.hello.daemon_version,
-        FIRST_FREEHAND_COMPUTER_VERSION,
-      )
-    ) {
-      throw new LocalComputerCapabilityError(
-        "Local Computer must be upgraded to set up FreeHand",
-      );
-    }
     const commandId = this.context.createId();
     const envelope = parseAgentToDaemonEnvelope({
       type: "execute",
@@ -702,6 +698,134 @@ export class RunnerLocalCapabilities {
     return result.status;
   }
 
+  /** Sends one CCDT command: sign the bundled ccdt in, check it, or sign it out. */
+  async ccdt(command: LocalCcdtCommand): Promise<LocalCcdtStatus> {
+    command.signal?.throwIfAborted();
+    const connection = this.owners
+      .connections()
+      .getConnection(command.computerId);
+    if (!isServingConnection(connection)) {
+      throw new LocalComputerOfflineError();
+    }
+    if (
+      connection.tenantOwners.get(command.tenantId) !== command.ownerActorId
+    ) {
+      throw new LocalComputerNotFoundError();
+    }
+    // Only a Computer that reports the CCDT runtime decodes the command; an
+    // older one would close the connection on an unknown kind.
+    if (
+      !connection.hello.runtime_diagnostics.some(({ type }) => type === "ccdt")
+    ) {
+      throw new LocalComputerCapabilityError(
+        "Local Computer must be upgraded to run CCDT",
+      );
+    }
+    const commandId = this.context.createId();
+    const envelope = parseAgentToDaemonEnvelope({
+      type: "execute",
+      kind: "ccdt",
+      protocol_version: RUNNER_GATEWAY_PROTOCOL_VERSION,
+      command_id: commandId,
+      runner_id: command.computerId,
+      tenant_id: command.tenantId,
+      owner_actor_id: command.ownerActorId,
+      connection_epoch: connection.connectionEpoch,
+      expires_at: new Date(Date.now() + CCDT_TIMEOUT_MS).toISOString(),
+      action: command.action,
+      ...(command.connection ? { connection: command.connection } : {}),
+    });
+    const signal = command.signal;
+    let onAbort: (() => void) | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = new Promise<CapabilityCcdtSucceeded | CapabilityCcdtFailed>(
+      (resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new LocalCcdtError(
+              "CCDT_TIMEOUT",
+              "Local Computer did not answer the CCDT command",
+              true,
+            ),
+          );
+        }, CCDT_TIMEOUT_MS + 5_000);
+        timer.unref();
+        onAbort = () => reject(signal?.reason);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        this.#ccdtWaiters.set(commandId, {
+          connection,
+          tenantId: command.tenantId,
+          ownerActorId: command.ownerActorId,
+          action: command.action,
+          resolve,
+          reject,
+        });
+      },
+    );
+    let result: CapabilityCcdtSucceeded | CapabilityCcdtFailed;
+    try {
+      [, result] = await Promise.all([
+        this.owners.connections().sendToCurrentRunner(envelope),
+        outcome,
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      this.#ccdtWaiters.delete(commandId);
+    }
+    if (result.outcome === "failed") {
+      throw new LocalCcdtError(
+        result.error.code,
+        result.error.message,
+        result.error.retryable,
+      );
+    }
+    const status = result.status;
+    return {
+      state: status.state,
+      checked_at: status.checked_at,
+      ...(status.version ? { version: status.version } : {}),
+      model_count: status.models.length,
+      ...(status.error
+        ? {
+            error: {
+              code: status.error.code,
+              message: status.error.message.slice(0, 600),
+            },
+          }
+        : {}),
+    };
+  }
+
+  receiveCcdtOutcome(
+    connection: ConnectedRunner,
+    envelope: CapabilityCcdtSucceeded | CapabilityCcdtFailed,
+  ): void {
+    if (
+      envelope.connection_epoch !== connection.connectionEpoch ||
+      connection.tenantOwners.get(envelope.tenant_id) !==
+        envelope.owner_actor_id
+    ) {
+      throw new RunnerGatewayProtocolError(
+        "Runner CCDT outcome identity mismatch",
+      );
+    }
+    const waiter = this.#ccdtWaiters.get(envelope.command_id);
+    if (!waiter) return;
+    if (
+      waiter.connection !== connection ||
+      waiter.tenantId !== envelope.tenant_id ||
+      waiter.ownerActorId !== envelope.owner_actor_id ||
+      waiter.action !== envelope.action
+    ) {
+      throw new RunnerGatewayProtocolError(
+        "Runner CCDT command identity mismatch",
+      );
+    }
+    this.#ccdtWaiters.delete(envelope.command_id);
+    waiter.resolve(envelope);
+  }
+
   /** Fails every browser, permission, model-source, download-source, runtime-setup, and local-skill command waiting on this connection. */
   rejectConnectionWaiters(connection: ConnectedRunner): void {
     for (const [commandId, waiter] of this.#browserWaiters) {
@@ -727,6 +851,11 @@ export class RunnerLocalCapabilities {
     for (const [commandId, waiter] of this.#runtimeSetupWaiters) {
       if (waiter.connection !== connection) continue;
       this.#runtimeSetupWaiters.delete(commandId);
+      waiter.reject(new LocalComputerOfflineError());
+    }
+    for (const [commandId, waiter] of this.#ccdtWaiters) {
+      if (waiter.connection !== connection) continue;
+      this.#ccdtWaiters.delete(commandId);
       waiter.reject(new LocalComputerOfflineError());
     }
     for (const [commandId, waiters] of this.#localSkillWaiters) {
@@ -1045,6 +1174,8 @@ const COMPUTER_PERMISSION_TIMEOUT_MS = 30_000;
 const MODEL_SOURCE_STATUS_TIMEOUT_MS = 45_000;
 const MODEL_SOURCE_APPLY_TIMEOUT_MS = 180_000;
 const RUNTIME_SETUP_TIMEOUT_MS = 35_000;
+// Signing in and opening a check session that walks every model.
+const CCDT_TIMEOUT_MS = 100_000;
 
 const requireLocalSkillScan = (
   outcome: LocalSkillOutcome,

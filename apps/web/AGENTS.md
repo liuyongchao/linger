@@ -44,6 +44,7 @@ tool completions and the next call, until a narrative beat or Run stop.
   semantic tokens in `visual-theme.css` for both themes and `useTheme()` for
   components that require an explicit light or dark mode.
 - `src/features/desktop-update`: lazy-loaded v12 bottom-left porcelain update orb (`DesktopUpdateOrb` with plain-language per-state tooltips), top porcelain status capsules via `<UpdateStatusToast>` (`.linger-upd-toast`, pausing auto-dismiss on independent hover or focus: 8s one-time post-2+1 hot-update capsule whose dismiss button carries `data-voice-close` and persists via `markChangelogSeen`, and 4s silent up-to-date confirmation capsule), and centered luminous porcelain macOS-style single-version Software Update sheet (read-only `Close`-only sheet when `idle` with an installed-version eyebrow above changelog items and no `Check for Updates` CTA, hiding the bottom-left current-version badge whenever current and target versions match). `openDesktopUpdatePanel()` / `linger:open-desktop-update-panel` (from `AccountMenu`, coordinated by `useManualUpdateCheck`) opens the sheet immediately for actionable/failed/rollback states, or triggers a silent `api.check()` when `idle` (ignoring intermediate `idle` states while `api.check()` is in flight) that shows the 4s up-to-date capsule if nothing is available and opens the sheet only if an update or error arrives. Mounted only when `window.lingerDesktop.update` is present so browsers pay zero JS/CSS beyond the entry gate.
+- `src/features/setup-telemetry`: lazy-loaded one-time post-update anonymous setup telemetry prompt mounted inside authenticated, ungated `RoomShell`. `SetupTelemetryEntry` gates on `window.lingerDesktop.setupTelemetry` so browsers pay zero JS/CSS beyond the entry check. `SetupTelemetryRuntime` queries `getState()`, defers via `MutationObserver` until any open `<dialog>`, ARIA dialog, or `.linger-upd-toast` clears (~800 ms settle), renders `SetupTelemetryModal` inside shared `<ModalDialog>` (inheriting native top-layer stacking, `Escape`, backdrop dismiss, and screen-reader isolation), calls `respond("share" | "dismiss")` at most once, and shows a brief porcelain confirmation toast on Share.
 - `src/features/teamhub`: Human API, Session, error, and realtime adapters.
 - Message presentation hides the WeChat Bot bridge's first-line group and
   sender hashes from conversation bubbles, reply previews, search results,
@@ -711,15 +712,6 @@ computer` group. An absent model is downloadable unless the Computer refuses
   request names a generated contract path through the `openapi-fetch` client in
   `src/features/teamhub/teamhub-api.ts`; SSE, XHR upload, and download URLs use
   its `teamHubUrl`.
-- Chat attachment uploads time out after ten minutes without byte progress.
-  Check the 1 GiB ceiling per original file at selection. TeamHub and the
-  Web host opt in with `TEAMHUB_LARGE_MESSAGE_FILES=true`. Honor lower
-  server limits and keep existing downloads available independently.
-  Keep previews bounded. For ordinary files over 100 MiB or chat cards with no
-  size, Web checks export access and hands the same-origin Version URL to the
-  browser's download manager. Current downloads resolve the latest Version on
-  click. Historical downloads keep the selected Version. Older Desktop shells
-  without `artifactFiles.supportsLargeDownloads` use the same browser path.
 - Web never serves the Local Computer release. The Agent Service owns
   `/install/`: the production static host forwards `/install/`,
   `/v1/runner-gateway`, `/v1/local-mcp-relay/`, and `/v1/context-content/` to
@@ -875,14 +867,12 @@ computer` group. An absent model is downloadable unless the Computer refuses
     `src/i18n/language.ts` and add `src/i18n/locales/<tag>.json`. Catalogs
     load on demand, so English users download none.
   - The choice is stored on the device (`localStorage["linger.language"]`);
-    an absent value means no explicit choice, which is English today. Tests
+    an absent value means no explicit choice, which is English today. Settings
+    saves an explicit choice to the signed-in Account for Profile revisions,
+    new Wiki pages, meeting summaries and Quick Notes once the catalog loads.
+    Selecting the language already displayed also saves the Account preference.
+    On sign-in, restore a device choice only if TeamHub has no selection. The interface itself remains local. Tests
     start in English: `src/test/setup.ts` resets the language after each test,
     and a test of translated text reads the expected string from the catalog
     instead of writing Chinese, which the repository gate allows only under
     `src/i18n/locales/`.
-
-FreeHand uses the existing Harness card and managed setup dialog. Availability
-follows the selected Computer platform and runtime support, never browser OS.
-Windows shows an unsupported card with no actions; that optional runtime does
-not affect readiness of other runtimes. Its sign-in uses a separate managed
-account and its default model represents the runtime configuration.

@@ -98,7 +98,7 @@ type parsedOAuth struct {
 
 func isSupportedRuntime(runtimeKind string) bool {
 	switch runtimeKind {
-	case "codex", "claude", "antigravity", "freehand":
+	case "codex", "claude", "antigravity":
 		return true
 	default:
 		return false
@@ -575,8 +575,6 @@ func ensureRuntimeConfigDir(runtimeKind string, env map[string]string) error {
 		envKey = "CODEX_HOME"
 	case "claude":
 		envKey = "CLAUDE_CONFIG_DIR"
-	case "freehand":
-		envKey = "FREEHAND_HOME"
 	default:
 		return nil
 	}
@@ -607,8 +605,6 @@ func startOAuthFlow(ctx context.Context, runtimeKind, executable, method string,
 	switch runtimeKind {
 	case "claude":
 		return startClaudeOAuth(ctx, executable, env)
-	case "freehand":
-		return startBrowserCaptureOAuth(ctx, "freehand", executable, []string{"login"}, env, true, false, "browser")
 	case "codex":
 		return startCodexOAuth(ctx, executable, method, env)
 	case "antigravity":
@@ -890,8 +886,6 @@ func validAuthURL(runtimeKind, method, raw string) bool {
 		}
 		return (host == "claude.ai" || host == "platform.claude.com" || host == "console.anthropic.com") &&
 			strings.HasPrefix(cleanPath, "/oauth/")
-	case "freehand":
-		return host == "auth.openai.com" && cleanPath == "/oauth/authorize" && validCodexRedirectURI(parsed.Query().Get("redirect_uri"))
 	case "codex":
 		if host != "auth.openai.com" {
 			return false

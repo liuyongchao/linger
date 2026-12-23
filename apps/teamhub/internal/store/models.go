@@ -75,6 +75,7 @@ type Account struct {
 	ProfileOrganizationUserManaged bool               `json:"profile_organization_user_managed"`
 	ProfileUpdatedAt               pgtype.Timestamptz `json:"profile_updated_at"`
 	WorkItemLastNumber             int64              `json:"work_item_last_number"`
+	GenerationLanguage             pgtype.Text        `json:"generation_language"`
 }
 
 type ActiveRoomMember struct {
@@ -415,6 +416,23 @@ type CaptureTranscriptCoverage struct {
 	StartOffsetMs int64              `json:"start_offset_ms"`
 	EndOffsetMs   int64              `json:"end_offset_ms"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CcdtConnection struct {
+	TenantID        string             `json:"tenant_id"`
+	OwnerActorID    string             `json:"owner_actor_id"`
+	ServerUrl       string             `json:"server_url"`
+	Fingerprint     string             `json:"fingerprint"`
+	TokenCiphertext []byte             `json:"token_ciphertext"`
+	Revision        int64              `json:"revision"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CcdtDisabledComputer struct {
+	TenantID     string             `json:"tenant_id"`
+	OwnerActorID string             `json:"owner_actor_id"`
+	ComputerID   string             `json:"computer_id"`
+	DisabledAt   pgtype.Timestamptz `json:"disabled_at"`
 }
 
 type CommandReplay struct {
@@ -1135,6 +1153,31 @@ type MemorySourceHiddenMeeting struct {
 	CaptureSessionID string `json:"capture_session_id"`
 }
 
+type MemorySourceMeetingSummaryInput struct {
+	AgentManagementID      pgtype.Text        `json:"agent_management_id"`
+	CaptureID              string             `json:"capture_id"`
+	TenantID               string             `json:"tenant_id"`
+	RoomID                 string             `json:"room_id"`
+	RoomName               string             `json:"room_name"`
+	DocumentID             string             `json:"document_id"`
+	VersionID              string             `json:"version_id"`
+	Sha256                 string             `json:"sha256"`
+	SizeBytes              int64              `json:"size_bytes"`
+	StartedAt              pgtype.Timestamptz `json:"started_at"`
+	ReadyAt                interface{}        `json:"ready_at"`
+	SourceDateAt           pgtype.Timestamptz `json:"source_date_at"`
+	DurationMs             int32              `json:"duration_ms"`
+	CreatorID              string             `json:"creator_id"`
+	CreatorName            string             `json:"creator_name"`
+	AgentIsMember          bool               `json:"agent_is_member"`
+	HumanIsMember          bool               `json:"human_is_member"`
+	RecordingStartOffsetMs int64              `json:"recording_start_offset_ms"`
+	PrivateQuestions       []byte             `json:"private_questions"`
+	PrivateChangedAt       pgtype.Timestamptz `json:"private_changed_at"`
+	Title                  string             `json:"title"`
+	OutputLanguage         pgtype.Text        `json:"output_language"`
+}
+
 type MemorySourceMessageAttachment struct {
 	MessageID             string `json:"message_id"`
 	Position              int32  `json:"position"`
@@ -1390,6 +1433,7 @@ type PersonalProfileRevision struct {
 	SourceProfileGenerationID pgtype.Text        `json:"source_profile_generation_id"`
 	SourceApps                []string           `json:"source_apps"`
 	Profile                   []byte             `json:"profile"`
+	Language                  pgtype.Text        `json:"language"`
 }
 
 type PersonalWiki struct {

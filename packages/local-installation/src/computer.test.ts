@@ -26,6 +26,18 @@ vi.mock("./process.js", async (original) => {
   const { withComputerFixture } = await import("./test-support/computer.js");
   return { ...actual, runProcess: withComputerFixture(actual.runProcess) };
 });
+// CLI mocks must not intercept the real ACL probe used by private state.
+vi.mock("./windows-private.js", async (original) => {
+  const actual = await original<typeof import("./windows-private.js")>();
+  const { runProcess } =
+    await vi.importActual<typeof import("./process.js")>("./process.js");
+  const windowsPrivatePath: typeof actual.windowsPrivatePath = (
+    file,
+    kind,
+    repair,
+  ) => actual.windowsPrivatePath(file, kind, repair, runProcess);
+  return { ...actual, windowsPrivatePath };
+});
 const roots: string[] = [];
 function managedNativeRuntimePath(
   home: string,

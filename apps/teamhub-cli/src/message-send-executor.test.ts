@@ -9,7 +9,6 @@ import {
   link,
   open,
   readdir,
-  truncate,
 } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
@@ -72,143 +71,6 @@ function result(body: FormData) {
   });
 }
 describe("atomic message resource execution", () => {
-  it.each(["movie.mp4", "large.md"])(
-    "streams %s above 50 MiB as one unchanged file",
-    async (filename) => {
-      const cwd = await root();
-      const source = path.join(cwd, filename);
-      const mib = 1024 * 1024;
-      const size = 50 * mib + 1;
-      const prefix = Buffer.from([0xff]);
-      await writeFile(source, prefix);
-      await truncate(source, size);
-      const expected = createHash("sha256").update(prefix);
-      const zeros = Buffer.alloc(mib);
-      for (let i = 0; i < 50; i++) expected.update(zeros);
-      const sha256 = expected.digest("hex");
-      const transport = client(async (body) => {
-        expect(JSON.parse(displayText(body.get("metadata")))).toMatchObject({
-          segments: [{ type: "document", mode: "file", upload_id: "upload_0" }],
-          uploads: [
-            { filename, upload_id: "upload_0", size_bytes: size, sha256 },
-          ],
-        });
-        const files = body.getAll("file");
-        expect(files).toHaveLength(1);
-        const file = files[0];
-        if (!(file instanceof File)) throw Error("Missing file part");
-        expect(file.name).toBe("upload_0");
-        expect(file.size).toBe(size);
-        const received = createHash("sha256");
-        let largestChunk = 0;
-        for await (const chunk of file.stream()) {
-          largestChunk = Math.max(largestChunk, chunk.byteLength);
-          received.update(chunk);
-        }
-        expect(largestChunk).toBeLessThanOrEqual(mib);
-        expect(received.digest("hex")).toBe(sha256);
-        return result(body);
-      });
-      await executeMessageSend(
-        {
-          inbox_id: "room_example",
-          message_segments: [{ type: "document", "content-path": filename }],
-        },
-        { client: transport, cwd, stateRoot: cwd, operationId: "large-file" },
-      );
-    },
-  );
-  it("replays the multipart files and operation ID after an upgrade fence", async () => {
-    const cwd = await root();
-    await writeFile(path.join(cwd, "one.bin"), "first");
-    await writeFile(path.join(cwd, "two.md"), "second");
-    const attempts: unknown[] = [];
-    const transport = createTeamHubClient(
-      { url: "https://example.test", token: "fixture", identityKey: "test" },
-      {
-        sleep: async () => undefined,
-        fetch: async (url, options) => {
-          const request = new Request(url, options);
-          const body = await request.formData();
-          attempts.push({
-            operationId: request.headers.get("x-teamhub-operation-id"),
-            files: await Promise.all(
-              body
-                .getAll("file")
-                .map(async (file) =>
-                  typeof file === "string"
-                    ? file
-                    : [file.name, await file.text()],
-                ),
-            ),
-          });
-          return attempts.length === 1
-            ? Response.json(
-                { error: { code: "service_upgrading" } },
-                { status: 503 },
-              )
-            : result(body);
-        },
-      },
-    );
-    await executeMessageSend(
-      {
-        inbox_id: "room_example",
-        message_segments: [
-          { type: "document", "content-path": "one.bin" },
-          { type: "document", "content-path": "two.md", mode: "file" },
-        ],
-      },
-      { client: transport, cwd, stateRoot: cwd, operationId: "retry-files" },
-    );
-    const expected = {
-      operationId: "retry-files",
-      files: [
-        ["upload_0", "first"],
-        ["upload_1", "second"],
-      ],
-    };
-    expect(attempts).toEqual([expected, expected]);
-  });
-  it("rejects a single original over 1 GiB before sending", async () => {
-    const cwd = await root();
-    const source = path.join(cwd, "over.bin");
-    await writeFile(source, "");
-    await truncate(source, 1024 ** 3 + 1);
-    const fetcher = vi.fn<typeof result>();
-    const transport = client(async (body) => fetcher(body));
-    await expect(
-      executeMessageSend(
-        {
-          inbox_id: "room_example",
-          message_segments: [{ type: "document", "content-path": "over.bin" }],
-        },
-        { client: transport, cwd, stateRoot: cwd, operationId: "oversize" },
-      ),
-    ).rejects.toThrow(/limit/iu);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
-  it("still bounds native documents, tree files and fragments before sending", async () => {
-    const cwd = await root();
-    await mkdir(path.join(cwd, "site"));
-    const source = path.join(cwd, "site", "large.md");
-    await writeFile(source, "large");
-    await truncate(source, 50 * 1024 * 1024 + 1);
-    const fetcher = vi.fn<typeof result>();
-    const transport = client(async (body) => fetcher(body));
-    for (const segment of [
-      { type: "document", "content-path": "site/large.md", mode: "document" },
-      { type: "document", "content-path": "site", mode: "tree" },
-      { type: "fragment", "content-path": "site/large.md", title: "Large" },
-    ])
-      await expect(
-        executeMessageSend(
-          { inbox_id: "room_example", message_segments: [segment] },
-          { client: transport, cwd, stateRoot: cwd, operationId: "bounded" },
-        ),
-      ).rejects.toThrow(/limit/iu);
-    expect(fetcher).not.toHaveBeenCalled();
-  });
   it("retains the operation ID when a successful message response is unreadable", async () => {
     const cwd = await root();
     const fetcher = vi
@@ -349,7 +211,7 @@ describe("atomic message resource execution", () => {
     await symlink(shared, path.join(cwd, "playground"), "junction");
     const payloads: string[] = [];
     const transport = client(async (body) => {
-      payloads.push(await new Response(body.get("file")).text());
+      payloads.push(await (body.get("file") as File).text());
       return result(body);
     });
     const context = {
@@ -405,7 +267,7 @@ describe("atomic message resource execution", () => {
     const invocations: string[] = [];
     const transport = client(async (body) => {
       calls++;
-      payloads.push(await new Response(body.get("file")).text());
+      payloads.push(await (body.get("file") as File).text());
       invocations.push(
         JSON.parse(displayText(body.get("metadata"))).invocation_id,
       );

@@ -4,10 +4,7 @@ import type { NavigateFunction } from "react-router";
 
 import { documentFileName } from "@/features/library/document-display-name";
 import { documentAfterRemoval } from "@/features/library/document-tree-order";
-import {
-  downloadLatestFile,
-  triggerArtifactDownload,
-} from "@/features/rooms/files/artifact-preview-loader";
+import { triggerArtifactDownload } from "@/features/rooms/files/artifact-preview-loader";
 import { teamHubData, teamHubDone } from "@/features/teamhub/teamhub-api";
 import type { TeamHubClient } from "@/features/teamhub/teamhub-client";
 import type {
@@ -96,8 +93,8 @@ export function useUnifiedDocumentActions({
         /[\\/:*?"<>|]/g,
         "-",
       );
-      const source = await downloadLatestFile(client, document.id);
-      triggerArtifactDownload(source, filename);
+      const content = await client.downloadLatestDocument(document.id);
+      triggerArtifactDownload(content.blob, filename);
     } catch (exportDocumentError) {
       setExportError(
         exportDocumentError instanceof Error

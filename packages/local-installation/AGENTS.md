@@ -886,10 +886,3 @@ start.
   services run (returns `Services are already running.` with unchanged
   process IDs); and `--resume --source-repo` on another checkout (full
   `harness plan`/`apply`, migrations only after runtime preparation).
-
-FreeHand descriptors come from the daemon probe, including when a managed
-copy exists. Installation and login use runtime-setup with the same harness
-root; only that owner decides whether an older kit needs the official
-installer fallback. A missing compatible daemon fails explicitly rather than
-falling through to localmodels FreeHand plan/status commands. Windows returns
-an incompatible observation and refuses mutations before spawning helpers.

@@ -118,7 +118,7 @@ RUN --mount=type=cache,id=computer-go-modules,target=/root/go/pkg/mod \
     exit 1
 COPY apps/computer/local-daemon/internal/platform ./apps/computer/local-daemon/internal/platform
 COPY apps/computer/local-daemon/cmd/linger-pi-launcher ./apps/computer/local-daemon/cmd/linger-pi-launcher
-COPY scripts/local-computer-node-distributions.mjs scripts/managed-tools-runtime-files.mjs scripts/prepare-local-computer-release.mjs scripts/publish-windows-installers.mjs ./scripts/
+COPY scripts/local-computer-node-distributions.mjs scripts/managed-tools-runtime-files.mjs scripts/prepare-local-computer-release.mjs scripts/ccdt-distribution.mjs scripts/publish-windows-installers.mjs ./scripts/
 COPY apps/computer/scripts/bundle-computer-tools.mjs ./apps/computer/scripts/
 COPY apps/computer/tools ./apps/computer/tools
 COPY apps/computer/assets ./apps/computer/assets
@@ -150,10 +150,14 @@ COPY packages/document-files ./packages/document-files
 COPY packages/service-kit ./packages/service-kit
 COPY apps/teamhub-cli ./apps/teamhub-cli
 COPY apps/computer ./apps/computer
-COPY scripts/local-computer-node-distributions.mjs scripts/managed-tools-*.mjs scripts/prepare-local-computer-release.mjs scripts/install-linger-computer.sh scripts/uninstall-linger-computer.sh scripts/publish-windows-installers.mjs scripts/local-computer-windows-installer.mjs scripts/local-computer-windows-bootstrap.ps1 scripts/install-linger-computer.ps1 scripts/uninstall-linger-computer.ps1 ./scripts/
+COPY scripts/local-computer-node-distributions.mjs scripts/managed-tools-*.mjs scripts/prepare-local-computer-release.mjs scripts/ccdt-distribution.mjs scripts/install-linger-computer.sh scripts/uninstall-linger-computer.sh scripts/publish-windows-installers.mjs scripts/local-computer-windows-installer.mjs scripts/local-computer-windows-bootstrap.ps1 scripts/install-linger-computer.ps1 scripts/uninstall-linger-computer.ps1 ./scripts/
 COPY --from=computer-deps /out/files /deps/files
+# The Windows and macOS app archives carry the pinned ccdt package
+# (apps/computer/ccdt/ccdt.json), downloaded once into the cache.
 RUN --mount=type=cache,id=computer-go-modules,target=/root/go/pkg/mod \
     --mount=type=cache,id=computer-go-build,target=/root/.cache/go-build \
+    --mount=type=cache,id=computer-ccdt-downloads,target=/root/.cache/ccdt-distributions \
+    LINGER_CCDT_DISTRIBUTION_CACHE=/root/.cache/ccdt-distributions \
     COMPUTER_RELEASE_TARGETS="$COMPUTER_RELEASE_TARGETS" \
     node scripts/prepare-local-computer-release.mjs --part app --deps /deps --output /out
 

@@ -13,7 +13,7 @@ const seed = {
 describe("readAgentServiceConfig", () => {
   it("defaults the log directory under the Agent home unless it is set", () => {
     expect(readAgentServiceConfig(seed).logDirectory).toBe(
-      path.resolve("/var/lib/agent-home", "agent-manager", "logs"),
+      path.join("/var/lib/agent-home", "agent-manager", "logs"),
     );
     expect(
       readAgentServiceConfig({ ...seed, AGENT_LOG_DIRECTORY: " /logs " })

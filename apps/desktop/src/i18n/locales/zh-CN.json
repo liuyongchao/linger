@@ -396,9 +396,7 @@
     "profileAvatarTypeUnsupported": "请选择 JPEG、PNG 或 WebP 图片。",
     "profileAvatarTooLarge": "请选择 5 MB 以内的图片。",
     "profileAvatarUnreadable": "无法读取该图片。",
-    "profileAvatarTooDetailed": "图片压缩后仍过大，请换一张较小的图片。",
-    "rtUnsupportedWindows": "暂不支持 Windows",
-    "signInLeadFreeHand": "为 Linger 连接独立的 FreeHand 账号，不会更改独立 FreeHand 的设置。"
+    "profileAvatarTooDetailed": "图片压缩后仍过大，请换一张较小的图片。"
   },
   "status": {
     "notConnected": "未连接",

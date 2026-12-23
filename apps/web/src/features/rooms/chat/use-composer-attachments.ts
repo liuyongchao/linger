@@ -23,7 +23,6 @@ import {
 } from "@/features/rooms/files/local-message-images";
 
 const maximumAttachmentCount = 5;
-const maximumAttachmentBytes = 1024 ** 3;
 
 export interface ComposerAttachmentsInput {
   attachmentDraftKey?: string;
@@ -288,18 +287,6 @@ function validateMessageAttachments(files: File[]) {
     return {
       error: translate(composerMessages.attachmentLimit, {
         limit: maximumAttachmentCount,
-      }),
-      files: [],
-    };
-  }
-
-  const oversized = files.find((file) => file.size > maximumAttachmentBytes);
-  if (oversized) {
-    // Rounded GB values obscure the difference at the one-byte boundary.
-    return {
-      error: translate(composerMessages.attachmentTooLarge, {
-        limit: `1 GiB (${maximumAttachmentBytes.toLocaleString()} B)`,
-        size: `${oversized.size.toLocaleString()} B`,
       }),
       files: [],
     };

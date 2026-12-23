@@ -75,6 +75,9 @@
           "$ref": "#/$defs/CapabilityRuntimeSetup"
         },
         {
+          "$ref": "#/$defs/CapabilityCcdt"
+        },
+        {
           "$ref": "#/$defs/OperationPrepare"
         },
         {
@@ -116,9 +119,6 @@
         },
         {
           "$ref": "#/$defs/RunnerHeartbeat"
-        },
-        {
-          "$ref": "#/$defs/RunnerActiveOperations"
         },
         {
           "$ref": "#/$defs/RunnerRuntimeDiagnostics"
@@ -235,7 +235,13 @@
           "$ref": "#/$defs/CapabilityRuntimeSetupSucceeded"
         },
         {
+          "$ref": "#/$defs/CapabilityCcdtSucceeded"
+        },
+        {
           "$ref": "#/$defs/CapabilityRuntimeSetupFailed"
+        },
+        {
+          "$ref": "#/$defs/CapabilityCcdtFailed"
         },
         {
           "$ref": "#/$defs/OperationPrepared"
@@ -335,7 +341,6 @@
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
-        "freehand_runtime",
         "activity_progress"
       ]
     },
@@ -367,7 +372,7 @@
       "required": ["type", "status", "protocol", "checked_at", "models"],
       "properties": {
         "type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "status": {
           "enum": [
@@ -485,7 +490,7 @@
     },
     "RuntimeDiagnostics": {
       "type": "array",
-      "minItems": 0,
+      "minItems": 1,
       "maxItems": 5,
       "items": {
         "$ref": "#/$defs/RuntimeDiagnostic"
@@ -596,7 +601,7 @@
           "$ref": "#/$defs/Id"
         },
         "provider_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "status": {
           "enum": ["online", "offline", "unavailable"]
@@ -976,7 +981,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "kind": {
           "const": "run.start"
@@ -2028,7 +2033,7 @@
         },
         "runtime": {
           "description": "Active runtime for the model source; \"antigravity\" is sent only after a runner.welcome whose service_features names antigravity_model_source.",
-          "enum": ["claude", "codex", "pi", "antigravity", "freehand"]
+          "enum": ["claude", "codex", "pi", "antigravity"]
         },
         "runtime_model": {
           "description": "After apply, the model the Computer's Agents run: the target model when the active Runtime offers it, else that Runtime's default.",
@@ -2141,7 +2146,7 @@
               "enum": ["local", "subscription", "byok"]
             },
             "runtime": {
-              "enum": ["claude", "codex", "pi", "antigravity", "freehand"]
+              "enum": ["claude", "codex", "pi", "antigravity"]
             },
             "local_model_id": {
               "$ref": "#/$defs/LocalModelId"
@@ -2350,7 +2355,7 @@
       "required": ["runtime", "phase"],
       "properties": {
         "runtime": {
-          "enum": ["codex", "claude", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "antigravity"]
         },
         "phase": {
           "enum": [
@@ -2403,7 +2408,7 @@
               "const": "runtime_setup"
             },
             "runtime": {
-              "enum": ["codex", "claude", "antigravity", "freehand"]
+              "enum": ["codex", "claude", "antigravity"]
             },
             "action": {
               "enum": [
@@ -2452,7 +2457,7 @@
               "const": "runtime_setup"
             },
             "runtime": {
-              "enum": ["codex", "claude", "antigravity", "freehand"]
+              "enum": ["codex", "claude", "antigravity"]
             },
             "action": {
               "enum": [
@@ -2492,7 +2497,7 @@
               "const": "runtime_setup"
             },
             "runtime": {
-              "enum": ["codex", "claude", "antigravity", "freehand"]
+              "enum": ["codex", "claude", "antigravity"]
             },
             "action": {
               "enum": [
@@ -2510,6 +2515,92 @@
             "outcome": {
               "const": "failed"
             }
+          }
+        }
+      ]
+    },
+    "CcdtConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server_url", "fingerprint", "token", "revision"],
+      "description": "A CC Desk Tunnel server the owner signed in to from Settings. The token travels only between the Agent Service and the owner's Computers.",
+      "properties": {
+        "server_url": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 512,
+          "pattern": "^wss://"
+        },
+        "fingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "token": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "revision": { "$ref": "#/$defs/PositiveInteger" }
+      }
+    },
+    "CcdtStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "checked_at", "models"],
+      "properties": {
+        "state": { "enum": ["ready", "failed", "cleared"] },
+        "checked_at": { "$ref": "#/$defs/Timestamp" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "models": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/RuntimeModel" }
+        },
+        "error": { "$ref": "#/$defs/AgentRunnerError" }
+      }
+    },
+    "CapabilityCcdt": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "allOf": [
+        { "$ref": "#/$defs/LocalSkillCommandIdentity" },
+        {
+          "type": "object",
+          "required": ["type", "kind", "action"],
+          "properties": {
+            "type": { "const": "execute" },
+            "kind": { "const": "ccdt" },
+            "action": { "enum": ["configure", "test", "clear"] },
+            "connection": { "$ref": "#/$defs/CcdtConnection" }
+          }
+        }
+      ]
+    },
+    "CapabilityCcdtSucceeded": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "allOf": [
+        { "$ref": "#/$defs/LocalSkillCommandIdentity" },
+        {
+          "type": "object",
+          "required": ["type", "kind", "action", "status", "outcome"],
+          "properties": {
+            "type": { "const": "executed" },
+            "kind": { "const": "ccdt" },
+            "action": { "enum": ["configure", "test", "clear"] },
+            "status": { "$ref": "#/$defs/CcdtStatus" },
+            "outcome": { "const": "succeeded" }
+          }
+        }
+      ]
+    },
+    "CapabilityCcdtFailed": {
+      "type": "object",
+      "unevaluatedProperties": false,
+      "allOf": [
+        { "$ref": "#/$defs/LocalSkillCommandIdentity" },
+        {
+          "type": "object",
+          "required": ["type", "kind", "action", "error", "outcome"],
+          "properties": {
+            "type": { "const": "executed" },
+            "kind": { "const": "ccdt" },
+            "action": { "enum": ["configure", "test", "clear"] },
+            "error": { "$ref": "#/$defs/AgentRunnerError" },
+            "outcome": { "const": "failed" }
           }
         }
       ]
@@ -6072,7 +6163,7 @@
           "minItems": 0,
           "uniqueItems": true,
           "items": {
-            "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+            "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
           }
         },
         "runtime_diagnostics": {
@@ -6175,28 +6266,6 @@
         }
       }
     },
-    "RunnerActiveOperations": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "The exact FreeHand operation inventory omitted from runner.hello, sent once after a welcome advertising freehand_runtime and before retained operation events.",
-      "required": [
-        "type",
-        "protocol_version",
-        "runner_id",
-        "connection_epoch",
-        "active_operations"
-      ],
-      "properties": {
-        "type": { "const": "runner.active_operations" },
-        "protocol_version": { "$ref": "#/$defs/ProtocolVersion" },
-        "runner_id": { "$ref": "#/$defs/Id" },
-        "connection_epoch": { "$ref": "#/$defs/PositiveInteger" },
-        "active_operations": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/ActiveOperation" }
-        }
-      }
-    },
     "RunnerHeartbeat": {
       "type": "object",
       "additionalProperties": false,
@@ -6260,9 +6329,7 @@
           "$ref": "#/$defs/PositiveInteger"
         },
         "runtime_diagnostics": {
-          "$ref": "#/$defs/RuntimeDiagnostics",
-          "type": "array",
-          "minItems": 1
+          "$ref": "#/$defs/RuntimeDiagnostics"
         },
         "windows_git_bash": {
           "description": "Whether this Windows Computer has a usable non-WSL Git Bash runtime for dual-shell Pi runs. Sent only when runner.welcome service_features advertises windows_git_bash.",
@@ -6404,7 +6471,7 @@
       "required": ["type"],
       "properties": {
         "type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "model": {
           "type": "string",
@@ -7010,7 +7077,7 @@
       "required": ["provider_type", "session_id"],
       "properties": {
         "provider_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "session_id": {
           "type": "string",
@@ -7147,7 +7214,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "host_access": {
           "const": "trusted"
@@ -7283,7 +7350,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         }
       }
     },
@@ -7609,7 +7676,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "execution_context_key": {
           "$ref": "#/$defs/ExecutionContextKey"
@@ -7694,7 +7761,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "execution_context_key": {
           "$ref": "#/$defs/ExecutionContextKey"
@@ -7759,7 +7826,7 @@
           "$ref": "#/$defs/Id"
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "model": {
           "description": "Explicit provider model to run on this Runtime. Omitted leaves selection to the Runtime's own default; sent only to a Computer release that decodes it.",
@@ -8942,7 +9009,7 @@
           ]
         },
         "runtime_type": {
-          "enum": ["codex", "claude", "pi", "antigravity", "freehand"]
+          "enum": ["codex", "claude", "pi", "antigravity", "ccdt"]
         },
         "runtime_version": {
           "type": "string",

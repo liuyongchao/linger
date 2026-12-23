@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/ccdtlink"
 	"log/slog"
 	"maps"
 	"os"
@@ -76,9 +77,6 @@ func main() {
 	}
 	if len(os.Args) == 3 && os.Args[1] == "stop-hook" {
 		os.Exit(permission.CodexRunStopHook(os.Stdin, os.Stdout, os.Stderr, os.Args[2]))
-	}
-	if len(os.Args) == 3 && os.Args[1] == "freehand-hook" {
-		os.Exit(native.FreeHandRunHook(os.Stdin, os.Stderr, os.Args[2]))
 	}
 	// Antigravity runs this for managed PreInvocation, PreToolUse, and Stop hooks.
 	if len(os.Args) == 3 && os.Args[1] == "antigravity-hook" {
@@ -225,6 +223,14 @@ func run(args []string) (resultErr error) {
 	currentProviderEnvironment := func() map[string]string {
 		return agentRuntimeEnvironment(baseProviderEnvironment, localModelsStateDir)
 	}
+	// The bundled ccdt signs in to its own configuration directory under
+	// the Computer's state, apart from the person's own ccdt.
+	ccdtManager, ccdtErr := ccdtlink.Open(computer.StateDirectory, native.ProbeCCDT)
+	if ccdtErr != nil {
+		slog.Warn("ccdt.state_unavailable", "error", ccdtErr)
+		ccdtManager = nil
+	}
+	ccdtlink.SetDefault(ccdtManager)
 	// Coalesce changes to Pi's model list into a full Runtime discovery.
 	runtimeRefresh := make(chan struct{}, 1)
 	requestRuntimeRefresh := func() {
@@ -316,16 +322,15 @@ func run(args []string) (resultErr error) {
 			pinnedVersions = activeTool.PinnedRuntimeVersions()
 		}
 		return provider.DiscoveryOptions{
-			ConfiguredPaths:     configuredPaths,
-			ManagedPaths:        managedPaths,
-			BundledPaths:        bundledPaths,
-			PinnedVersions:      pinnedVersions,
-			FreeHandAccountHome: localworkspace.FreeHandAccountHome(localmodels.HarnessRoot(localModelsStateDir)),
-			Runtimes:            computer.EnabledRuntimes,
-			PreferredRuntime:    computer.PreferredRuntime,
-			RuntimeHomeRoot:     filepath.Join(computer.StateDirectory, "runtime-homes"),
-			TempBase:            operationTempBase,
-			Environment:         currentProviderEnvironment(),
+			ConfiguredPaths:  configuredPaths,
+			ManagedPaths:     managedPaths,
+			BundledPaths:     bundledPaths,
+			PinnedVersions:   pinnedVersions,
+			Runtimes:         computer.EnabledRuntimes,
+			PreferredRuntime: computer.PreferredRuntime,
+			RuntimeHomeRoot:  filepath.Join(computer.StateDirectory, "runtime-homes"),
+			TempBase:         operationTempBase,
+			Environment:      currentProviderEnvironment(),
 		}
 	}
 	shapeDiscovered := func(result provider.DiscoveryResult) provider.DiscoveryResult {
@@ -691,7 +696,6 @@ func run(args []string) (resultErr error) {
 		Executor: provider.Executor{
 			TempBase: operationTempBase, RuntimeHomeRoot: filepath.Join(computer.StateDirectory, "runtime-homes"),
 			CodexModelSessionHome: codexModelSessions.Home(),
-			FreeHandAccountHome:   localworkspace.FreeHandAccountHome(localmodels.HarnessRoot(localModelsStateDir)),
 			PiMCPExtension:        piExtension,
 			WindowsGitBashPath:    resolvedGitBashPath,
 			WindowsGitBashEnabled: windowsGitBashEnabled,
@@ -716,7 +720,16 @@ func run(args []string) (resultErr error) {
 		LocalTts:                 localTts,
 		ModelSource:              modelSource,
 		RuntimeSetup:             runtimeSetup,
-		WarmupRoomPrefix:         prefixWarmupRunner.WarmupRoomPrefix,
+		CCDT:                     ccdtManager,
+		CCDTEnvironment:          currentProviderEnvironment,
+		RefreshRuntimes: func(refreshCtx context.Context) {
+			if next, discoverErr := discover(refreshCtx, currentDiscoveryOptions()); discoverErr == nil {
+				if pubErr := applyDiscovered(refreshCtx, next); pubErr != nil {
+					slog.Warn("ccdt.runtime_publish_failed", "error", pubErr)
+				}
+			}
+		},
+		WarmupRoomPrefix: prefixWarmupRunner.WarmupRoomPrefix,
 		ProbeRoomWarmupCapabilities: func(probeCtx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
 			baseURL, apiKey, ok := localModels.PolyStrataWarmupEndpoint(model)
 			if !ok {

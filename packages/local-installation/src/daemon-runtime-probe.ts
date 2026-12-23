@@ -6,18 +6,8 @@ import { runProcess } from "./process.js";
 
 export { resolveDaemonExecutable };
 
-export type DaemonProbeRuntimeKind =
-  | "codex"
-  | "claude"
-  | "pi"
-  | "antigravity"
-  | "freehand";
-export type SetupRuntimeKind =
-  | "codex"
-  | "claude"
-  | "pi"
-  | "antigravity"
-  | "freehand";
+export type DaemonProbeRuntimeKind = "codex" | "claude" | "pi" | "antigravity";
+export type SetupRuntimeKind = "codex" | "claude" | "pi" | "antigravity";
 export type DaemonRuntimeStatus =
   | "ready"
   | "authentication_required"
@@ -37,7 +27,6 @@ export const RUNTIME_PREFERENCE_ORDER: readonly SetupRuntimeKind[] = [
   "claude",
   "codex",
   "antigravity",
-  "freehand",
 ];
 
 export interface DaemonRuntimeObservation {
@@ -69,7 +58,6 @@ const VALID_RUNTIME_TYPES = new Set<DaemonProbeRuntimeKind>([
   "claude",
   "pi",
   "antigravity",
-  "freehand",
 ]);
 
 const VALID_STATUSES = new Set<DaemonRuntimeStatus>([
@@ -178,7 +166,6 @@ export async function probeRuntimesWithDaemon(
     ["claude", "--claude-path"],
     ["pi", "--pi-path"],
     ["antigravity", "--antigravity-path"],
-    ["freehand", "--freehand-path"],
   ];
   for (const [kind, flag] of pathFlags) {
     const configured = options.configuredPaths?.[kind]?.trim();
@@ -198,21 +185,7 @@ export async function probeRuntimesWithDaemon(
       timeoutMs: options.timeoutMs ?? 45_000,
     });
     options.signal?.throwIfAborted();
-    if (result.code !== 0) {
-      const legacyRuntimes = options.runtimes?.filter(
-        (runtime) => runtime !== "freehand",
-      );
-      if (options.runtimes?.includes("freehand") && legacyRuntimes?.length) {
-        const configuredPaths = { ...options.configuredPaths };
-        delete configuredPaths.freehand;
-        return probeRuntimesWithDaemon({
-          ...options,
-          runtimes: legacyRuntimes,
-          configuredPaths,
-        });
-      }
-      return null;
-    }
+    if (result.code !== 0) return null;
     return parseDaemonProbeOutput(result.stdout);
   } catch (error) {
     options.signal?.throwIfAborted();

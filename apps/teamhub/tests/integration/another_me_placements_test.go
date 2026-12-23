@@ -1,12 +1,10 @@
 package integration_test
 
 import (
-	"errors"
 	"net/http"
 	"reflect"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/simplexai-labs/linger/contracts-go/teamhubinternal"
 )
 
@@ -69,27 +67,6 @@ VALUES($1,$2,'management-'||$1,$3,'Models','Work safely','gpt-5',coalesce(nullif
 		}
 		if !found {
 			t.Fatalf("unfiltered list misses %+v: %+v", item, all)
-		}
-	}
-}
-
-func TestLocalRuntimePlacementConstraintIncludesFreeHand(t *testing.T) {
-	allowParallelIntegrationTest(t)
-	env, _ := newAgentRegistrationEnv(t, &recordingAgentManagement{})
-	for _, runtime := range []string{"codex", "claude", "pi", "antigravity", "freehand", "invalid"} {
-		actorID := "actor_runtime_" + runtime
-		if _, err := env.pool.Exec(t.Context(), `INSERT INTO actors(id,tenant_id,kind,display_name,handle) VALUES($1,$2,'agent',$1,'@'||replace($1,'_','-'))`, actorID, acmeTenant); err != nil {
-			t.Fatal(err)
-		}
-		_, err := env.pool.Exec(t.Context(), `INSERT INTO agent_registrations(actor_id,tenant_id,agent_management_id,status,description,instructions,runtime_model,created_by_actor_id,visibility_scope,agent_type,computer_id,local_runtime_type,workspace_grant_id)
-VALUES($1,$2,'management-'||$1,'active','Runtime','Work safely','configured-default','actor_acme_alice','sponsor','general','computer_fixture',$3,'grant_files')`, actorID, acmeTenant, runtime)
-		if runtime == "invalid" {
-			var failure *pgconn.PgError
-			if !errors.As(err, &failure) || failure.Code != "23514" || failure.ConstraintName != "agent_registrations_placement_check" {
-				t.Fatalf("invalid runtime: %v", err)
-			}
-		} else if err != nil {
-			t.Fatalf("runtime %s: %v", runtime, err)
 		}
 	}
 }

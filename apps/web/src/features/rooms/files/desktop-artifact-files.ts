@@ -12,7 +12,6 @@ import { desktopPlatform, type DesktopPlatform } from "@/app/desktop-shell";
 import { useT } from "@/i18n/use-translation";
 
 import { filePreviewMessages as m } from "./file-preview.messages";
-import { needsBrowserDownload } from "./artifact-preview-loader";
 import {
   IDLE_FILE_DOWNLOAD_STATE,
   type FileDownloadState,
@@ -55,7 +54,6 @@ export interface DesktopDownloadArtifactFileRequest extends DesktopArtifactFileR
 }
 
 export interface DesktopArtifactFilesApi {
-  readonly supportsLargeDownloads?: boolean;
   openWithDefaultApp(
     request: DesktopArtifactFileRequest,
   ): Promise<DesktopArtifactFileActionResult>;
@@ -198,14 +196,12 @@ export function useDesktopArtifactFileActions({
   documentId,
   filename,
   mediaType,
-  sizeBytes,
   versionId,
 }: {
   disabled?: boolean;
   documentId?: string;
   filename: string;
   mediaType?: string;
-  sizeBytes?: number;
   versionId?: string;
 }): DesktopArtifactFileActions | undefined {
   const t = useT();
@@ -677,12 +673,7 @@ export function useDesktopArtifactFileActions({
     [targetKey],
   );
 
-  if (
-    !api ||
-    !documentId ||
-    disabled ||
-    (!api.supportsLargeDownloads && needsBrowserDownload(sizeBytes))
-  ) {
+  if (!api || !documentId || disabled) {
     return undefined;
   }
 

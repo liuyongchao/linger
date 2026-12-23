@@ -421,11 +421,15 @@ func everydayBrowserExecutable(b agentBrowser, command string) string {
 	return filepath.Join("/Applications", b.App, strings.TrimPrefix(suffix, "/"))
 }
 
-// launchEverydayBrowserOpts opens a URL in a dedicated window of the user's everyday
+// launchEverydayBrowser opens url in a dedicated window of the user's everyday
 // Chromium (Chrome, Edge) or Firefox browser, reusing an existing Computer-owned
 // window on the same origin when available. When the browser is not running,
 // Chromium starts with --disable-backgrounding-occluded-windows; when already
 // running without that flag, Linger reuses it and marks occlusion_sensitive.
+func (c *cuaSession) launchEverydayBrowser(ctx context.Context, b agentBrowser, urls []string) (json.RawMessage, error) {
+	return c.launchEverydayBrowserOpts(ctx, b, urls, false)
+}
+
 func (c *cuaSession) launchEverydayBrowserOpts(ctx context.Context, b agentBrowser, urls []string, reopen bool) (json.RawMessage, error) {
 	if len(urls) != 1 {
 		return nil, fmt.Errorf("launch_app opens one site at a time in the user's %s; call it once for each site: %w", b.Name, errNotSent)

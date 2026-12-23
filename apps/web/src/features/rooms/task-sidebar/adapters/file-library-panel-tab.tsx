@@ -13,7 +13,6 @@ import { dateTimeFormat } from "@/lib/date-format";
 import { ActionMenu } from "@/components/ui/action-menu";
 import { Icon } from "@/components/ui/icon";
 import { documentDetailPath } from "@/features/rooms/files/document-detail-routes";
-import { downloadLatestFile } from "@/features/rooms/files/artifact-preview-loader";
 import {
   FileDownloadActionButton,
   FileDownloadProgressBar,
@@ -166,7 +165,13 @@ function FileLibraryRow({
   const filename = documentFileName(document);
   const download = useFileDownload({
     download: document.capabilities.export
-      ? (options) => downloadLatestFile(client, document.id, options)
+      ? async ({ onProgress, signal }) =>
+          (
+            await client.downloadLatestDocument(document.id, {
+              onProgress,
+              signal,
+            })
+          ).blob
       : undefined,
     filename,
     resetKey: document.id,

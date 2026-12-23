@@ -22,6 +22,8 @@ import {
   type LocalReasoningEffort,
   type LocalRuntimeModelDefinition,
   type LocalRuntimeSetupCommand,
+  type LocalCcdtCommand,
+  type LocalCcdtStatus,
   type LocalRuntimeSetupStatus,
   type LocalRuntimeType,
   type LocalSkillScanCommand,
@@ -406,7 +408,7 @@ export class RunnerGateway
 
   canReadDetachedHistory(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     return this.#debug.canReadDetachedHistory(computerId, runtimeType);
   }
@@ -489,6 +491,10 @@ export class RunnerGateway
     command: LocalRuntimeSetupCommand,
   ): Promise<LocalRuntimeSetupStatus> {
     return this.#capabilities.runtimeSetup(command);
+  }
+
+  async ccdt(command: LocalCcdtCommand): Promise<LocalCcdtStatus> {
+    return this.#capabilities.ccdt(command);
   }
 
   async runLocalComputerMutation<T>(
@@ -587,7 +593,7 @@ export class RunnerGateway
 
   supportsSessionCompaction(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     return this.#connections.supportsSessionCompaction(computerId, runtimeType);
   }
@@ -626,7 +632,7 @@ export class RunnerGateway
 
   supportsModelInvoke(
     computerId: string,
-    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "freehand",
+    runtimeType: "codex" | "claude" | "pi" | "antigravity" | "ccdt",
   ): boolean {
     return this.#connections.supportsModelInvoke(computerId, runtimeType);
   }

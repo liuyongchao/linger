@@ -245,9 +245,6 @@ func (m *Manager) runFallbackInstall(
 		}
 		return runAntigravityUpdater(ctx, updateExecutable, env)
 	}
-	if runtimeKind == "freehand" {
-		return m.installFreeHand(ctx, env)
-	}
 	return runOfficialInstaller(ctx, runtimeKind, env)
 }
 

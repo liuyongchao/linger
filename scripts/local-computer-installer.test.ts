@@ -349,6 +349,52 @@ describe.concurrent("linger-computer installer", { timeout: 30_000 }, () => {
     ).toEqual(["linger-computer", "linger-computer-local-3000"]);
   }, 30_000);
 
+  const artifactWithFile = async (file: string) => {
+    const fixture = await installerFixture("1.2.3");
+    fixture.artifact = await writeArtifact(fixture.root, "1.2.3", {
+      mutate: async (staged) => {
+        await mkdir(path.dirname(path.join(staged, file)), {
+          recursive: true,
+        });
+        await writeFile(path.join(staged, file), "{}\n");
+      },
+    });
+    return fixture;
+  };
+
+  it("installs the dependencies ccdt carries", async ({ expect }) => {
+    const fixture = await artifactWithFile(
+      "ccdt/node_modules/ssh2/package.json",
+    );
+
+    await runInstaller(fixture);
+
+    await expect(
+      stat(
+        path.join(
+          fixture.installRoot,
+          await activeBundleName(fixture.installRoot),
+          "ccdt/node_modules/ssh2/package.json",
+        ),
+      ),
+    ).resolves.toBeDefined();
+  });
+
+  it.for([
+    "node_modules/extra/package.json",
+    "cli/node_modules/extra/package.json",
+    "ccdt/lib/node_modules/extra/package.json",
+    "ccdt/node_modules/ssh2/node_modules/extra/package.json",
+  ])("refuses an artifact that bundles %s", async (file, { expect }) => {
+    const fixture = await artifactWithFile(file);
+
+    await expect(runInstaller(fixture)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Artifact contains forbidden bundled content.",
+      ),
+    });
+  });
+
   it("installs when started from a directory that no longer exists", async ({
     expect,
   }) => {
@@ -648,6 +694,41 @@ linger-computer login`,
     await expect(
       execFileAsync(fixture.launcher, ["version"], { env: environment }),
     ).resolves.toMatchObject({ stdout: "linger-computer 1.2.3\n" });
+  });
+
+  it("starts the daemon at macOS login and removes that on uninstall", async ({
+    expect,
+  }) => {
+    const fixture = await installerFixture("1.2.3");
+    await mkdir(path.join(fixture.home, "Library"), { recursive: true });
+    const loginItem = path.join(
+      fixture.home,
+      "Library/LaunchAgents/com.linger.computer.local-3000.plist",
+    );
+
+    await runInstaller(fixture);
+
+    const plist = await readFile(loginItem, "utf8");
+    expect(plist).toContain("<string>com.linger.computer.local-3000</string>");
+    expect(plist).toContain(
+      `<array>\n    <string>${fixture.launcher}</string>\n    <string>daemon</string>\n    <string>start</string>\n  </array>`,
+    );
+    expect(plist).toContain("<key>RunAtLoad</key>\n  <true/>");
+    expect(plist).not.toContain("KeepAlive");
+
+    await execFileAsync("bash", [uninstaller], { env: fixture.environment });
+
+    await expect(stat(loginItem)).rejects.toThrow();
+  });
+
+  it("writes no login item on hosts without a Library folder", async ({
+    expect,
+  }) => {
+    const fixture = await installerFixture("1.2.3");
+
+    await runInstaller(fixture);
+
+    await expect(stat(path.join(fixture.home, "Library"))).rejects.toThrow();
   });
 
   it("does not reinstall an already current artifact", async ({ expect }) => {
@@ -1372,6 +1453,26 @@ esac
       }),
     ).resolves.toMatchObject({ stdout: "linger-computer 1.2.3\n" });
     await expect(readFile(runningMarker, "utf8")).resolves.toBe("1");
+  }, 30_000);
+
+  it("leaves no login item when the first install fails its smoke test", async ({
+    expect,
+  }) => {
+    const fixture = await installerFixture("1.2.3");
+    await mkdir(path.join(fixture.home, "Library"), { recursive: true });
+    const broken = await writeArtifact(fixture.root, "1.2.4", {
+      failAfterInstall: true,
+    });
+
+    await expect(
+      runInstaller({ ...fixture, artifact: broken }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("Installed CLI failed its smoke test"),
+    });
+
+    await expect(
+      stat(path.join(fixture.home, "Library/LaunchAgents")),
+    ).rejects.toThrow();
   }, 30_000);
 
   it("restores install metadata when an upgrade fails between metadata writes", async ({

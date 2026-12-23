@@ -324,6 +324,24 @@ paths:
           $ref: '../components/common.yaml#/components/responses/BadRequest'
         '401':
           $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+  /v0/account/generation-language:
+    put:
+      tags: [Authentication]
+      operationId: setAccountGenerationLanguage
+      summary: Set the signed-in Account's language for future Personal Profile and Wiki generation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/personal-profile.yaml#/components/schemas/GenerationLanguageRequest'
+      responses:
+        '204':
+          description: The choice was saved or an existing choice was retained.
+        '400':
+          $ref: '../components/common.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
   /v0/account/password:
     post:
       tags: [Authentication]
@@ -1637,6 +1655,113 @@ paths:
           $ref: '../components/common.yaml#/components/responses/BadGateway'
         '503':
           $ref: '../components/common.yaml#/components/responses/ServiceUnavailable'
+  /v0/tenants/{tenantId}/ccdt-connection:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    get:
+      tags: [Local Computers]
+      operationId: getCcdtConnection
+      summary: Read the saved CC Desk Tunnel service and the CCDT connection of each owned Computer.
+      responses:
+        '200':
+          description: CCDT connection view.
+          content:
+            application/json:
+              schema:
+                $ref: '../components/ccdt.yaml#/components/schemas/CcdtConnectionView'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '404':
+          $ref: '../components/common.yaml#/components/responses/NotFound'
+    put:
+      tags: [Local Computers]
+      operationId: saveCcdtConnection
+      summary: Save the CC Desk Tunnel service and sign every online owned Computer in to it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/ccdt.yaml#/components/schemas/CcdtConnectionInput'
+      responses:
+        '200':
+          description: CCDT connection view after signing the Computers in.
+          content:
+            application/json:
+              schema:
+                $ref: '../components/ccdt.yaml#/components/schemas/CcdtConnectionView'
+        '400':
+          $ref: '../components/common.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '404':
+          $ref: '../components/common.yaml#/components/responses/NotFound'
+        '503':
+          $ref: '../components/common.yaml#/components/responses/ServiceUnavailable'
+    delete:
+      tags: [Local Computers]
+      operationId: deleteCcdtConnection
+      summary: Forget the CC Desk Tunnel service and sign every online owned Computer out of it.
+      responses:
+        '200':
+          description: CCDT connection view after signing the Computers out.
+          content:
+            application/json:
+              schema:
+                $ref: '../components/ccdt.yaml#/components/schemas/CcdtConnectionView'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '404':
+          $ref: '../components/common.yaml#/components/responses/NotFound'
+  /v0/tenants/{tenantId}/ccdt-connection/test:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+    post:
+      tags: [Local Computers]
+      operationId: testCcdtConnection
+      summary: Check the CCDT connection of every online owned Computer again.
+      responses:
+        '200':
+          description: CCDT connection view after the check.
+          content:
+            application/json:
+              schema:
+                $ref: '../components/ccdt.yaml#/components/schemas/CcdtConnectionView'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '404':
+          $ref: '../components/common.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '../components/common.yaml#/components/responses/Conflict'
+  /v0/tenants/{tenantId}/ccdt-connection/computers/{computerId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/ComputerId'
+    put:
+      tags: [Local Computers]
+      operationId: setCcdtComputer
+      summary: Switch CCDT on or off for one owned Computer, signing it in or out.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/ccdt.yaml#/components/schemas/CcdtComputerSwitch'
+      responses:
+        '200':
+          description: The Computer's CCDT connection after the switch.
+          content:
+            application/json:
+              schema:
+                $ref: '../components/ccdt.yaml#/components/schemas/CcdtComputerStatus'
+        '400':
+          $ref: '../components/common.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '404':
+          $ref: '../components/common.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '../components/common.yaml#/components/responses/Conflict'
   /v0/tenants/{tenantId}/local-computers/{computerId}/runtime-setup:
     parameters:
       - $ref: '#/components/parameters/TenantId'
@@ -3540,6 +3665,7 @@ paths:
     get:
       tags: [Documents]
       operationId: listLibraryDocuments
+      description: Recent lists user-opened My pages and Shared with me Documents by last open, newest first. Metadata reads do not affect this order.
       summary: List Documents visible to the current Human using a permission-safe smart view.
       parameters:
         - name: view
@@ -3603,6 +3729,50 @@ paths:
             application/json:
               schema:
                 $ref: '../components/common.yaml#/components/schemas/ErrorResponse'
+  /v0/tenants/{tenantId}/me/library/documents/move:
+    parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema: { $ref: '../components/common.yaml#/components/schemas/Id' }
+    post:
+      tags: [Documents]
+      operationId: moveLibraryDocuments
+      summary: Move selected Documents within one personal or private shared tree atomically.
+      description: All Documents must still be in the expected source folder. Choose exactly one destination folder or move_to_root.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../components/room-documents.yaml#/components/schemas/LibraryDocumentMoveRequest' }
+      responses:
+        '204': { description: All selected Documents moved. }
+        '400': { $ref: '../components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../components/common.yaml#/components/responses/Unauthenticated' }
+        '404': { $ref: '../components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '../components/common.yaml#/components/responses/Conflict' }
+  /v0/tenants/{tenantId}/me/library/documents/trash:
+    parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema: { $ref: '../components/common.yaml#/components/schemas/Id' }
+    post:
+      tags: [Documents]
+      operationId: trashLibraryDocuments
+      summary: Trash all selected Documents across Rooms and shared locations atomically.
+      description: Requires delete permission on every Document and an unchanged source folder. A stale selection changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../components/room-documents.yaml#/components/schemas/LibraryDocumentSelection' }
+      responses:
+        '204': { description: All selected Documents trashed. }
+        '400': { $ref: '../components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../components/common.yaml#/components/responses/Unauthenticated' }
+        '404': { $ref: '../components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '../components/common.yaml#/components/responses/Conflict' }
   /v0/tenants/{tenantId}/me/document-tree:
     parameters:
       - name: tenantId
@@ -4858,6 +5028,11 @@ paths:
       tags: [Documents]
       operationId: openDocument
       summary: Read current authorized metadata and issue a native collaboration session in one operation.
+      parameters:
+        - name: background
+          in: query
+          description: Skip Recent for session renewals and panels whose explicit opens are recorded separately.
+          schema: { type: boolean, default: false }
       responses:
         '200':
           description: Current Document with an optional native session. Credentials must not be cached; each open creates a fresh session. Non-native and version-only Documents omit the credential.
@@ -4900,6 +5075,20 @@ paths:
           $ref: '../components/common.yaml#/components/responses/TooManyRequests'
         '503':
           $ref: '../components/common.yaml#/components/responses/ServiceUnavailable'
+  /v0/documents/{documentId}/recent-open:
+    parameters:
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [Documents]
+      operationId: recordDocumentRecentOpen
+      summary: Record a user opening a Library file in a panel without issuing a session.
+      responses:
+        '204':
+          description: Recorded if the Document is visible in My pages or Shared with me.
+        '401':
+          $ref: '../components/common.yaml#/components/responses/Unauthenticated'
+        '500':
+          $ref: '../components/common.yaml#/components/responses/InternalError'
   /v0/documents/{documentId}/read-session-credentials:
     parameters:
       - $ref: '#/components/parameters/DocumentId'
@@ -5684,16 +5873,6 @@ paths:
       tags: [Personal Profile]
       operationId: getPersonalProfile
       summary: Read the authenticated Human's current private Profile Revision.
-      parameters:
-        - name: lang
-          in: query
-          required: false
-          description: Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled.
-          schema:
-            type: string
-            minLength: 2
-            maxLength: 32
-            pattern: '^[A-Za-z0-9-]+$'
       responses:
         '200':
           description: Current Revision and bounded history.

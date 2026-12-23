@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { runPriorities, RunPriority } from "../../../src/model-tasks.js";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -1055,8 +1054,7 @@ describe("RunnerGateway", () => {
 
   it("reserves capacity atomically and cancels waiters", async () => {
     const gateway = createTestRunnerGateway({ createId: sequenceIds() });
-    await acceptNegotiatedConnection(
-      gateway,
+    await gateway.acceptConnection(
       authenticatedPrincipal(),
       hello([], 1),
       new RecordingPeer(),
@@ -1187,8 +1185,7 @@ describe("RunnerGateway", () => {
     for (const agentId of ["agent-reviewer", "agent-second", "agent-third"])
       placeAgent(gateway, defaultAgentPlacement({ agentId }));
     const peer = new RecordingPeer();
-    const connection = await acceptNegotiatedConnection(
-      gateway,
+    const connection = await gateway.acceptConnection(
       authenticatedPrincipal(),
       {
         ...hello([], 1),
@@ -1229,8 +1226,7 @@ describe("RunnerGateway", () => {
     for (const agentId of agentIds) {
       placeAgent(gateway, defaultAgentPlacement({ agentId }));
     }
-    const connection = await acceptNegotiatedConnection(
-      gateway,
+    const connection = await gateway.acceptConnection(
       authenticatedPrincipal(),
       {
         ...hello([], null),
@@ -3053,8 +3049,7 @@ describe("an input still in flight at the terminal", () => {
     }
     const recoveryPeer = new GatedPeer();
     placeAgent(gateway, defaultAgentPlacement());
-    const recovery = await acceptNegotiatedConnection(
-      gateway,
+    const recovery = await gateway.acceptConnection(
       authenticatedPrincipal(),
       hello([], 2),
       recoveryPeer,
@@ -4009,8 +4004,7 @@ describe("background model slots", () => {
           }),
         );
       void fresh.catch(() => undefined);
-      connection = await acceptNegotiatedConnection(
-        gateway,
+      connection = await gateway.acceptConnection(
         authenticatedPrincipal(),
         apiHello(),
         recoveryPeer,

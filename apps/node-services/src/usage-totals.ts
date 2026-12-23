@@ -12,14 +12,9 @@ export type UsageLocalRuntimeType =
   | "claude"
   | "pi"
   | "antigravity"
-  | "freehand";
+  | "ccdt";
 
-export type UsageProviderName =
-  | "openai"
-  | "anthropic"
-  | "antigravity"
-  | "pi"
-  | "unknown";
+export type UsageProviderName = "openai" | "anthropic" | "antigravity" | "pi";
 
 export interface UsageTotalsTokenCounts {
   readonly input: number;
@@ -55,13 +50,12 @@ export function usageProviderForRuntime(
     case "codex":
       return "openai";
     case "claude":
+    case "ccdt":
       return "anthropic";
     case "antigravity":
       return "antigravity";
     case "pi":
       return "pi";
-    case "freehand":
-      return "unknown";
   }
 }
 

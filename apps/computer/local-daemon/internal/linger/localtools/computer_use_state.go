@@ -73,7 +73,6 @@ func (m *Manager) recordComputerUseWindow(op *operation, pid int, bundleID, appN
 	windows[windowID] = existing
 }
 
-//nolint:unused // Exercised by darwin-only window share tests.
 func (m *Manager) removeComputerUseWindow(op *operation, windowID uint32) {
 	if m == nil || op == nil || windowID == 0 {
 		return

@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   closeSync,
@@ -8,19 +7,13 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
-  lstatSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import {
-  WINDOWS_PRIVATE_SCRIPT,
-  windowsPowerShellArguments,
-} from "@linger/service-kit/windows-private";
+import { join } from "node:path";
 import type { components } from "@linger/wire-contracts/node-services-internal/types";
-import { readWindowsPowerShellConfig } from "./config.js";
 import type { DocumentDurabilityFailureCode } from "./realtime-durability.js";
 import { documentLogger } from "./log.js";
 
@@ -42,26 +35,6 @@ interface FailureEvidence {
 const maxDirectoryBytes = 256 << 20;
 const EVIDENCE_EVENT = "document_durability_failure_evidence";
 
-function secureWindowsDirectory(directory: string): void {
-  const { executable, env } = readWindowsPowerShellConfig();
-  const result = spawnSync(
-    executable,
-    windowsPowerShellArguments(WINDOWS_PRIVATE_SCRIPT),
-    {
-      env,
-      input: JSON.stringify({
-        path: resolve(directory),
-        kind: "directory",
-        repair: true,
-      }),
-      windowsHide: true,
-      timeout: 5_000,
-    },
-  );
-  if (result.error || result.status !== 0)
-    throw new Error("Cannot secure evidence directory");
-}
-
 // Synchronous writes serialize eviction and capture with queue release. Evidence
 // is bounded by the existing per-Document unsaved backlog limit, not a new limit.
 export class DocumentFailureEvidenceStore {
@@ -75,8 +48,7 @@ export class DocumentFailureEvidenceStore {
     this.#runtimeInstanceId = input.runtimeInstanceId;
     try {
       mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
-      if (process.platform === "win32") secureWindowsDirectory(this.#directory);
-      else chmodSync(this.#directory, 0o700);
+      chmodSync(this.#directory, 0o700);
     } catch (error) {
       this.#initializationError = errorMessage(error);
       documentLogger().log(
@@ -104,24 +76,17 @@ export class DocumentFailureEvidenceStore {
     try {
       if (this.#initializationError !== undefined)
         throw new Error(this.#initializationError);
-      const windows = process.platform === "win32";
-      const directory = lstatSync(this.#directory);
-      if (!directory.isDirectory())
-        throw new Error("Invalid evidence directory");
-      if (windows) secureWindowsDirectory(this.#directory);
-      else if ((directory.mode & 0o077) !== 0)
-        throw new Error("Evidence directory is not private");
-      const timestamp = windows
-        ? evidence.failure_at.replaceAll(":", "-")
-        : evidence.failure_at;
-      const name = `${evidence.document_id}-${timestamp}.json`;
+      // Windows chmod does not enforce POSIX group/other bits, so mode is not
+      // an ACL privacy check there.
       if (
-        name.includes("/") ||
-        name.includes("\\") ||
-        (windows && name.includes(":"))
+        process.platform !== "win32" &&
+        (statSync(this.#directory).mode & 0o077) !== 0
       )
-        throw new Error("Invalid evidence filename");
-      const path = join(this.#directory, name);
+        throw new Error("Evidence directory is not private");
+      const path = join(
+        this.#directory,
+        `${evidence.document_id}-${evidence.failure_at.replaceAll(":", "-")}.json`,
+      );
       const bytes = Buffer.from(
         JSON.stringify({
           ...evidence,
@@ -155,20 +120,15 @@ export class DocumentFailureEvidenceStore {
       // Never follow a link or expose bytes through a previously permissive file.
       if (total > maxDirectoryBytes)
         throw new Error("Evidence exceeds the directory budget");
-      if (windows) {
-        // Only a new file is guaranteed to inherit the directory's private ACL.
-        descriptor = openSync(path, "wx");
-      } else {
-        descriptor = openSync(
-          path,
-          constants.O_WRONLY |
-            constants.O_CREAT |
-            constants.O_TRUNC |
-            constants.O_NOFOLLOW,
-          0o600,
-        );
-        fchmodSync(descriptor, 0o600);
-      }
+      descriptor = openSync(
+        path,
+        constants.O_WRONLY |
+          constants.O_CREAT |
+          constants.O_TRUNC |
+          constants.O_NOFOLLOW,
+        0o600,
+      );
+      fchmodSync(descriptor, 0o600);
       if (!fstatSync(descriptor).isFile())
         throw new Error("Evidence target is not a file");
       writeFileSync(descriptor, bytes);

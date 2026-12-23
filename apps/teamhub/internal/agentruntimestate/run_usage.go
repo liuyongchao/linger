@@ -97,6 +97,8 @@ func validRunUsageProvider(runtimeType, provider string) bool {
 		return provider == "openai"
 	case "claude":
 		return provider == "anthropic"
+	case "ccdt":
+		return provider == "anthropic" || provider == "unknown"
 	case "antigravity":
 		return provider == "antigravity" || provider == "unknown"
 	case "pi":

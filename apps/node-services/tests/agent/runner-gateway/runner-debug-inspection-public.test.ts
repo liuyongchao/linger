@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   RunnerGatewayError,
@@ -194,8 +193,7 @@ describe("RunnerGateway", () => {
     const greeting = hello();
     // No Agent Runner placement: this Agent Service process has never materialized
     // the Context, so it holds no Agent Runner desired state to quote.
-    await acceptNegotiatedConnection(
-      gateway,
+    await gateway.acceptConnection(
       authenticatedPrincipal(),
       {
         ...greeting,

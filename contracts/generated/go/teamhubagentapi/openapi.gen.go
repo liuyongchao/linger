@@ -596,6 +596,24 @@ func (e AgentMessageTreeResourceStatus) Valid() bool {
 	}
 }
 
+// Defines values for AgentPersonalProfileWriteRequestLanguage.
+const (
+	En   AgentPersonalProfileWriteRequestLanguage = "en"
+	ZhCN AgentPersonalProfileWriteRequestLanguage = "zh-CN"
+)
+
+// Valid indicates whether the value is a known member of the AgentPersonalProfileWriteRequestLanguage enum.
+func (e AgentPersonalProfileWriteRequestLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case ZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentPresentationSequencePause.
 const (
 	AgentPresentationSequencePauseBrief   AgentPresentationSequencePause = "brief"
@@ -2671,7 +2689,7 @@ type AgentListRoutinesResponse struct {
 
 // AgentMessageCommitMultipart defines model for AgentMessageCommitMultipart.
 type AgentMessageCommitMultipart struct {
-	// File Repeated opaque upload_id file parts. Default limit 50 MiB each and 512 MiB combined. With large message files enabled, each ordinary file can contain up to 1 GiB (1073741824 bytes). Multipart framing and other ordinary files do not count toward that limit. Folder, import and fragment limits still apply.
+	// File Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined.
 	File *[]openapi_types.File `json:"file,omitempty"`
 
 	// Metadata Strict AgentMessageCommitMetadata JSON, at most 5 MiB, sent before file parts. Uploads identify immutable file parts by upload_id; file part filename is that ID. Local filesystem paths and binary/base64 data do not belong in metadata. Like every Agent command, it carries no execution fields: the CLI names its Local Run in the X-TeamHub-Run-Id header, which TeamHub records on the Message only for a running Run of the same Tenant and Agent whose status shows in the target's collaboration Room.
@@ -2812,12 +2830,18 @@ type AgentPersonalProfileQueryRequest = map[string]interface{}
 type AgentPersonalProfileResponse struct {
 	// Current The current revision, or null when the owner has no Personal Profile yet.
 	Current *AgentPersonalProfileRevision `json:"current"`
+
+	// OutputLanguage The owner's language tag for Profile prose, including the first revision.
+	OutputLanguage *string `json:"output_language,omitempty"`
 }
 
 // AgentPersonalProfileRevision The current revision, or null when the owner has no Personal Profile yet.
 type AgentPersonalProfileRevision struct {
 	// CreatedAt UTC timestamp in RFC 3339 format with an explicit offset.
 	CreatedAt Timestamp `json:"created_at"`
+
+	// Language Language of this revision, absent when unknown. Compare with output_language on a substantive update.
+	Language *string `json:"language,omitempty"`
 
 	// Markdown The Markdown TeamHub rendered from profile; edit profile, not this.
 	Markdown string `json:"markdown"`
@@ -2828,6 +2852,9 @@ type AgentPersonalProfileRevision struct {
 	// RevisionId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	RevisionId Id        `json:"revision_id"`
 	SourceApps *[]string `json:"source_apps,omitempty"`
+
+	// TranslateOnUpdate Whether a substantive update must translate all prose. Absent when the revision has no language tag.
+	TranslateOnUpdate *bool `json:"translate_on_update,omitempty"`
 }
 
 // AgentPersonalProfileWriteRequest defines model for AgentPersonalProfileWriteRequest.
@@ -2838,12 +2865,18 @@ type AgentPersonalProfileWriteRequest struct {
 	// InvocationId Stable SHA-256 operation identity derived by the CLI from the Agent identity, command, and caller operation ID. Credential rotation and Runtime restarts do not change it.
 	InvocationId AgentInvocationId `json:"invocation_id"`
 
+	// Language The output_language used to draft this revision. Older clients may omit it.
+	Language *AgentPersonalProfileWriteRequestLanguage `json:"language,omitempty"`
+
 	// Profile The structured Personal Profile. Text fields are plain text: no line may start with "#", and scripts and images are rejected. Individual modules may be empty, while at least one module must carry content. TeamHub renders the Markdown (omitting empty modules). Invalid documents are rejected with profile_document_invalid or profile_module_empty and an issue naming the field.
 	Profile PersonalProfileDocument `json:"profile"`
 
 	// SourceApps App keys actually used as evidence for this complete Profile; omit when unknown.
 	SourceApps *[]string `json:"source_apps,omitempty"`
 }
+
+// AgentPersonalProfileWriteRequestLanguage The output_language used to draft this revision. Older clients may omit it.
+type AgentPersonalProfileWriteRequestLanguage string
 
 // AgentPersonalProfileWriteResponse defines model for AgentPersonalProfileWriteResponse.
 type AgentPersonalProfileWriteResponse struct {

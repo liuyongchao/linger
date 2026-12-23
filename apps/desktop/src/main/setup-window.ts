@@ -19,7 +19,6 @@ import logoPng from "../../resources/logo-horizontal.png";
 import claudeSvg from "../../resources/harnesses/claude.svg";
 import codexSvg from "../../resources/harnesses/codex.svg";
 import piSvg from "../../resources/harnesses/pi.svg";
-import freehandSvg from "../../resources/harnesses/freehand.svg";
 import antigravitySvg from "../../resources/harnesses/antigravity.svg";
 // The setup window's welcome scene artwork.
 import scenePng from "../../resources/welcome-scene.png";
@@ -90,7 +89,6 @@ const HARNESS_ICONS: Readonly<Record<string, Uint8Array>> = {
   "/harness-codex.svg": codexSvg,
   "/harness-pi.svg": piSvg,
   "/harness-antigravity.svg": antigravitySvg,
-  "/harness-freehand.svg": freehandSvg,
 };
 // Its own session: the setup page never sees the server's cookies.
 const PARTITION = "linger-setup";

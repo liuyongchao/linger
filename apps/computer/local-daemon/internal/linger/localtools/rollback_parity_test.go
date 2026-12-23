@@ -19,7 +19,7 @@ func TestUIFeaturesOffMatchesLegacyOriginMainParity(t *testing.T) {
 	t.Parallel()
 	off := computerconfig.ParseUIFeatures("off")
 	if off.GuideV2 || off.SettleV2 || off.SaveV2 || off.AXBoost || off.BrowserFast ||
-		off.Mask || off.ThinkGears || off.PiRecovery || off.MicroPrefix || off.AppHints || off.PiP || off.HumanPageBG {
+		off.Mask || off.ThinkGears || off.MicroPrefix || off.AppHints || off.PiP || off.HumanPageBG {
 		t.Fatalf("ParseUIFeatures(off) left flag enabled: %+v", off)
 	}
 

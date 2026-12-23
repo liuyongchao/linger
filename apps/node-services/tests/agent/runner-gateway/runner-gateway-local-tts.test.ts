@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   CapabilityLocalTtsActionExecute,
@@ -134,8 +133,7 @@ const connect = async (
   });
   const sent: AgentToDaemonEnvelope[] = [];
   const close = vi.fn();
-  const connection = await acceptNegotiatedConnection(
-    gateway,
+  const connection = await gateway.acceptConnection(
     {
       runnerId: target.computerId,
       credentialGeneration: 0,
@@ -897,8 +895,7 @@ describe("Runner Gateway local TTS", () => {
       });
       let failNextStreamSend = false;
       let capturedStreamCommand: CapabilityLocalTtsStreamExecute | undefined;
-      const conn = await acceptNegotiatedConnection(
-        gateway,
+      const conn = await gateway.acceptConnection(
         {
           runnerId: target.computerId,
           credentialGeneration: 0,
@@ -979,8 +976,7 @@ describe("Runner Gateway local TTS", () => {
       const frameOrder: string[] = [];
       const sentCancels: LocalTtsStreamCancel[] = [];
 
-      const conn = await acceptNegotiatedConnection(
-        gateway,
+      const conn = await gateway.acceptConnection(
         {
           runnerId: target.computerId,
           credentialGeneration: 0,

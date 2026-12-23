@@ -23,7 +23,6 @@ export const SETUP_RUNTIME_NAMES: readonly SetupRuntimeName[] = [
   "codex",
   "pi",
   "antigravity",
-  "freehand",
 ];
 
 // A headless installer command. Each stdout line is parsed as JSON and
@@ -103,11 +102,9 @@ export class SetupRuntimes {
 
   // The subscription runtimes signed in now, Codex first: the one the
   // installation runs by default, then the others it also configures.
-  signedIn(): ("codex" | "claude" | "antigravity" | "freehand")[] {
-    return (["codex", "claude", "antigravity", "freehand"] as const).filter(
-      (runtime) =>
-        !(runtime === "freehand" && this.#platform === "win32") &&
-        this.#rows.get(runtime)?.signedIn,
+  signedIn(): ("codex" | "claude" | "antigravity")[] {
+    return (["codex", "claude", "antigravity"] as const).filter(
+      (runtime) => this.#rows.get(runtime)?.signedIn,
     );
   }
 
@@ -198,8 +195,6 @@ export class SetupRuntimes {
 
   // Installs the runtime the way an installation does, with its bytes.
   async install(runtime: SetupRuntimeName): Promise<void> {
-    if (runtime === "freehand" && this.#platform === "win32")
-      throw new Error("FreeHand is not supported on Windows.");
     if (this.#working(runtime)) return;
     const generation = this.#generation;
     const {
@@ -271,11 +266,9 @@ export class SetupRuntimes {
   // browser (the CLI opens it on macOS and Windows; a device login and
   // Linux open it from here). Snapshots follow until signed in or ended.
   async signIn(
-    runtime: "codex" | "claude" | "antigravity" | "freehand",
+    runtime: "codex" | "claude" | "antigravity",
     device = false,
   ): Promise<void> {
-    if (runtime === "freehand" && this.#platform === "win32")
-      throw new Error("FreeHand is not supported on Windows.");
     const mode: "browser" | "device" =
       runtime === "codex" && device ? "device" : "browser";
     const existing = this.#rows.get(runtime);
@@ -410,10 +403,7 @@ export class SetupRuntimes {
   }
 
   // Gives Claude Code's login the code its page showed.
-  code(
-    runtime: "codex" | "claude" | "antigravity" | "freehand",
-    code: string,
-  ): void {
+  code(runtime: "codex" | "claude" | "antigravity", code: string): void {
     this.#processes.get(runtime)?.write(code.trim());
   }
 

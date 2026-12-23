@@ -13,5 +13,5 @@ func hostTotalMemoryBytes() uint64 {
 	if unit == 0 {
 		unit = 1
 	}
-	return uint64(info.Totalram) * unit //nolint:unconvert // Sysinfo_t.Totalram is uint32 on 32-bit Linux.
+	return uint64(info.Totalram) * unit
 }

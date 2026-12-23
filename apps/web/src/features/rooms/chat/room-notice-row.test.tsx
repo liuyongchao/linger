@@ -72,6 +72,27 @@ function renderNotice(
 }
 
 describe("RoomNoticeRow", () => {
+  it.each([
+    [true, "check_rejected", zhCN.chat.noticeWeChatNotSentToGroup],
+    [false, "expired", zhCN.chat.noticeWeChatNotSentToChat],
+    [true, "send_unconfirmed", zhCN.chat.noticeWeChatUnconfirmed],
+  ] as const)(
+    "says a WeChat reply did not arrive (group %s, %s)",
+    async (group, reason, headline) => {
+      await act(() => setLanguage("zh-CN"));
+      const row = renderNotice(
+        notice(reviewer, {
+          delivery_id: "source",
+          group,
+          reason,
+          type: "wechat_delivery_failed",
+        }),
+      );
+      expect(row.textContent).toContain(headline);
+      expect(row.textContent).not.toContain("Fallback line.");
+    },
+  );
+
   afterEach(() => resetLanguageForTest());
   it("announces an Agent created here and opens its profile", () => {
     const onOpenProfile = vi.fn();

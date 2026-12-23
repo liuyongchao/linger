@@ -33,19 +33,6 @@ func solidBoardPNG(t *testing.T, w, h int, paint func(img *image.RGBA)) []byte {
 	return buf.Bytes()
 }
 
-func TestOptimalScreenshotPreservesUndecodableParts(t *testing.T) {
-	for _, input := range []string{
-		`{"type":"image","data":"!bad-base64!"}`,
-		`{"type":"image","data":"bm90IGFuIGltYWdl"}`,
-		`{"type":"text","text":"unchanged"}`,
-	} {
-		part, info, raw, note, ok, err := prepareOptimalImagePart(json.RawMessage(input), optimalScreenshotMaxEdge, "desktop", false)
-		if err != nil || ok || string(part) != input || info != (imageScaleInfo{}) || raw != nil || note != "" {
-			t.Fatalf("unexpected fallback for %s: part=%s info=%+v raw=%v note=%q ok=%v err=%v", input, part, info, raw, note, ok, err)
-		}
-	}
-}
-
 func TestOptimalScreenshotScalingPreservesAspectAndKeepsFullResSource(t *testing.T) {
 	// 1. Standard <=1280px capture stays unscaled and preserves original PNG when smaller.
 	rawSmall := solidBoardPNG(t, 800, 600, nil)

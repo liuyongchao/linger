@@ -45,7 +45,7 @@ export type LocalRuntimeType =
   | "codex"
   | "pi"
   | "antigravity"
-  | "freehand";
+  | "ccdt";
 
 export const isSupportedLocalRuntimeType = (
   value: unknown,
@@ -54,7 +54,16 @@ export const isSupportedLocalRuntimeType = (
   value === "claude" ||
   value === "pi" ||
   value === "antigravity" ||
-  value === "freehand";
+  value === "ccdt";
+
+/** Every Runtime type a Computer can report, in catalog order. */
+export const LOCAL_RUNTIME_TYPES = [
+  "claude",
+  "codex",
+  "pi",
+  "antigravity",
+  "ccdt",
+] as const;
 // A Computer below this release is refused with `upgrade_required` and the
 // user reruns the installer.
 export const MINIMUM_COMPUTER_VERSION = "0.22.0";
@@ -194,9 +203,6 @@ export const FIRST_MODEL_INVOKE_DELTA_COMPUTER_VERSION = "0.78.0";
 // welcomed with `antigravity_model_source`).
 export const FIRST_RUNTIME_SETUP_COMPUTER_VERSION = "0.79.0";
 
-// FreeHand runtime values must not reach older strict Computer decoders.
-export const FIRST_FREEHAND_COMPUTER_VERSION = "0.80.0";
-
 // The first release that decodes `warm_prefix` on `prepare` (`target: provider`)
 // for typing-intent Layer-2 cold-Room prefix warm-up. Older Computers enforce
 // additionalProperties: false and close the connection on unknown fields.
@@ -271,13 +277,6 @@ export type LocalRuntimeModelCatalog = Readonly<
 >;
 
 export const DEFAULT_LOCAL_RUNTIME_MODELS: LocalRuntimeModelCatalog = {
-  freehand: [
-    {
-      id: "freehand-default",
-      label: "FreeHand configured model",
-      allowedReasoningEffort: [],
-    },
-  ],
   pi: [{ id: "pi-default", label: "Pi default", allowedReasoningEffort: [] }],
   claude: [
     {
@@ -296,6 +295,7 @@ export const DEFAULT_LOCAL_RUNTIME_MODELS: LocalRuntimeModelCatalog = {
       allowedReasoningEffort: [],
     },
   ],
+  ccdt: [{ id: "default", label: "CCDT default", allowedReasoningEffort: [] }],
 };
 
 export interface LocalPlacementRequirement {
@@ -356,6 +356,9 @@ export interface LocalComputerManagement {
   ): Promise<LocalTtsSynthesizeResult>;
 
   streamLocalTts?(command: LocalTtsStreamCommand): Promise<LocalTtsStreamStart>;
+
+  /** Signs the Computer's bundled ccdt in, checks it, or signs it out. */
+  ccdt?(command: LocalCcdtCommand): Promise<LocalCcdtStatus>;
 
   modelSource?(command: LocalModelSourceCommand): Promise<{
     readonly status?: ModelSourceStatus;
@@ -691,24 +694,51 @@ export class LocalDownloadSourceError extends Error {
   }
 }
 
-export type ManagedSetupRuntime =
-  | "codex"
-  | "claude"
-  | "antigravity"
-  | "freehand";
+export type ManagedSetupRuntime = "codex" | "claude" | "antigravity";
 
 export function isManagedSetupRuntime(
   value: unknown,
 ): value is ManagedSetupRuntime {
-  return (
-    value === "codex" ||
-    value === "claude" ||
-    value === "antigravity" ||
-    value === "freehand"
-  );
+  return value === "codex" || value === "claude" || value === "antigravity";
 }
 
 export type LocalRuntimeSetupStatus = RuntimeSetupStatus;
+
+/** Signs a Computer's bundled ccdt in to a CC Desk Tunnel service, checks its connection, or signs it out. */
+export interface LocalCcdtCommand {
+  readonly tenantId: string;
+  readonly ownerActorId: string;
+  readonly computerId: string;
+  readonly action: "configure" | "test" | "clear";
+  readonly connection?: {
+    readonly server_url: string;
+    readonly fingerprint: string;
+    readonly token: string;
+    readonly revision: number;
+  };
+  readonly signal?: AbortSignal;
+}
+
+/** What a Computer reported after a CCDT step. */
+export interface LocalCcdtStatus {
+  readonly state: "ready" | "failed" | "cleared";
+  readonly checked_at: string;
+  readonly version?: string;
+  readonly model_count: number;
+  readonly error?: { readonly code: string; readonly message: string };
+}
+
+/** The Computer rejected a CCDT command or did not answer. */
+export class LocalCcdtError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+    this.name = "LocalCcdtError";
+  }
+}
 
 /** Installs, updates, signs in to, submits a code for, or cancels a managed runtime setup. */
 export interface LocalRuntimeSetupCommand {
@@ -955,13 +985,7 @@ export const runtimeModelCatalogForComputer = (
     LocalRuntimeType,
     readonly LocalRuntimeModelDefinition[]
   >;
-  for (const runtimeType of [
-    "claude",
-    "codex",
-    "pi",
-    "antigravity",
-    "freehand",
-  ] as const) {
+  for (const runtimeType of LOCAL_RUNTIME_TYPES) {
     const diagnostic = hello.runtime_diagnostics.find(
       ({ type }) => type === runtimeType,
     );
@@ -1039,13 +1063,7 @@ export const validateRuntimeModelCatalog = (
     LocalRuntimeType,
     readonly LocalRuntimeModelDefinition[]
   >;
-  for (const runtimeType of [
-    "claude",
-    "codex",
-    "pi",
-    "antigravity",
-    "freehand",
-  ] as const) {
+  for (const runtimeType of LOCAL_RUNTIME_TYPES) {
     const models = catalog[runtimeType];
     const ids = new Set<string>();
     if (!Array.isArray(models) || models.length > 100) {

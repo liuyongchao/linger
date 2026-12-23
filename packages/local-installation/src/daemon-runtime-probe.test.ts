@@ -437,37 +437,3 @@ echo '{"type":"control_response","response":{"subtype":"success","request_id":"l
     },
   );
 });
-
-it("preserves existing runtime observations when an older daemon rejects FreeHand", async () => {
-  const run = vi.fn(async (_program: string, args: string[]) =>
-    args.includes("freehand")
-      ? { code: 2, stdout: "", stderr: "" }
-      : {
-          code: 0,
-          stdout: JSON.stringify({
-            schema: DAEMON_RUNTIME_PROBE_SCHEMA,
-            runtimes: [
-              {
-                type: "codex",
-                status: "ready",
-                installed: true,
-                authenticated: true,
-              },
-            ],
-          }),
-          stderr: "",
-        },
-  );
-  expect(
-    await probeRuntimesWithDaemon({
-      runtimes: ["codex", "freehand"],
-      configuredPaths: { freehand: "/managed/freehand" },
-      platform: "linux",
-      daemonExecutable: "/daemon",
-      run,
-    }),
-  ).toMatchObject([{ type: "codex", status: "ready" }]);
-  expect(run).toHaveBeenCalledTimes(2);
-  expect(run.mock.calls[1]?.[1]).not.toContain("freehand");
-  expect(run.mock.calls[1]?.[1]).not.toContain("--freehand-path");
-});

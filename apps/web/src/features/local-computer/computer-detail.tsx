@@ -47,6 +47,7 @@ import {
   appSupported,
   computerReadiness,
   appOrder,
+  harnessApps,
   preferredComputerRuntime,
   type ComputerReadiness,
 } from "./computer-readiness";
@@ -154,11 +155,12 @@ export function ComputerDetail({
         <div
           className="grid gap-2.5"
           style={{
-            gridTemplateColumns: `repeat(${appOrder.length}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${harnessApps(computer).length}, minmax(0, 1fr))`,
           }}
         >
           <HarnessRailItems
             activeReadyApp={activeReadyApp}
+            ccdtHref={`/t/${tenantId}/settings/models?tab=ccdt`}
             cliInstallAvailable={cliInstallAvailable}
             computer={computer}
             modelsHref={localModelsHref}
@@ -501,6 +503,7 @@ function OfflineSteps({
 
 function HarnessRailItems({
   activeReadyApp,
+  ccdtHref,
   cliInstallAvailable,
   computer,
   modelsHref,
@@ -508,6 +511,7 @@ function HarnessRailItems({
   online,
 }: {
   activeReadyApp?: TeamHubLocalRuntimeType;
+  ccdtHref: string;
   cliInstallAvailable: boolean;
   computer: LocalComputer;
   modelsHref?: string;
@@ -528,13 +532,18 @@ function HarnessRailItems({
     };
     return rank(left) - rank(right);
   });
+  // CCDT is an add-on to the fixed set, so its tile always comes last.
+  const tiles = harnessApps(computer).includes("ccdt")
+    ? [...ordered, "ccdt" as const]
+    : ordered;
 
   return (
     <>
-      {ordered.map((app) => (
+      {tiles.map((app) => (
         <HarnessTile
           active={app === activeReadyApp}
           app={app}
+          ccdtHref={ccdtHref}
           cliInstallAvailable={cliInstallAvailable}
           computer={computer}
           key={app}
@@ -550,6 +559,7 @@ function HarnessRailItems({
 function HarnessTile({
   active,
   app,
+  ccdtHref,
   cliInstallAvailable,
   computer,
   modelsHref,
@@ -558,6 +568,7 @@ function HarnessTile({
 }: {
   active: boolean;
   app: TeamHubLocalRuntimeType;
+  ccdtHref: string;
   cliInstallAvailable: boolean;
   computer: LocalComputer;
   modelsHref?: string;
@@ -568,13 +579,14 @@ function HarnessTile({
   const navigate = useNavigate();
   const runtime = computer.runtimes.find((item) => item.type === app);
   const supported = appSupported(computer, app);
-  const unsupportedPlatform =
-    app === "freehand" && computer.platform === "win32";
   const rawStatus = runtime?.status ?? "not_installed";
   // Pi ships with Linger: once installed it is lit, and a missing model source
   // shows where a model is chosen, not here. Not installed, it is set up from
   // Settings › Models; its other failures show the runtime check like any app.
   const isPi = app === "pi";
+  // CCDT ships with Linger and is set up once for every Computer in
+  // Settings › Models › CCDT, so its tile links there instead of signing in.
+  const isCcdt = app === "ccdt";
   const installed = supported && rawStatus !== "not_installed";
   const isReady =
     installed &&
@@ -589,15 +601,12 @@ function HarnessTile({
   const needsAction = installed && online && !isReady;
   const name = appNames[app];
   const description = t(appDescriptions[app]);
-  const hint = unsupportedPlatform
-    ? t(computersMessages.unsupportedWindows)
-    : !supported
-      ? t(computersMessages.needsNewerLingerHint, {
-          app: name,
-          computer: computer.display_name,
-        })
-      : [name, runtime?.version].filter(Boolean).join(" ") +
-        ` · ${description}`;
+  const hint = !supported
+    ? t(computersMessages.needsNewerLingerHint, {
+        app: name,
+        computer: computer.display_name,
+      })
+    : [name, runtime?.version].filter(Boolean).join(" ") + ` · ${description}`;
 
   const topRight = !supported ? null : !installed && isPi ? (
     online && modelsHref ? (
@@ -615,7 +624,15 @@ function HarnessTile({
         {t(computersMessages.add)}
       </Button>
     ) : null
-  ) : !online ? null : isReady ? (
+  ) : !online ? null : isCcdt && !isReady ? (
+    <Button
+      onClick={() => void navigate(ccdtHref)}
+      size="compact"
+      tone={rawStatus === "authentication_required" ? "primary" : "subtle"}
+    >
+      {t(computersMessages.setUp)}
+    </Button>
+  ) : isReady ? (
     availableVersion ? (
       <Hint
         align="end"
@@ -683,11 +700,7 @@ function HarnessTile({
 
   const subline = !supported ? (
     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-      {t(
-        unsupportedPlatform
-          ? computersMessages.unsupportedWindows
-          : computersMessages.needsNewerLinger,
-      )}
+      {t(computersMessages.needsNewerLinger)}
     </span>
   ) : installed && !online ? (
     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
@@ -695,7 +708,11 @@ function HarnessTile({
     </span>
   ) : needsAction ? (
     <span className="mt-0.5 block truncate text-[11px] text-app-warning">
-      {t(onlineAppStates[rawStatus])}
+      {t(
+        isCcdt && rawStatus === "authentication_required"
+          ? computersMessages.ccdtNotSetUp
+          : onlineAppStates[rawStatus],
+      )}
     </span>
   ) : null;
 

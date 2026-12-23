@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+import { isRecord } from "@linger/service-kit";
 import {
   readBoundedBytes,
   type QuotedRoomMessageCandidate,
@@ -55,7 +56,29 @@ export function isRetryableTeamHubStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
-export class DispatchRejected extends Error {}
+export class DispatchRejected extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string,
+  ) {
+    super("TeamHub rejected WeChat Bot dispatch");
+  }
+}
+
+// Only TeamHub's fixed error code is kept; its message never reaches a log.
+async function rejectionReason(response: Response): Promise<string> {
+  try {
+    const bytes = await readBoundedBytes(response, 4096);
+    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (isRecord(body) && isRecord(body.error)) {
+      const { code } = body.error;
+      if (typeof code === "string" && /^[a-z_]{1,64}$/u.test(code)) return code;
+    }
+  } catch {
+    // A proxy can answer with a body that is not TeamHub's error envelope.
+  }
+  return "unknown";
+}
 
 export interface ChannelsTeamHubClient {
   listEnabledBindings(): Promise<
@@ -154,7 +177,7 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
     );
     if (!response) throw new Error("TeamHub unavailable");
     if (!response.ok) {
-      await response.body?.cancel();
+      const reason = await rejectionReason(response);
       if (request.action === "post" && response.status === 409) return;
       // Older TeamHub releases reject the optional completion lookup. Keep
       // awaiting an explicit Skill receipt during a rolling upgrade.
@@ -167,7 +190,7 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
         return;
       }
       if (!isRetryableTeamHubStatus(response.status))
-        throw new DispatchRejected();
+        throw new DispatchRejected(response.status, reason);
       throw new Error("TeamHub rejected WeChat Bot dispatch");
     }
     const bytes = await readBoundedBytes(response, 34 * 1024 * 1024);
@@ -183,10 +206,10 @@ export class HttpChannelsTeamHubClient implements ChannelsTeamHubClient {
         )
           return result;
       } catch {
-        throw new DispatchRejected();
+        throw new DispatchRejected(response.status, "invalid_response");
       }
     }
-    throw new DispatchRejected();
+    throw new DispatchRejected(response.status, "invalid_response");
   }
 
   async listEnabledBindings(): Promise<

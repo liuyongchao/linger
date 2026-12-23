@@ -155,13 +155,6 @@ export class RunnerModelInvocation {
     request: RunnerModelInvokeRequest,
   ): Promise<RunnerModelInvokeOutcome> {
     request.signal.throwIfAborted();
-    if (request.runtimeType === "freehand") {
-      return {
-        outcome: "unsupported",
-        duration_ms: 0,
-        reason: "FreeHand does not support background model invocations",
-      };
-    }
     const promptBytes =
       Buffer.byteLength(request.instructions ?? "", "utf8") +
       Buffer.byteLength(request.input, "utf8");

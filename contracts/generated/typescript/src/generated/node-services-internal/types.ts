@@ -421,6 +421,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/v1/tenants/{tenantId}/owners/{ownerActorId}/local-computers/{computerId}/ccdt": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+        ownerActorId: components["parameters"]["OwnerActorId"];
+        computerId: components["parameters"]["ComputerId"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Sign an owned Local Computer's bundled ccdt in to a CC Desk Tunnel service, check its connection, or sign it out */
+    post: operations["actOnLocalComputerCcdt"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/v1/tenants/{tenantId}/owners/{ownerActorId}/local-computers/{computerId}/runtime-setup": {
     parameters: {
       query?: never;
@@ -2305,7 +2326,7 @@ export interface components {
      * @description Agent runtime harness driving turns on the Computer.
      * @enum {string}
      */
-    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity" | "freehand";
+    ModelSourceRuntime: "claude" | "codex" | "pi" | "antigravity";
     AgentReasoningEffort: string;
     /**
      * @description Wire format of a BYOK upstream endpoint. The owner's client derives it from the end of the request address, else from the Runtime's own format; the Computer does not probe for it.
@@ -2495,10 +2516,49 @@ export interface components {
       permission?: components["schemas"]["ComputerPermissionId"];
     };
     /**
+     * @description configure signs a Computer in, test checks its connection again, clear signs it out.
+     * @enum {string}
+     */
+    CcdtAction: "configure" | "test" | "clear";
+    /** @description One CCDT step for an owned Local Computer; configure carries the connection. */
+    CcdtCommandRequest: {
+      action: components["schemas"]["CcdtAction"];
+      connection?: {
+        server_url: string;
+        fingerprint: string;
+        token: string;
+        revision: number;
+      };
+    };
+    /**
+     * @description ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+     * @enum {string}
+     */
+    CcdtComputerState:
+      | "ready"
+      | "failed"
+      | "cleared"
+      | "offline"
+      | "unsupported"
+      | "disabled";
+    CcdtError: {
+      code: string;
+      message: string;
+    };
+    /** @description What one Computer reported after a CCDT step. */
+    CcdtCommandStatus: {
+      state: components["schemas"]["CcdtComputerState"];
+      /** Format: date-time */
+      checked_at: string;
+      version?: string;
+      model_count: number;
+      error?: components["schemas"]["CcdtError"];
+    };
+    /**
      * @description Subscription local runtime that supports zero-terminal installation and web OAuth setup from Linger.
      * @enum {string}
      */
-    ManagedSetupRuntime: "codex" | "claude" | "antigravity" | "freehand";
+    ManagedSetupRuntime: "codex" | "claude" | "antigravity";
     /**
      * @description Action requested for a managed runtime setup flow on an owned Local Computer. install downloads and installs the pinned CLI when missing or incompatible, update installs the latest pinned CLI even when an older compatible version is already ready, login starts its browser or device OAuth flow and returns the authorization URL, submit_code delivers a manual authorization code to an awaiting sign-in process, and cancel stops an active install, update, or login job.
      * @enum {string}
@@ -4160,6 +4220,40 @@ export interface operations {
       503: components["responses"]["ServiceUnavailable"];
     };
   };
+  actOnLocalComputerCcdt: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        tenantId: components["parameters"]["TenantId"];
+        ownerActorId: components["parameters"]["OwnerActorId"];
+        computerId: components["parameters"]["ComputerId"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CcdtCommandRequest"];
+      };
+    };
+    responses: {
+      /** @description What the Computer reported after the step. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CcdtCommandStatus"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      401: components["responses"]["Unauthenticated"];
+      404: components["responses"]["NotFound"];
+      409: components["responses"]["Conflict"];
+      502: components["responses"]["BadGateway"];
+      503: components["responses"]["ServiceUnavailable"];
+    };
+  };
   actOnLocalComputerRuntimeSetup: {
     parameters: {
       query?: never;
@@ -4751,7 +4845,10 @@ export interface operations {
   generateWikiRefreshCandidates: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description The Wiki owner's explicit language choice. Without it, follow the source language. */
+        "X-Linger-Output-Language"?: "en" | "zh-CN";
+      };
       path: {
         wikiRefreshId: components["schemas"]["TeamHubId"];
       };

@@ -867,6 +867,21 @@ Gateway and runs Agents. The daemon exits with the app.
   protocol and shows the receiver's report id; a retryable failure keeps the
   zip for Try Again. The setup page draws the flow itself; the tray and the
   start failure page use native dialogs (`diagnostics-dialogs.ts`).
+- `src/main/setup-telemetry.ts`: one-time post-update anonymous setup telemetry
+  (`docs/setup-telemetry.md`). Uses `setupTelemetryUrl` in `config.json`, else
+  `HOSTED_SETUP_TELEMETRY_URL` baked in by `build.mjs` from the
+  `LINGER_SETUP_TELEMETRY_URL` Actions secret (`scripts/diagnostics-upload-url.mjs`).
+  First launch records `setupTelemetryBaselineVersion` without prompting; only a
+  subsequent SemVer upgrade (`compareVersions(current, baseline) > 0`) with a
+  configured receiver becomes eligible, and any decision immediately persists
+  `setupTelemetryPrompted: true`. Clicking Share sends one fire-and-forget `POST`
+  with strictly six anonymous fields (`deployment_id`, `os_type`, `os_version`,
+  `ram_tier`, `app_version`, `channel`) and a matching `X-Linger-Channel` header
+  (resolved dynamically at send time via `resolveSetupTelemetryChannel`: active
+  non-`stable` 2+1 release channel from `BundleStore.currentRelease()`, else
+  SemVer prerelease suffix `-beta*`/`-rc*` -> `"beta"` or other prerelease ->
+  `"canary"`, else `LINGER_UPDATE_CHANNEL` via `configuredUpdateChannelEnv()`,
+  else `config.updateChannel` defaulting to `"stable"`).
 - `src/main/window-manager.ts`: one `BaseWindow` with two views, the title bar
   (`app://shell/titlebar`) and the SPA. macOS keeps native traffic lights,
   Windows uses `titleBarOverlay`, Linux draws its own controls. The title bar
@@ -1470,10 +1485,7 @@ Gateway and runs Agents. The daemon exits with the app.
   `<userData>/artifact-files/v-<versionId>/`, while mutable unversioned
   documents always re-fetch fresh from `/v0/documents/{documentId}/downloads`.
   User downloads are placed atomically without clobbering in the OS Downloads
-  directory (`placeFileWithoutClobber`). `supportsLargeDownloads` tells Web that
-  single files stream to disk without a size cap. The two-minute timeout resets
-  on byte progress. Only complete HTTP 200 responses can be saved or opened.
-  Folder ZIP limits still apply. Direct launches via `shell.openPath`
+  directory (`placeFileWithoutClobber`). Direct launches via `shell.openPath`
   (or Linux `xdg-open`) enforce the canonical `@linger/service-kit/executable-artifact`
   blocklist against request metadata, server `Content-Type` /
   `Content-Disposition` headers, and final on-disk filenames.
@@ -1709,9 +1721,3 @@ building a package.
   `window.lingerDesktop.update.getChangelog()` and `markChangelogSeen(version)`
   and persists `lastSeenChangelogVersion` in `config.json` (returned on
   `update.getInfo()`).
-
-FreeHand is a subscription runtime on macOS and Linux. Setup uses the same
-Computer runtime-setup installation and browser sign-in owner as Web. Windows
-keeps the FreeHand row visible with unsupported wording and disables actions
-before launching helpers. Its managed account is separate from standalone
-FreeHand settings. No WSL fallback is provided.

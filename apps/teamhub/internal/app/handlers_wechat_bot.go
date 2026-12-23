@@ -71,16 +71,28 @@ func (a *App) dispatchInternalWeChatBot(c *gin.Context) {
 		return
 	}
 	result, err := a.weChatBot.Dispatch(c.Request.Context(), request)
-	switch {
-	case err == nil:
+	if err == nil {
 		c.JSON(http.StatusOK, result)
-	case errors.Is(err, imchannel.ErrInvalid):
-		a.writeError(c, http.StatusBadRequest, "invalid_request", "Invalid WeChat Bot dispatch")
-	case errors.Is(err, imchannel.ErrForbidden):
-		a.writeError(c, http.StatusForbidden, "forbidden", "WeChat Bot dispatch is outside the authorized scope")
-	case errors.Is(err, imchannel.ErrConflict):
-		a.writeError(c, http.StatusConflict, "conflict", "WeChat Bot dispatch conflicts with current state")
-	default:
-		a.writeError(c, http.StatusServiceUnavailable, "service_unavailable", "WeChat Bot dispatch is unavailable")
+		return
 	}
+	status, code, message := http.StatusServiceUnavailable, "service_unavailable", "WeChat Bot dispatch is unavailable"
+	switch {
+	case errors.Is(err, imchannel.ErrInvalid):
+		status, code, message = http.StatusBadRequest, "invalid_request", "Invalid WeChat Bot dispatch"
+	case errors.Is(err, imchannel.ErrForbidden):
+		status, code, message = http.StatusForbidden, "forbidden", "WeChat Bot dispatch is outside the authorized scope"
+	case errors.Is(err, imchannel.ErrConflict):
+		status, code, message = http.StatusConflict, "conflict", "WeChat Bot dispatch conflicts with current state"
+	}
+	var rejection *imchannel.Rejection
+	if errors.As(err, &rejection) {
+		code = rejection.Reason
+	}
+	fields := []any{"action", request.Action, "status", status, "reason", code, "source_key", request.SourceKey,
+		"message_id", stringValue(request.MessageId), "run_id", stringValue(request.RunId)}
+	if status == http.StatusServiceUnavailable {
+		fields = append(fields, "error", err)
+	}
+	a.logger.Warn("wechat_bot.dispatch_rejected", fields...)
+	a.writeError(c, status, code, message)
 }

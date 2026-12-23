@@ -812,6 +812,36 @@ func (e CaptureSessionChangedPayloadStatus) Valid() bool {
 	}
 }
 
+// Defines values for CcdtComputerState.
+const (
+	CcdtComputerStateCleared     CcdtComputerState = "cleared"
+	CcdtComputerStateDisabled    CcdtComputerState = "disabled"
+	CcdtComputerStateFailed      CcdtComputerState = "failed"
+	CcdtComputerStateOffline     CcdtComputerState = "offline"
+	CcdtComputerStateReady       CcdtComputerState = "ready"
+	CcdtComputerStateUnsupported CcdtComputerState = "unsupported"
+)
+
+// Valid indicates whether the value is a known member of the CcdtComputerState enum.
+func (e CcdtComputerState) Valid() bool {
+	switch e {
+	case CcdtComputerStateCleared:
+		return true
+	case CcdtComputerStateDisabled:
+		return true
+	case CcdtComputerStateFailed:
+		return true
+	case CcdtComputerStateOffline:
+		return true
+	case CcdtComputerStateReady:
+		return true
+	case CcdtComputerStateUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComputerPermissionActionAction.
 const (
 	ComputerPermissionActionOpenSettings ComputerPermissionActionAction = "open_settings"
@@ -2018,6 +2048,24 @@ func (e ExternalProviderKeyStatusSource) Valid() bool {
 	}
 }
 
+// Defines values for GenerationLanguageRequestLanguage.
+const (
+	En   GenerationLanguageRequestLanguage = "en"
+	ZhCN GenerationLanguageRequestLanguage = "zh-CN"
+)
+
+// Valid indicates whether the value is a known member of the GenerationLanguageRequestLanguage enum.
+func (e GenerationLanguageRequestLanguage) Valid() bool {
+	switch e {
+	case En:
+		return true
+	case ZhCN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GoogleCalendarAccessRole.
 const (
 	GoogleCalendarAccessRoleOwner  GoogleCalendarAccessRole = "owner"
@@ -2114,6 +2162,24 @@ func (e IMChannelRuntimeStatus) Valid() bool {
 	case IMChannelRuntimeStatusError:
 		return true
 	case IMChannelRuntimeStatusStarting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LibraryDocumentSelectionView.
+const (
+	LibraryDocumentSelectionViewOwned  LibraryDocumentSelectionView = "owned"
+	LibraryDocumentSelectionViewShared LibraryDocumentSelectionView = "shared"
+)
+
+// Valid indicates whether the value is a known member of the LibraryDocumentSelectionView enum.
+func (e LibraryDocumentSelectionView) Valid() bool {
+	switch e {
+	case LibraryDocumentSelectionViewOwned:
+		return true
+	case LibraryDocumentSelectionViewShared:
 		return true
 	default:
 		return false
@@ -3362,9 +3428,9 @@ func (e LocalRuntimeDiagnosticStatus) Valid() bool {
 // Defines values for LocalRuntimeType.
 const (
 	LocalRuntimeTypeAntigravity LocalRuntimeType = "antigravity"
+	LocalRuntimeTypeCcdt        LocalRuntimeType = "ccdt"
 	LocalRuntimeTypeClaude      LocalRuntimeType = "claude"
 	LocalRuntimeTypeCodex       LocalRuntimeType = "codex"
-	LocalRuntimeTypeFreehand    LocalRuntimeType = "freehand"
 	LocalRuntimeTypePi          LocalRuntimeType = "pi"
 )
 
@@ -3373,11 +3439,11 @@ func (e LocalRuntimeType) Valid() bool {
 	switch e {
 	case LocalRuntimeTypeAntigravity:
 		return true
+	case LocalRuntimeTypeCcdt:
+		return true
 	case LocalRuntimeTypeClaude:
 		return true
 	case LocalRuntimeTypeCodex:
-		return true
-	case LocalRuntimeTypeFreehand:
 		return true
 	case LocalRuntimeTypePi:
 		return true
@@ -4042,7 +4108,6 @@ const (
 	ManagedSetupRuntimeAntigravity ManagedSetupRuntime = "antigravity"
 	ManagedSetupRuntimeClaude      ManagedSetupRuntime = "claude"
 	ManagedSetupRuntimeCodex       ManagedSetupRuntime = "codex"
-	ManagedSetupRuntimeFreehand    ManagedSetupRuntime = "freehand"
 )
 
 // Valid indicates whether the value is a known member of the ManagedSetupRuntime enum.
@@ -4053,8 +4118,6 @@ func (e ManagedSetupRuntime) Valid() bool {
 	case ManagedSetupRuntimeClaude:
 		return true
 	case ManagedSetupRuntimeCodex:
-		return true
-	case ManagedSetupRuntimeFreehand:
 		return true
 	default:
 		return false
@@ -4324,7 +4387,6 @@ const (
 	ModelSourceRuntimeAntigravity ModelSourceRuntime = "antigravity"
 	ModelSourceRuntimeClaude      ModelSourceRuntime = "claude"
 	ModelSourceRuntimeCodex       ModelSourceRuntime = "codex"
-	ModelSourceRuntimeFreehand    ModelSourceRuntime = "freehand"
 	ModelSourceRuntimePi          ModelSourceRuntime = "pi"
 )
 
@@ -4336,8 +4398,6 @@ func (e ModelSourceRuntime) Valid() bool {
 	case ModelSourceRuntimeClaude:
 		return true
 	case ModelSourceRuntimeCodex:
-		return true
-	case ModelSourceRuntimeFreehand:
 		return true
 	case ModelSourceRuntimePi:
 		return true
@@ -4499,27 +4559,6 @@ func (e PersonalProfileTimelineEntryKind) Valid() bool {
 	case Education:
 		return true
 	case Employment:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for PersonalProfileTranslationStatus.
-const (
-	PersonalProfileTranslationStatusPending     PersonalProfileTranslationStatus = "pending"
-	PersonalProfileTranslationStatusReady       PersonalProfileTranslationStatus = "ready"
-	PersonalProfileTranslationStatusUnavailable PersonalProfileTranslationStatus = "unavailable"
-)
-
-// Valid indicates whether the value is a known member of the PersonalProfileTranslationStatus enum.
-func (e PersonalProfileTranslationStatus) Valid() bool {
-	switch e {
-	case PersonalProfileTranslationStatusPending:
-		return true
-	case PersonalProfileTranslationStatusReady:
-		return true
-	case PersonalProfileTranslationStatusUnavailable:
 		return true
 	default:
 		return false
@@ -5998,19 +6037,19 @@ func (e VoiceTtsEngine) Valid() bool {
 
 // Defines values for WeChatBotAuthorizationState.
 const (
-	Active   WeChatBotAuthorizationState = "active"
-	Inactive WeChatBotAuthorizationState = "inactive"
-	Pending  WeChatBotAuthorizationState = "pending"
+	WeChatBotAuthorizationStateActive   WeChatBotAuthorizationState = "active"
+	WeChatBotAuthorizationStateInactive WeChatBotAuthorizationState = "inactive"
+	WeChatBotAuthorizationStatePending  WeChatBotAuthorizationState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the WeChatBotAuthorizationState enum.
 func (e WeChatBotAuthorizationState) Valid() bool {
 	switch e {
-	case Active:
+	case WeChatBotAuthorizationStateActive:
 		return true
-	case Inactive:
+	case WeChatBotAuthorizationStateInactive:
 		return true
-	case Pending:
+	case WeChatBotAuthorizationStatePending:
 		return true
 	default:
 		return false
@@ -6113,6 +6152,48 @@ func (e WeChatBotProposalMode) Valid() bool {
 	case Manage:
 		return true
 	case Text:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatDeliveryFailedNoticeReason.
+const (
+	CheckRejected     WeChatDeliveryFailedNoticeReason = "check_rejected"
+	ContentUnsendable WeChatDeliveryFailedNoticeReason = "content_unsendable"
+	Expired           WeChatDeliveryFailedNoticeReason = "expired"
+	NotPermitted      WeChatDeliveryFailedNoticeReason = "not_permitted"
+	SendUnconfirmed   WeChatDeliveryFailedNoticeReason = "send_unconfirmed"
+)
+
+// Valid indicates whether the value is a known member of the WeChatDeliveryFailedNoticeReason enum.
+func (e WeChatDeliveryFailedNoticeReason) Valid() bool {
+	switch e {
+	case CheckRejected:
+		return true
+	case ContentUnsendable:
+		return true
+	case Expired:
+		return true
+	case NotPermitted:
+		return true
+	case SendUnconfirmed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WeChatDeliveryFailedNoticeType.
+const (
+	WechatDeliveryFailed WeChatDeliveryFailedNoticeType = "wechat_delivery_failed"
+)
+
+// Valid indicates whether the value is a known member of the WeChatDeliveryFailedNoticeType enum.
+func (e WeChatDeliveryFailedNoticeType) Valid() bool {
+	switch e {
+	case WechatDeliveryFailed:
 		return true
 	default:
 		return false
@@ -6652,25 +6733,25 @@ func (e WorkItemTaskExecutionSummaryDesiredControl) Valid() bool {
 
 // Defines values for ListLibraryDocumentsParamsView.
 const (
-	Owned     ListLibraryDocumentsParamsView = "owned"
-	Recent    ListLibraryDocumentsParamsView = "recent"
-	Shareable ListLibraryDocumentsParamsView = "shareable"
-	Shared    ListLibraryDocumentsParamsView = "shared"
-	Unfiled   ListLibraryDocumentsParamsView = "unfiled"
+	ListLibraryDocumentsParamsViewOwned     ListLibraryDocumentsParamsView = "owned"
+	ListLibraryDocumentsParamsViewRecent    ListLibraryDocumentsParamsView = "recent"
+	ListLibraryDocumentsParamsViewShareable ListLibraryDocumentsParamsView = "shareable"
+	ListLibraryDocumentsParamsViewShared    ListLibraryDocumentsParamsView = "shared"
+	ListLibraryDocumentsParamsViewUnfiled   ListLibraryDocumentsParamsView = "unfiled"
 )
 
 // Valid indicates whether the value is a known member of the ListLibraryDocumentsParamsView enum.
 func (e ListLibraryDocumentsParamsView) Valid() bool {
 	switch e {
-	case Owned:
+	case ListLibraryDocumentsParamsViewOwned:
 		return true
-	case Recent:
+	case ListLibraryDocumentsParamsViewRecent:
 		return true
-	case Shareable:
+	case ListLibraryDocumentsParamsViewShareable:
 		return true
-	case Shared:
+	case ListLibraryDocumentsParamsViewShared:
 		return true
-	case Unfiled:
+	case ListLibraryDocumentsParamsViewUnfiled:
 		return true
 	default:
 		return false
@@ -7501,6 +7582,53 @@ type CardChangedPayload struct {
 	// MessageId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	MessageId Id    `json:"message_id"`
 	Version   int64 `json:"version"`
+}
+
+// CcdtComputerState ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+type CcdtComputerState string
+
+// CcdtComputerStatus One owned Computer's CCDT connection.
+type CcdtComputerStatus struct {
+	CheckedAt   *time.Time `json:"checked_at,omitempty"`
+	ComputerId  string     `json:"computer_id"`
+	DisplayName string     `json:"display_name"`
+	Error       *CcdtError `json:"error,omitempty"`
+	ModelCount  int        `json:"model_count"`
+
+	// State ready when the Computer signed in and opened a session, failed when it could not, cleared when it is signed out, offline when it was not connected, unsupported when its Linger has no bundled ccdt, and disabled when its owner switched CCDT off for it.
+	State   CcdtComputerState `json:"state"`
+	Version *string           `json:"version,omitempty"`
+}
+
+// CcdtComputerSwitch Switches CCDT on or off for one owned Computer.
+type CcdtComputerSwitch struct {
+	Enabled bool `json:"enabled"`
+}
+
+// CcdtConnectionInput The CC Desk Tunnel service a person's Computers sign in to for the CCDT runtime: its wss address, the SHA-256 fingerprint of its certificate, and the service credential. The credential is sealed at rest and never returned.
+type CcdtConnectionInput struct {
+	Fingerprint string `json:"fingerprint"`
+	ServerUrl   string `json:"server_url"`
+	Token       string `json:"token"`
+}
+
+// CcdtConnectionView The person's saved CC Desk Tunnel service, without its credential, and the CCDT connection of each of their Computers.
+type CcdtConnectionView struct {
+	Computers   []CcdtComputerStatus `json:"computers"`
+	Configured  bool                 `json:"configured"`
+	Fingerprint *string              `json:"fingerprint,omitempty"`
+	Revision    *int                 `json:"revision,omitempty"`
+	ServerUrl   *string              `json:"server_url,omitempty"`
+
+	// StorageAvailable False when the deployment has no secret encryption key, so nothing can be saved.
+	StorageAvailable *bool      `json:"storage_available,omitempty"`
+	UpdatedAt        *time.Time `json:"updated_at,omitempty"`
+}
+
+// CcdtError defines model for CcdtError.
+type CcdtError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // CompleteExternalConnectionAuthorizationRequest defines model for CompleteExternalConnectionAuthorizationRequest.
@@ -8880,6 +9008,17 @@ type FileSegment struct {
 	Type      string  `json:"type"`
 }
 
+// GenerationLanguageRequest defines model for GenerationLanguageRequest.
+type GenerationLanguageRequest struct {
+	Language GenerationLanguageRequestLanguage `json:"language"`
+
+	// OnlyIfUnset Restore a device's saved choice only if the Account has none.
+	OnlyIfUnset *bool `json:"only_if_unset,omitempty"`
+}
+
+// GenerationLanguageRequestLanguage defines model for GenerationLanguageRequest.Language.
+type GenerationLanguageRequestLanguage string
+
 // GitHubRepository defines model for GitHubRepository.
 type GitHubRepository struct {
 	DefaultBranch string `json:"default_branch"`
@@ -9027,6 +9166,24 @@ type LatestMessageSummary struct {
 	// RoomSeq Monotonically increasing sequence allocated within one Room.
 	RoomSeq RoomSeq `json:"room_seq"`
 }
+
+// LibraryDocumentMoveRequest defines model for LibraryDocumentMoveRequest.
+type LibraryDocumentMoveRequest struct {
+	Destination SharedDocumentMoveRequest `json:"destination"`
+	Selection   LibraryDocumentSelection  `json:"selection"`
+}
+
+// LibraryDocumentSelection defines model for LibraryDocumentSelection.
+type LibraryDocumentSelection struct {
+	DocumentIds []Id `json:"document_ids"`
+
+	// SourceFolderId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
+	SourceFolderId *Id                          `json:"source_folder_id,omitempty"`
+	View           LibraryDocumentSelectionView `json:"view"`
+}
+
+// LibraryDocumentSelectionView defines model for LibraryDocumentSelection.View.
+type LibraryDocumentSelectionView string
 
 // LocalAgentRuntimeStatus defines model for LocalAgentRuntimeStatus.
 type LocalAgentRuntimeStatus struct {
@@ -11079,11 +11236,10 @@ type PersonalInsightList struct {
 // PersonalProfile defines model for PersonalProfile.
 type PersonalProfile struct {
 	// BuildingSince Set while the Profile is being written, by an Agent's build or a queued or running generation; when it started.
-	BuildingSince *time.Time                  `json:"building_since,omitempty"`
-	Current       *PersonalProfileRevision    `json:"current,omitempty"`
-	HasMore       bool                        `json:"has_more"`
-	History       []PersonalProfileRevision   `json:"history"`
-	Translation   *PersonalProfileTranslation `json:"translation,omitempty"`
+	BuildingSince *time.Time                `json:"building_since,omitempty"`
+	Current       *PersonalProfileRevision  `json:"current,omitempty"`
+	HasMore       bool                      `json:"has_more"`
+	History       []PersonalProfileRevision `json:"history"`
 }
 
 // PersonalProfileBackground The Background module; may be empty on partial profiles when another module carries content.
@@ -11217,6 +11373,9 @@ type PersonalProfileRevision struct {
 	// Id Opaque, case-sensitive identifier. Clients must not infer type or time from it.
 	Id Id `json:"id"`
 
+	// Language BCP 47 language of this revision's prose. Absent for untagged revisions.
+	Language *string `json:"language,omitempty"`
+
 	// Markdown The Markdown TeamHub rendered from profile.
 	Markdown string `json:"markdown"`
 
@@ -11263,21 +11422,6 @@ type PersonalProfileTimelineEntry struct {
 
 // PersonalProfileTimelineEntryKind Whether a timeline entry represents formal employment (jobs, internships, founding or running a company, faculty or research appointments, or ongoing consulting/independent practice — never individual papers, projects, or conference reviewing/submissions) or education (schools, degrees, academic programs).
 type PersonalProfileTimelineEntryKind string
-
-// PersonalProfileTranslation defines model for PersonalProfileTranslation.
-type PersonalProfileTranslation struct {
-	Language string `json:"language"`
-
-	// Profile The structured Personal Profile. Text fields are plain text: no line may start with "#", and scripts and images are rejected. Individual modules may be empty, while at least one module must carry content. TeamHub renders the Markdown (omitting empty modules). Invalid documents are rejected with profile_document_invalid or profile_module_empty and an issue naming the field.
-	Profile *PersonalProfileDocument `json:"profile,omitempty"`
-
-	// RevisionId Opaque, case-sensitive identifier. Clients must not infer type or time from it.
-	RevisionId Id                               `json:"revision_id"`
-	Status     PersonalProfileTranslationStatus `json:"status"`
-}
-
-// PersonalProfileTranslationStatus defines model for PersonalProfileTranslationStatus.
-type PersonalProfileTranslationStatus string
 
 // PersonalWiki defines model for PersonalWiki.
 type PersonalWiki struct {
@@ -13380,6 +13524,25 @@ type WeChatBotWakePolicy struct {
 	Groups         map[string]WeChatBotGroupPolicy `json:"groups"`
 }
 
+// WeChatDeliveryFailedNotice A reply to an incoming WeChat message did not reach WeChat, or its arrival could not be confirmed.
+type WeChatDeliveryFailedNotice struct {
+	Code *string `json:"code,omitempty"`
+
+	// DeliveryId Identifies the incoming message, so one failure is announced once.
+	DeliveryId string `json:"delivery_id"`
+
+	// Group Whether the message came from a group chat rather than a private one.
+	Group  bool                             `json:"group"`
+	Reason WeChatDeliveryFailedNoticeReason `json:"reason"`
+	Type   WeChatDeliveryFailedNoticeType   `json:"type"`
+}
+
+// WeChatDeliveryFailedNoticeReason defines model for WeChatDeliveryFailedNotice.Reason.
+type WeChatDeliveryFailedNoticeReason string
+
+// WeChatDeliveryFailedNoticeType defines model for WeChatDeliveryFailedNotice.Type.
+type WeChatDeliveryFailedNoticeType string
+
 // WebFreeSearchSource Built-in keyless free search source run locally in parallel.
 type WebFreeSearchSource string
 
@@ -14045,6 +14208,12 @@ type ListDocumentHistoryParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// OpenDocumentParams defines parameters for OpenDocument.
+type OpenDocumentParams struct {
+	// Background Skip Recent for session renewals and panels whose explicit opens are recorded separately.
+	Background *bool `form:"background,omitempty" json:"background,omitempty"`
+}
+
 // ListDocumentVersionsParams defines parameters for ListDocumentVersions.
 type ListDocumentVersionsParams struct {
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -14269,12 +14438,6 @@ type SearchTenantMessagesParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
-// GetPersonalProfileParams defines parameters for GetPersonalProfile.
-type GetPersonalProfileParams struct {
-	// Lang Optional BCP 47 display language tag (for example zh-CN). Ignored when English or when server-side profile translation is disabled.
-	Lang *string `form:"lang,omitempty" json:"lang,omitempty"`
-}
-
 // ListPersonalWikiDocumentsParams defines parameters for ListPersonalWikiDocuments.
 type ListPersonalWikiDocumentsParams struct {
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -14470,6 +14633,9 @@ type UnarchiveWorkItemParams struct {
 // ChangeEmailJSONRequestBody defines body for ChangeEmail for application/json ContentType.
 type ChangeEmailJSONRequestBody = EmailChangeRequest
 
+// SetAccountGenerationLanguageJSONRequestBody defines body for SetAccountGenerationLanguage for application/json ContentType.
+type SetAccountGenerationLanguageJSONRequestBody = GenerationLanguageRequest
+
 // ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
 type ChangePasswordJSONRequestBody = PasswordChangeRequest
 
@@ -14653,6 +14819,12 @@ type PutAgentSkillBindingJSONRequestBody = AgentSkillBindingPutRequest
 // UploadAgentSkillPackageMultipartRequestBody defines body for UploadAgentSkillPackage for multipart/form-data ContentType.
 type UploadAgentSkillPackageMultipartRequestBody = AgentSkillPackageUploadRequest
 
+// SaveCcdtConnectionJSONRequestBody defines body for SaveCcdtConnection for application/json ContentType.
+type SaveCcdtConnectionJSONRequestBody = CcdtConnectionInput
+
+// SetCcdtComputerJSONRequestBody defines body for SetCcdtComputer for application/json ContentType.
+type SetCcdtComputerJSONRequestBody = CcdtComputerSwitch
+
 // OpenDirectRoomJSONRequestBody defines body for OpenDirectRoom for application/json ContentType.
 type OpenDirectRoomJSONRequestBody = DirectRoomOpenRequest
 
@@ -14712,6 +14884,12 @@ type CreateTenantMyDocumentFolderJSONRequestBody = DocumentFolderCreateRequest
 
 // UpdateTenantMyDocumentPlacementJSONRequestBody defines body for UpdateTenantMyDocumentPlacement for application/json ContentType.
 type UpdateTenantMyDocumentPlacementJSONRequestBody = DocumentPlacementUpdateRequest
+
+// MoveLibraryDocumentsJSONRequestBody defines body for MoveLibraryDocuments for application/json ContentType.
+type MoveLibraryDocumentsJSONRequestBody = LibraryDocumentMoveRequest
+
+// TrashLibraryDocumentsJSONRequestBody defines body for TrashLibraryDocuments for application/json ContentType.
+type TrashLibraryDocumentsJSONRequestBody = LibraryDocumentSelection
 
 // PutTodayPocketNoteJSONRequestBody defines body for PutTodayPocketNote for application/json ContentType.
 type PutTodayPocketNoteJSONRequestBody = PocketNoteUpdateRequest
@@ -15754,6 +15932,34 @@ func (t *MessageNotice) MergeWebLocalSearchUpdatedNotice(v WebLocalSearchUpdated
 	return err
 }
 
+// AsWeChatDeliveryFailedNotice returns the union data inside the MessageNotice as a WeChatDeliveryFailedNotice
+func (t MessageNotice) AsWeChatDeliveryFailedNotice() (WeChatDeliveryFailedNotice, error) {
+	var body WeChatDeliveryFailedNotice
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWeChatDeliveryFailedNotice overwrites any union data inside the MessageNotice as the provided WeChatDeliveryFailedNotice
+func (t *MessageNotice) FromWeChatDeliveryFailedNotice(v WeChatDeliveryFailedNotice) error {
+	v.Type = "wechat_delivery_failed"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeWeChatDeliveryFailedNotice performs a merge with any union data inside the MessageNotice, using the provided WeChatDeliveryFailedNotice
+func (t *MessageNotice) MergeWeChatDeliveryFailedNotice(v WeChatDeliveryFailedNotice) error {
+	v.Type = "wechat_delivery_failed"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t MessageNotice) Discriminator() (string, error) {
 	var discriminator struct {
 		Discriminator string `json:"type"`
@@ -15780,6 +15986,8 @@ func (t MessageNotice) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWebSearchTipNotice()
 	case "web_site_access":
 		return t.AsWebSiteAccessNotice()
+	case "wechat_delivery_failed":
+		return t.AsWeChatDeliveryFailedNotice()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}

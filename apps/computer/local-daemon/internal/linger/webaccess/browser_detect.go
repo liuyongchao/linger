@@ -80,7 +80,9 @@ func withoutEnvKey(env []string, key string) []string {
 
 // discoverBrowserExecutable returns the installed system Chrome, Chromium, or
 // Edge binary path without ever bundling a browser. Overridden in unit tests.
-var discoverBrowserExecutable = localtools.ManagedBrowserExecutable
+var discoverBrowserExecutable = func(env []string) string {
+	return localtools.ManagedBrowserExecutable(env)
+}
 
 // createAnonymousProfileDir creates a private throwaway user-data-dir for
 // anonymous browsing. Snap-packaged Chromium on Linux cannot lock profiles in

@@ -10,7 +10,12 @@ import type { BotConfig } from "./config.js";
 import { normalizeMessage, requireValue, type EventRecord } from "./policy.js";
 
 type DirectoryItem = components["schemas"]["WeChatBotDirectoryItem"];
-class TemporaryNativeFailure extends Error {}
+export class NativeRequestFailed extends Error {
+  constructor(readonly status: number) {
+    super("Native request failed");
+  }
+}
+class TemporaryNativeFailure extends NativeRequestFailed {}
 export interface HistoryRequest {
   scope: string;
   group: string;
@@ -138,8 +143,8 @@ export class NativeClient {
         response.status === 429 ||
         response.status === 408
       )
-        throw new TemporaryNativeFailure("Native unavailable");
-      throw new Error("Native request failed");
+        throw new TemporaryNativeFailure(response.status);
+      throw new NativeRequestFailed(response.status);
     }
     return response;
   }

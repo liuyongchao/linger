@@ -371,13 +371,13 @@ func checkSetupModelWithStackPlan(ctx context.Context, tool Tool, environment ma
 			return doc, nil
 		}
 		if state == "quant_mismatch" {
-			return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, nil), nil
+			return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, nil)
 		}
 		return checkFromPlan(modelID, raw), nil
 	}
 	firstCode := planErrorCode(first.stdout)
 	if quant != "" && (firstCode == "MEMORY_INSUFFICIENT" || firstCode == "DISK_INSUFFICIENT") {
-		return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, &first), nil
+		return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, &first)
 	}
 	doc.OK = true
 	doc.Fits = false
@@ -611,7 +611,7 @@ func validSetupErrorCode(code string) bool {
 	return true
 }
 
-func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]string, id, quant, baseDir string, shareGPU bool, out, modelID string, fallback *toolRun) SetupCheckDocument {
+func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]string, id, quant, baseDir string, shareGPU bool, out, modelID string, fallback *toolRun) (SetupCheckDocument, error) {
 	doc := SetupCheckDocument{Schema: setupCheckSchema, Library: modelID, OK: true}
 	if quant == "" {
 		if fallback != nil {
@@ -620,17 +620,17 @@ func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]str
 			if doc.Code == "" {
 				doc.Code = "PLAN_FAILED"
 			}
-			return doc
+			return doc, nil
 		}
 		doc.Fits = false
 		doc.Code = "MODEL_SUBSTITUTED"
-		return doc
+		return doc, nil
 	}
 	pinned, err := runStackPlan(ctx, tool, environment, id, quant, baseDir, shareGPU, out)
 	if err != nil {
 		doc.Fits = false
 		doc.Code = CodeToolFailed
-		return doc
+		return doc, nil
 	}
 	if pinned.exitCode != 0 {
 		code := planErrorCode(pinned.stdout)
@@ -640,22 +640,22 @@ func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]str
 			if doc.Code == "" {
 				doc.Code = "PLAN_FAILED"
 			}
-			return doc
+			return doc, nil
 		}
 		doc.Fits = false
 		if code == "" {
 			code = "PLAN_FAILED"
 		}
 		doc.Code = code
-		return doc
+		return doc, nil
 	}
 	raw, readErr := os.ReadFile(out)
 	if readErr != nil || inspectPlan(raw, id, quant) != "match" {
 		doc.Fits = false
 		doc.Code = "MODEL_SUBSTITUTED"
-		return doc
+		return doc, nil
 	}
-	return checkFromPlan(modelID, raw)
+	return checkFromPlan(modelID, raw), nil
 }
 
 func checkFromPlan(modelID string, raw []byte) SetupCheckDocument {

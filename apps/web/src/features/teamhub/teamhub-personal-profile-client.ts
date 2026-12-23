@@ -9,10 +9,7 @@ import type {
 import { teamHubData as data, type TeamHubApi } from "./teamhub-api";
 
 export interface TeamHubPersonalProfileClient {
-  getPersonalProfile(
-    tenantId: string,
-    language?: string,
-  ): Promise<TeamHubPersonalProfile>;
+  getPersonalProfile(tenantId: string): Promise<TeamHubPersonalProfile>;
   replacePersonalProfile(
     tenantId: string,
     input: TeamHubPersonalProfileReplaceInput,
@@ -31,15 +28,10 @@ export function createHttpTeamHubPersonalProfileClient(
 ): TeamHubPersonalProfileClient {
   const tenant = (tenantId: string) => ({ path: { tenantId } });
   return {
-    getPersonalProfile: (tenantId, language) =>
+    getPersonalProfile: (tenantId) =>
       data(
         api.GET("/v0/tenants/{tenantId}/personal-profile", {
-          params: {
-            ...tenant(tenantId),
-            ...(language && language !== "en"
-              ? { query: { lang: language } }
-              : {}),
-          },
+          params: tenant(tenantId),
         }),
       ),
     replacePersonalProfile: (tenantId, body) =>

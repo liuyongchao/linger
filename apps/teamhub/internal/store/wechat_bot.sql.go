@@ -11,6 +11,57 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getWeChatBotFailedJob = `-- name: GetWeChatBotFailedJob :one
+SELECT job.chat_id,
+       EXISTS (
+           SELECT 1 FROM messages notice
+           WHERE notice.room_id=room.id AND notice.message_kind='room_notice'
+             AND notice.notice->>'type'='wechat_delivery_failed'
+             AND notice.notice->>'delivery_id'=job.source_key
+       )::boolean AS announced
+FROM wechat_bot_binding bot
+JOIN wechat_bot_events job ON job.binding=bot.singleton AND job.native_message_id IS NOT NULL
+JOIN rooms room ON room.id=bot.room_id AND room.tenant_id=bot.tenant_id
+    AND room.direct_human_actor_id=bot.human_id AND room.direct_agent_actor_id=bot.agent_id
+    AND room.deleted_at IS NULL AND room.deletion_started_at IS NULL
+JOIN actors owner ON owner.id=bot.human_id AND owner.tenant_id=bot.tenant_id
+    AND owner.account_id=bot.account_id AND owner.kind='human'
+WHERE bot.tenant_id=$1::text AND bot.account_id=$2::text
+    AND bot.human_id=$3::text AND bot.room_id=$4::text
+    AND bot.agent_id=$5::text AND bot.runtime_agent_id=$6::text
+    AND job.source_key=$7::text AND job.state IN ('failed','uncertain')
+`
+
+type GetWeChatBotFailedJobParams struct {
+	TenantID       string `json:"tenant_id"`
+	AccountID      string `json:"account_id"`
+	HumanID        string `json:"human_id"`
+	RoomID         string `json:"room_id"`
+	AgentID        string `json:"agent_id"`
+	RuntimeAgentID string `json:"runtime_agent_id"`
+	SourceKey      string `json:"source_key"`
+}
+
+type GetWeChatBotFailedJobRow struct {
+	ChatID    pgtype.Text `json:"chat_id"`
+	Announced bool        `json:"announced"`
+}
+
+func (q *Queries) GetWeChatBotFailedJob(ctx context.Context, arg GetWeChatBotFailedJobParams) (GetWeChatBotFailedJobRow, error) {
+	row := q.db.QueryRow(ctx, getWeChatBotFailedJob,
+		arg.TenantID,
+		arg.AccountID,
+		arg.HumanID,
+		arg.RoomID,
+		arg.AgentID,
+		arg.RuntimeAgentID,
+		arg.SourceKey,
+	)
+	var i GetWeChatBotFailedJobRow
+	err := row.Scan(&i.ChatID, &i.Announced)
+	return i, err
+}
+
 const getWeChatBotJob = `-- name: GetWeChatBotJob :one
 SELECT job.state, job.message_id, job.run_id, job.published_message_id,
        job.final_text, job.files, bot.shared_room_id,

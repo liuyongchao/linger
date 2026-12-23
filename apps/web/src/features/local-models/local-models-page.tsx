@@ -136,6 +136,7 @@ import {
   type ModelStatus,
 } from "./local-models-rules";
 import { type ByokDraftState, ByokPanel, isByokDraftDirty } from "./byok-panel";
+import { CcdtPanel } from "./ccdt-panel";
 import {
   ModelSourceTabs,
   type ModelsPageTab,
@@ -512,7 +513,11 @@ function ComputerModels({
     tenantId,
   ]);
   const status = source.data?.status;
-  const [tab, setTab] = useState<ModelsPageTab | null>(null);
+  const [searchParams] = useSearchParams();
+  // A Computer's CCDT tile links here with ?tab=ccdt.
+  const [tab, setTab] = useState<ModelsPageTab | null>(() =>
+    searchParams.get("tab") === "ccdt" ? "ccdt" : null,
+  );
   // A Computer on a subscription opens on Local model, which offers the way
   // off it; the Subscription tab is not offered.
   const shownTab: ModelsPageTab =
@@ -698,7 +703,8 @@ function ComputerModels({
     }
   }
 
-  const showHeaderUtilities = Boolean(view?.available) && shownTab !== "byok";
+  const showHeaderUtilities =
+    Boolean(view?.available) && shownTab !== "byok" && shownTab !== "ccdt";
   const showTabsSkeleton =
     !status && hasOwnedSource && !offline && source.isPending;
 
@@ -842,7 +848,9 @@ function ComputerModels({
             </p>
           ) : null}
           {feedback}
-          {status && shownTab === "byok" ? (
+          {status && shownTab === "ccdt" ? (
+            <CcdtPanel tenantId={tenantId} />
+          ) : status && shownTab === "byok" ? (
             <>
               {offline && view ? (
                 <Notice>

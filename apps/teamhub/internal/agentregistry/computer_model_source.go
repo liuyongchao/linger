@@ -16,6 +16,11 @@ import (
 // sentinel model are also included so upgrading users can migrate them without
 // disturbing native subscription Agents.
 func matchesModelSourceSwitchScope(onlyRuntimeType, runtimeType, runtimeModel string) bool {
+	// A CCDT Agent runs on the CC Desk Tunnel service, not on the
+	// Computer's model source, so a model source switch leaves it alone.
+	if runtimeType == "ccdt" {
+		return false
+	}
 	if onlyRuntimeType == "" || runtimeType == onlyRuntimeType {
 		return true
 	}

@@ -76,6 +76,9 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/CapabilityRuntimeSetup",
         },
         {
+          $ref: "#/$defs/CapabilityCcdt",
+        },
+        {
           $ref: "#/$defs/OperationPrepare",
         },
         {
@@ -117,9 +120,6 @@ export const runnerGatewayEnvelopeSchema = {
         },
         {
           $ref: "#/$defs/RunnerHeartbeat",
-        },
-        {
-          $ref: "#/$defs/RunnerActiveOperations",
         },
         {
           $ref: "#/$defs/RunnerRuntimeDiagnostics",
@@ -236,7 +236,13 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/CapabilityRuntimeSetupSucceeded",
         },
         {
+          $ref: "#/$defs/CapabilityCcdtSucceeded",
+        },
+        {
           $ref: "#/$defs/CapabilityRuntimeSetupFailed",
+        },
+        {
+          $ref: "#/$defs/CapabilityCcdtFailed",
         },
         {
           $ref: "#/$defs/OperationPrepared",
@@ -338,7 +344,6 @@ export const runnerGatewayEnvelopeSchema = {
         "byok_concurrency",
         "model_invoke_delta",
         "antigravity_model_source",
-        "freehand_runtime",
         "activity_progress",
       ],
     },
@@ -370,7 +375,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["type", "status", "protocol", "checked_at", "models"],
       properties: {
         type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         status: {
           enum: [
@@ -493,7 +498,7 @@ export const runnerGatewayEnvelopeSchema = {
     },
     RuntimeDiagnostics: {
       type: "array",
-      minItems: 0,
+      minItems: 1,
       maxItems: 5,
       items: {
         $ref: "#/$defs/RuntimeDiagnostic",
@@ -604,7 +609,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         provider_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         status: {
           enum: ["online", "offline", "unavailable"],
@@ -987,7 +992,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         kind: {
           const: "run.start",
@@ -2046,7 +2051,7 @@ export const runnerGatewayEnvelopeSchema = {
         runtime: {
           description:
             'Active runtime for the model source; "antigravity" is sent only after a runner.welcome whose service_features names antigravity_model_source.',
-          enum: ["claude", "codex", "pi", "antigravity", "freehand"],
+          enum: ["claude", "codex", "pi", "antigravity"],
         },
         runtime_model: {
           description:
@@ -2162,7 +2167,7 @@ export const runnerGatewayEnvelopeSchema = {
               enum: ["local", "subscription", "byok"],
             },
             runtime: {
-              enum: ["claude", "codex", "pi", "antigravity", "freehand"],
+              enum: ["claude", "codex", "pi", "antigravity"],
             },
             local_model_id: {
               $ref: "#/$defs/LocalModelId",
@@ -2372,7 +2377,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["runtime", "phase"],
       properties: {
         runtime: {
-          enum: ["codex", "claude", "antigravity", "freehand"],
+          enum: ["codex", "claude", "antigravity"],
         },
         phase: {
           enum: [
@@ -2425,7 +2430,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity", "freehand"],
+              enum: ["codex", "claude", "antigravity"],
             },
             action: {
               enum: [
@@ -2467,7 +2472,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity", "freehand"],
+              enum: ["codex", "claude", "antigravity"],
             },
             action: {
               enum: [
@@ -2507,7 +2512,7 @@ export const runnerGatewayEnvelopeSchema = {
               const: "runtime_setup",
             },
             runtime: {
-              enum: ["codex", "claude", "antigravity", "freehand"],
+              enum: ["codex", "claude", "antigravity"],
             },
             action: {
               enum: [
@@ -2518,6 +2523,149 @@ export const runnerGatewayEnvelopeSchema = {
                 "submit_code",
                 "cancel",
               ],
+            },
+            error: {
+              $ref: "#/$defs/AgentRunnerError",
+            },
+            outcome: {
+              const: "failed",
+            },
+          },
+        },
+      ],
+    },
+    CcdtConnection: {
+      type: "object",
+      additionalProperties: false,
+      required: ["server_url", "fingerprint", "token", "revision"],
+      description:
+        "A CC Desk Tunnel server the owner signed in to from Settings. The token travels only between the Agent Service and the owner's Computers.",
+      properties: {
+        server_url: {
+          type: "string",
+          minLength: 6,
+          maxLength: 512,
+          pattern: "^wss://",
+        },
+        fingerprint: {
+          type: "string",
+          minLength: 1,
+          maxLength: 200,
+        },
+        token: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4096,
+        },
+        revision: {
+          $ref: "#/$defs/PositiveInteger",
+        },
+      },
+    },
+    CcdtStatus: {
+      type: "object",
+      additionalProperties: false,
+      required: ["state", "checked_at", "models"],
+      properties: {
+        state: {
+          enum: ["ready", "failed", "cleared"],
+        },
+        checked_at: {
+          $ref: "#/$defs/Timestamp",
+        },
+        version: {
+          type: "string",
+          minLength: 1,
+          maxLength: 120,
+        },
+        models: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            $ref: "#/$defs/RuntimeModel",
+          },
+        },
+        error: {
+          $ref: "#/$defs/AgentRunnerError",
+        },
+      },
+    },
+    CapabilityCcdt: {
+      type: "object",
+      unevaluatedProperties: false,
+      allOf: [
+        {
+          $ref: "#/$defs/LocalSkillCommandIdentity",
+        },
+        {
+          type: "object",
+          required: ["type", "kind", "action"],
+          properties: {
+            type: {
+              const: "execute",
+            },
+            kind: {
+              const: "ccdt",
+            },
+            action: {
+              enum: ["configure", "test", "clear"],
+            },
+            connection: {
+              $ref: "#/$defs/CcdtConnection",
+            },
+          },
+        },
+      ],
+    },
+    CapabilityCcdtSucceeded: {
+      type: "object",
+      unevaluatedProperties: false,
+      allOf: [
+        {
+          $ref: "#/$defs/LocalSkillCommandIdentity",
+        },
+        {
+          type: "object",
+          required: ["type", "kind", "action", "status", "outcome"],
+          properties: {
+            type: {
+              const: "executed",
+            },
+            kind: {
+              const: "ccdt",
+            },
+            action: {
+              enum: ["configure", "test", "clear"],
+            },
+            status: {
+              $ref: "#/$defs/CcdtStatus",
+            },
+            outcome: {
+              const: "succeeded",
+            },
+          },
+        },
+      ],
+    },
+    CapabilityCcdtFailed: {
+      type: "object",
+      unevaluatedProperties: false,
+      allOf: [
+        {
+          $ref: "#/$defs/LocalSkillCommandIdentity",
+        },
+        {
+          type: "object",
+          required: ["type", "kind", "action", "error", "outcome"],
+          properties: {
+            type: {
+              const: "executed",
+            },
+            kind: {
+              const: "ccdt",
+            },
+            action: {
+              enum: ["configure", "test", "clear"],
             },
             error: {
               $ref: "#/$defs/AgentRunnerError",
@@ -6210,7 +6358,7 @@ export const runnerGatewayEnvelopeSchema = {
           minItems: 0,
           uniqueItems: true,
           items: {
-            enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+            enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
           },
         },
         runtime_diagnostics: {
@@ -6313,39 +6461,6 @@ export const runnerGatewayEnvelopeSchema = {
         },
       },
     },
-    RunnerActiveOperations: {
-      type: "object",
-      additionalProperties: false,
-      description:
-        "The exact FreeHand operation inventory omitted from runner.hello, sent once after a welcome advertising freehand_runtime and before retained operation events.",
-      required: [
-        "type",
-        "protocol_version",
-        "runner_id",
-        "connection_epoch",
-        "active_operations",
-      ],
-      properties: {
-        type: {
-          const: "runner.active_operations",
-        },
-        protocol_version: {
-          $ref: "#/$defs/ProtocolVersion",
-        },
-        runner_id: {
-          $ref: "#/$defs/Id",
-        },
-        connection_epoch: {
-          $ref: "#/$defs/PositiveInteger",
-        },
-        active_operations: {
-          type: "array",
-          items: {
-            $ref: "#/$defs/ActiveOperation",
-          },
-        },
-      },
-    },
     RunnerHeartbeat: {
       type: "object",
       additionalProperties: false,
@@ -6410,8 +6525,6 @@ export const runnerGatewayEnvelopeSchema = {
         },
         runtime_diagnostics: {
           $ref: "#/$defs/RuntimeDiagnostics",
-          type: "array",
-          minItems: 1,
         },
         windows_git_bash: {
           description:
@@ -6556,7 +6669,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["type"],
       properties: {
         type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         model: {
           type: "string",
@@ -7168,7 +7281,7 @@ export const runnerGatewayEnvelopeSchema = {
       required: ["provider_type", "session_id"],
       properties: {
         provider_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         session_id: {
           type: "string",
@@ -7305,7 +7418,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         host_access: {
           const: "trusted",
@@ -7441,7 +7554,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
       },
     },
@@ -7769,7 +7882,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         execution_context_key: {
           $ref: "#/$defs/ExecutionContextKey",
@@ -7855,7 +7968,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         execution_context_key: {
           $ref: "#/$defs/ExecutionContextKey",
@@ -7921,7 +8034,7 @@ export const runnerGatewayEnvelopeSchema = {
           $ref: "#/$defs/Id",
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         model: {
           description:
@@ -9124,7 +9237,7 @@ export const runnerGatewayEnvelopeSchema = {
           ],
         },
         runtime_type: {
-          enum: ["codex", "claude", "pi", "antigravity", "freehand"],
+          enum: ["codex", "claude", "pi", "antigravity", "ccdt"],
         },
         runtime_version: {
           type: "string",

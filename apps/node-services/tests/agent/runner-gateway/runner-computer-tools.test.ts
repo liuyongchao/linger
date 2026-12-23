@@ -1,4 +1,3 @@
-import { acceptNegotiatedConnection } from "../test-support/runner-gateway.js";
 import type {
   AgentToDaemonEnvelope,
   ComputerToolCall,
@@ -42,8 +41,7 @@ const connect = async () => {
     }),
   );
   const sent: AgentToDaemonEnvelope[] = [];
-  const connection = await acceptNegotiatedConnection(
-    gateway,
+  const connection = await gateway.acceptConnection(
     {
       runnerId: "computer-local",
       credentialGeneration: 0,

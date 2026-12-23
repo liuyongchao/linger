@@ -359,33 +359,6 @@ describe("TeamHubClient", () => {
     );
   });
 
-  it("times out chat uploads only after a stall", async () => {
-    vi.useFakeTimers();
-    try {
-      const request = new FakeXmlHttpRequest();
-      const client = createHttpTeamHubClient({
-        xhrFactory: () => request as unknown as XMLHttpRequest,
-      });
-      const upload = client.uploadMessageAttachment(
-        "room-1",
-        new File(["sample"], "sample.zip"),
-        "slow-message-upload",
-        { timeoutMs: 1_000 },
-      );
-      const result = expect(upload).rejects.toThrow(/timed out/);
-      expect(request.timeout).toBe(0);
-      vi.advanceTimersByTime(750);
-      request.reportProgress(3, 6);
-      vi.advanceTimersByTime(750);
-      expect(request.aborted).toBe(false);
-      vi.advanceTimersByTime(250);
-      expect(request.aborted).toBe(true);
-      await result;
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("binds multipart upload cancellation and timeout to the request", async () => {
     const request = new FakeXmlHttpRequest();
     const controller = new AbortController();

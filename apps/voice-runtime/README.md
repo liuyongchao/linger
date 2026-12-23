@@ -58,7 +58,7 @@ In Settings → Voice → Cloud, save an xAI key for Grok (`grok-voice-3.0`, Car
 
 When both keys are available, select a provider row to set the preference for this device and tenant. Grok remains the default. An explicit engine selection never falls back to another cloud provider. Local speech stays local. Unknown explicit engines are rejected.
 
-Apply TeamHub migration `00929_openai_live_key.sql` first, upgrade Node Services and Voice Runtime together, then upgrade TeamHub and Web. Confirm the OpenAI worker registers before enabling GPT-Live calls. Only `--openai-live` registers the LiveKit target `linger-openai-live-runtime`. If that worker is missing during an upgrade, the dispatch waits for reconciliation and cannot be served by a legacy Grok worker. Both providers use the same Live agent code. Each worker receives only the keys its engines require.
+Apply TeamHub migration `00926_openai_live_key.sql` first, upgrade Node Services and Voice Runtime together, then upgrade TeamHub and Web. Confirm the OpenAI worker registers before enabling GPT-Live calls. Only `--openai-live` registers the LiveKit target `linger-openai-live-runtime`. If that worker is missing during an upgrade, the dispatch waits for reconciliation and cannot be served by a legacy Grok worker. Both providers use the same Live agent code. Each worker receives only the keys its engines require.
 
 The OpenAI adapter opens the socket while fetching room context. Its voice handles short conversation directly and delegates tool work to `gpt-5.6-luna`. Both engines receive the same enabled TeamHub, application and device tools, including confirmation requirements. GPT-Live applies speed changes through voice instructions, so the requested multiplier is approximate.
 

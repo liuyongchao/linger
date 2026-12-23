@@ -340,61 +340,6 @@ describe("ArtifactFiles", () => {
     expect(res.path).toContain("custom.xyz");
   });
 
-  it("removes a partial large file after a stream error", async () => {
-    const root = await makeTempDir("linger-artifact-files-stream-");
-    const downloadsDir = path.join(root, "downloads");
-    const host = new ArtifactFiles({
-      cacheRoot: path.join(root, "cache"),
-      downloadsDir,
-      resolveServerUrl: () => "http://127.0.0.1:3000",
-      fetchFile: async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new Uint8Array([1]));
-            },
-            pull(controller) {
-              controller.error(new Error("Transfer interrupted"));
-            },
-          }),
-          { headers: { "content-length": String(834 * 1024 * 1024) } },
-        ),
-      openPath: vi.fn(),
-      showItemInFolder: vi.fn(),
-    });
-
-    await expect(
-      host.downloadFile({ documentId: "doc_large", filename: "data.zip" }),
-    ).resolves.toMatchObject({
-      ok: false,
-      code: "DOWNLOAD_FAILED",
-      message: "Transfer interrupted",
-    });
-    expect(await fs.readdir(downloadsDir)).toEqual([]);
-  });
-
-  it("does not open a pending response after exhausting retries", async () => {
-    const root = await makeTempDir("linger-artifact-files-pending-");
-    const openPath = vi.fn();
-    const host = new ArtifactFiles({
-      cacheRoot: path.join(root, "cache"),
-      downloadsDir: path.join(root, "downloads"),
-      resolveServerUrl: () => "http://127.0.0.1:3000",
-      fetchFile: async () =>
-        new Response("pending", {
-          status: 202,
-          headers: { "retry-after": "0.2" },
-        }),
-      openPath,
-      showItemInFolder: vi.fn(),
-    });
-
-    await expect(
-      host.openWithDefaultApp({ documentId: "doc_pending", filename: "a.pdf" }),
-    ).resolves.toMatchObject({ ok: false, code: "DOWNLOAD_FAILED" });
-    expect(openPath).not.toHaveBeenCalled();
-  });
-
   it("rejects traversal IDs cleanly", async () => {
     const root = await makeTempDir("linger-artifact-files-bad-");
     const host = new ArtifactFiles({

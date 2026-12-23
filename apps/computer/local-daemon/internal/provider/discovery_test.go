@@ -53,15 +53,8 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	var runtimeTypes []string
-	for _, diagnostic := range result.Diagnostics {
-		runtimeTypes = append(runtimeTypes, diagnostic.Type)
-	}
-	if !slices.Equal(runtimeTypes, []string{"codex", "claude", "pi", "antigravity", "freehand"}) || result.Diagnostics[0].Status != "ready" || result.Installations["codex"].ExecutablePath != canonical {
+	if len(result.Diagnostics) != 4 || result.Diagnostics[0].Status != "ready" || result.Installations["codex"].ExecutablePath != canonical {
 		t.Fatalf("result=%+v", result)
-	}
-	if result.Diagnostics[4].Status != "not_installed" {
-		t.Fatalf("uninstalled FreeHand=%+v", result.Diagnostics[4])
 	}
 }
 

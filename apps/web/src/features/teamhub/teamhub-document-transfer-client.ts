@@ -130,7 +130,7 @@ export function createTeamHubDocumentTransferClient({
         teamHubUrl(baseUrl, "/v0/rooms/{roomId}/message-attachment-uploads", {
           path: { roomId },
         }),
-        { file, idempotencyKey, ...uploadOptions, idleTimeout: true },
+        { file, idempotencyKey, ...uploadOptions },
       ),
     uploadRoomDocumentAssetContent: (documentAssetId, content) =>
       teamHubData(

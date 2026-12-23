@@ -5002,7 +5002,9 @@ describe("Featured Inkling 2 Mini spotlight", () => {
       selected: true,
     });
     // Voice models live on Settings › Voice, and service API keys live on Settings › Services.
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    // Local model, BYOK and CCDT.
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(screen.getByRole("tab", { name: "CCDT" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /Voice/u })).toBeNull();
     expect(screen.queryByRole("tab", { name: /API keys/u })).toBeNull();
     expect(

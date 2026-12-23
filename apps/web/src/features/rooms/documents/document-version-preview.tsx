@@ -23,7 +23,6 @@ import {
   resolveArtifactPreviewMediaType,
 } from "@/features/rooms/files/artifact-renderer-policy";
 import {
-  downloadLatestFile,
   loadArtifactPreview,
   triggerArtifactDownload,
 } from "@/features/rooms/files/artifact-preview-loader";
@@ -34,6 +33,7 @@ import { libraryMessages } from "@/features/library/library.messages";
 import { translate } from "@/i18n/language";
 import { useT } from "@/i18n/use-translation";
 
+import { DocumentBodySkeleton } from "./document-body-skeleton";
 import { documentPageMessages as m } from "./document-page.messages";
 
 interface LoadedDocumentPreview {
@@ -164,10 +164,10 @@ export function DocumentVersionPreview({
     setDownloading(true);
     setError(null);
     try {
-      const source = await downloadLatestFile(client, document.id, {
+      const content = await client.downloadLatestDocument(document.id, {
         signal: controller.signal,
       });
-      triggerArtifactDownload(source, previewFilename);
+      triggerArtifactDownload(content.blob, previewFilename);
     } catch (downloadError) {
       if (!controller.signal.aborted) {
         setError(
@@ -210,6 +210,7 @@ export function DocumentVersionPreview({
     );
   }
   if (!preview) {
+    if (wikiPage) return <DocumentBodySkeleton />;
     return (
       <div
         className="flex min-h-full items-center justify-center gap-2 text-sm text-app-muted"

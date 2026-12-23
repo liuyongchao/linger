@@ -29,6 +29,11 @@
         "LINGER_DISABLE_AGENT_MEMORY_MAINTENANCE"
       ]
     },
+    "voice-native-inference": {
+      "owner": "docs",
+      "description": "Set LINGER_DISABLE_NATIVE_INFERENCE to 1 or true to force the pure-JS voice activity and end-of-turn detectors on CPUs the native inference library cannot run on. The runtime detects such CPUs on its own.",
+      "names": ["LINGER_DISABLE_NATIVE_INFERENCE"]
+    },
     "listeners": {
       "owner": "code-default",
       "description": "host:port each process listens on. Code defaults bind loopback at the port of the service URL in .env.example; images and Compose listen on every interface. Named in .env.example prose only, so a template copy never moves a listener away from its URL.",
@@ -244,26 +249,6 @@
         "RELAY_PUSH_SEAL_KEY",
         "RELAY_PUSH_EXPO_ACCESS_TOKEN",
         "RELAY_PUSH_EXPO_URL"
-      ]
-    },
-    "freehand": {
-      "owner": "apps/computer/AGENTS.md",
-      "description": "Managed FreeHand runtime, installer isolation, and private permission hook environment. FreeHand is supported on macOS and Linux only.",
-      "names": [
-        "LINGER_FREEHAND_PATH",
-        "FREEHAND_HOME",
-        "LINGER_FREEHAND_HOOK",
-        "FREEHAND_INSTALL_SPEC",
-        "UV_UNMANAGED_INSTALL",
-        "UV_NO_CONFIG",
-        "UV_PYTHON_BIN_DIR",
-        "UV_NO_MODIFY_PATH",
-        "UV_TOOL_DIR",
-        "UV_TOOL_BIN_DIR",
-        "UV_PYTHON_INSTALL_DIR",
-        "UV_CACHE_DIR",
-        "UV_PYTHON_PREFERENCE",
-        "XDG_BIN_HOME"
       ]
     }
   }

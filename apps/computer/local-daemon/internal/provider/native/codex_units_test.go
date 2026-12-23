@@ -354,66 +354,6 @@ func jsonNumber(n int) string {
 	return string(encoded)
 }
 
-func TestCodexSteerDrainsStdoutAfterLeaderExit(t *testing.T) {
-	// The process-wide timing worker for turn/completed outlives a synctest bubble.
-	FlushTimings()
-	for _, tc := range []struct {
-		name, effect, reason string
-	}{
-		{"consumed", "", ""},
-		{"ended", "definitely_not_applied", "no_active_turn"},
-		{"lost", "uncertain", "transport"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				transport, requests, replies := codexPipeTransport(t)
-				proc := &codexProcess{transport: transport, waitDone: make(chan struct{}), threadID: "thread"}
-				op := newCodexOperation(proc, Profile{}, RunSpec{}, "", 1, true, false, slog.New(slog.DiscardHandler))
-				proc.op, transport.noticeHook = op, proc.dispatchNotice
-				op.gateArmed, op.gateTurn, op.turnID, op.steerable = true, "turn", "turn", true
-				var ack SteerAck
-				var err error
-				done := make(chan struct{})
-				go func() {
-					ack, err = op.steer(t.Context(), SteerRequest{ExpectedTurnID: "turn", Input: "more"})
-					close(done)
-				}()
-				var request struct {
-					ID     int `json:"id"`
-					Params struct {
-						ClientID string `json:"clientUserMessageId"`
-					} `json:"params"`
-				}
-				if err := json.NewDecoder(requests).Decode(&request); err != nil {
-					t.Fatal(err)
-				}
-				_, _ = fmt.Fprintf(replies, `{"id":%d,"result":{"turnId":"turn"}}`+"\n", request.ID)
-				// Reap the leader after acknowledgement but before the reader
-				// routes the final messages already written to stdout.
-				synctest.Wait()
-				close(proc.waitDone)
-				synctest.Wait()
-				if tc.name == "consumed" {
-					_, _ = fmt.Fprintf(replies, `{"method":"item/completed","params":{"turnId":"turn","item":{"type":"userMessage","clientId":%q}}}`+"\n", request.Params.ClientID)
-				}
-				if tc.name != "lost" {
-					_, _ = fmt.Fprintln(replies, `{"method":"turn/completed","params":{"turn":{"id":"turn","status":"completed"}}}`)
-				}
-				_ = replies.Close()
-				<-done
-				var steerErr *SteerError
-				if tc.effect == "" {
-					if err != nil || ack.TurnID != "turn" {
-						t.Fatalf("steer = %+v, %v", ack, err)
-					}
-				} else if !errors.As(err, &steerErr) || steerErr.Effect != tc.effect || steerErr.Reason != tc.reason {
-					t.Fatalf("steer = %v, want %s/%s", err, tc.effect, tc.reason)
-				}
-			})
-		})
-	}
-}
-
 func TestCodexTransportBlockedWriteTimesOut(t *testing.T) {
 	// Nobody reads requests, so the write blocks.
 	transport, _, _ := codexPipeTransport(t)

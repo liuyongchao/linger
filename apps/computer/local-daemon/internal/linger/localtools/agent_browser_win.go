@@ -229,6 +229,10 @@ func (c *cuaSession) launchWindowsAgentBrowser(ctx context.Context, selector str
 	return c.launchWindowsAgentBrowserWithOptions(ctx, selector, urls, false, false)
 }
 
+func (c *cuaSession) launchWindowsAgentBrowserOpts(ctx context.Context, selector string, urls []string, allowDeepLink bool) (json.RawMessage, error) {
+	return c.launchWindowsAgentBrowserWithOptions(ctx, selector, urls, allowDeepLink, false)
+}
+
 func (c *cuaSession) launchWindowsAgentBrowserWithOptions(ctx context.Context, selector string, urls []string, allowDeepLink, reopen bool) (json.RawMessage, error) {
 	if len(urls) > 1 {
 		return nil, fmt.Errorf("launch_app agent_browser opens one site at a time; call it once for each site: %w", errNotSent)

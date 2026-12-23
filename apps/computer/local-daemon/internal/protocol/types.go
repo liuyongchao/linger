@@ -135,6 +135,7 @@ const (
 	CommandCapabilityModelSource        = wire.TypeExecute + ":" + wire.KindModelSource
 	CommandCapabilityDownloadSource     = wire.TypeExecute + ":" + wire.KindDownloadSource
 	CommandCapabilityRuntimeSetup       = wire.TypeExecute + ":" + wire.KindRuntimeSetup
+	CommandCapabilityCcdt               = wire.TypeExecute + ":" + wire.KindCcdt
 	CommandSessionCompact               = wire.TypeExecute + ":" + wire.KindSessionCompact
 	CommandModelInvoke                  = wire.TypeExecute + ":" + wire.KindModelInvoke
 	CommandComputerToolCall             = wire.TypeExecute + ":" + wire.KindComputerTool
@@ -154,7 +155,6 @@ const (
 	EventRunnerHeartbeat                       = wire.TypeRunnerHeartbeat
 	EventRuntimeObserved                       = wire.TypeRuntimeRegistrationObserved
 	EventRuntimeDiagnostics                    = wire.TypeRunnerRuntimeDiagnostics
-	EventRunnerActiveOperations                = wire.TypeRunnerActiveOperations
 	EventLocalModels                           = wire.TypeRunnerLocalModels
 	EventLocalModelsKit                        = wire.TypeRunnerLocalModelsKit
 	EventLocalSpeech                           = wire.TypeRunnerLocalSpeech
@@ -192,6 +192,8 @@ const (
 	EventCapabilityDownloadSourceFailed        = wire.TypeExecuted + ":" + wire.KindDownloadSource + ":" + wire.OutcomeFailed
 	EventCapabilityRuntimeSetupSucceeded       = wire.TypeExecuted + ":" + wire.KindRuntimeSetup + ":" + wire.OutcomeSucceeded
 	EventCapabilityRuntimeSetupFailed          = wire.TypeExecuted + ":" + wire.KindRuntimeSetup + ":" + wire.OutcomeFailed
+	EventCapabilityCcdtSucceeded               = wire.TypeExecuted + ":" + wire.KindCcdt + ":" + wire.OutcomeSucceeded
+	EventCapabilityCcdtFailed                  = wire.TypeExecuted + ":" + wire.KindCcdt + ":" + wire.OutcomeFailed
 	EventSessionCompacted                      = wire.TypeExecuted + ":" + wire.KindSessionCompact
 	EventModelInvokeDelta                      = wire.TypeModelInvokeDelta
 	EventModelInvoked                          = wire.TypeExecuted + ":" + wire.KindModelInvoke

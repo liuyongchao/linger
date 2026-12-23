@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var runtimeTypes = []string{"codex", "claude", "pi", "antigravity", "freehand"}
+var runtimeTypes = []string{"codex", "claude", "pi", "antigravity"}
 
 // command is one parsed command line.
 type command struct {
@@ -194,11 +194,11 @@ func parseArguments(rawArgs []string, options parseOptions) (command, error) {
 			return command{}, err
 		}
 		if len(args) != 1 {
-			return command{}, newError(categoryUsage, "runtime login requires one runtime: codex, claude, antigravity, or freehand")
+			return command{}, newError(categoryUsage, "runtime login requires one runtime: codex, claude, or antigravity")
 		}
 		runtime, ok := runtimeAliases[args[0]]
 		if !ok {
-			return command{}, newError(categoryUsage, fmt.Sprintf("Unknown runtime: %s. Use codex, claude, antigravity, or freehand.", args[0]))
+			return command{}, newError(categoryUsage, fmt.Sprintf("Unknown runtime: %s. Use codex, claude, or antigravity.", args[0]))
 		}
 		if runtime == "pi" {
 			return command{}, newError(categoryUsage, "Pi is managed by Linger for local models and BYOK. Configure a local model or BYOK in Settings > Models instead.")
@@ -277,7 +277,7 @@ func parseArguments(rawArgs []string, options parseOptions) (command, error) {
 	return command{}, unknown()
 }
 
-var runtimeAliases = map[string]string{"codex": "codex", "claude": "claude", "claude-code": "claude", "pi": "pi", "antigravity": "antigravity", "agy": "antigravity", "freehand": "freehand"}
+var runtimeAliases = map[string]string{"codex": "codex", "claude": "claude", "claude-code": "claude", "pi": "pi", "antigravity": "antigravity", "agy": "antigravity"}
 
 func parseLogin(args []string, configPath string, options parseOptions) (command, error) {
 	parsed := command{name: "login", configPath: configPath}

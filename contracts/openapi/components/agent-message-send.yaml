@@ -18,11 +18,7 @@ schemas:
       file:
         type: array
         items: { type: string, format: binary }
-        description: >-
-          Repeated opaque upload_id file parts. Default limit 50 MiB each and 512 MiB
-          combined. With large message files enabled, each ordinary file can contain
-          up to 1 GiB (1073741824 bytes). Multipart framing and other ordinary files
-          do not count toward that limit. Folder, import and fragment limits still apply.
+        description: Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined.
   AgentMessageCommitMetadata:
     type: object
     additionalProperties: false
@@ -77,8 +73,7 @@ schemas:
             representation_format:
               { type: string, minLength: 1, maxLength: 120 }
             media_type: { type: string, minLength: 1, maxLength: 255 }
-            size_bytes:
-              { type: integer, format: int64, minimum: 0, maximum: 1073741824 }
+            size_bytes: { type: integer, minimum: 0, maximum: 52428800 }
             sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
   AgentMessagePreparedSegment:
     type: object

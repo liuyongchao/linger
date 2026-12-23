@@ -11,11 +11,7 @@ import { runProcess } from "./process.js";
 
 export const DAEMON_RUNTIME_SETUP_SCHEMA = "linger.daemon.runtime-setup/v1";
 
-export type DaemonRuntimeSetupRuntime =
-  | "codex"
-  | "claude"
-  | "antigravity"
-  | "freehand";
+export type DaemonRuntimeSetupRuntime = "codex" | "claude" | "antigravity";
 
 /**
  * Subscription runtimes managed through `linger-computer-daemon runtime-setup`.
@@ -26,10 +22,7 @@ export function isDaemonRuntimeSetupRuntime(
   runtime: DaemonProbeRuntimeKind,
 ): runtime is DaemonRuntimeSetupRuntime {
   return (
-    runtime === "codex" ||
-    runtime === "claude" ||
-    runtime === "antigravity" ||
-    runtime === "freehand"
+    runtime === "codex" || runtime === "claude" || runtime === "antigravity"
   );
 }
 
@@ -131,11 +124,6 @@ export async function installRuntimeWithDaemon(
   options.signal?.throwIfAborted();
   if (!isDaemonRuntimeSetupRuntime(options.runtime)) return null;
   const platform = options.platform ?? process.platform;
-  if (options.runtime === "freehand" && platform === "win32") {
-    throw Object.assign(new Error("FreeHand is not supported on Windows."), {
-      code: "RUNTIME_PLATFORM_UNSUPPORTED",
-    });
-  }
   const env = options.env ?? process.env;
   const daemon = options.run
     ? (options.daemonExecutable ?? env.LINGER_COMPUTER_DAEMON ?? null)
@@ -148,9 +136,7 @@ export async function installRuntimeWithDaemon(
     "--runtime",
     options.runtime,
     "--harness-root",
-    (platform === "win32" ? path.win32 : path.posix).resolve(
-      options.harnessRoot,
-    ),
+    path.resolve(options.harnessRoot),
     "--jsonl",
   ];
   if (options.tool) {
@@ -280,10 +266,6 @@ export function spawnDaemonRuntimeLogin(
 ): ChildProcess | null {
   if (!isDaemonRuntimeSetupRuntime(options.runtime)) return null;
   const platform = options.platform ?? process.platform;
-  if (options.runtime === "freehand" && platform === "win32")
-    throw Object.assign(new Error("FreeHand is not supported on Windows."), {
-      code: "RUNTIME_PLATFORM_UNSUPPORTED",
-    });
   const env = options.env ?? process.env;
   const daemon = resolveDaemonExecutable(
     env,
