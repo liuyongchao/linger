@@ -1,7 +1,7 @@
 /**
  * Per-tenant browser memory of the last owned Computer opened on
- * Settings › Models. Lives only in localStorage, so every read and write
- * tolerates missing or blocked storage.
+ * Settings › Models or chosen on Settings › Computers. Lives only in
+ * localStorage, so every read and write tolerates missing or blocked storage.
  */
 
 const STORAGE_PREFIX = "linger.models.lastComputer:";

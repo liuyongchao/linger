@@ -91,9 +91,10 @@ function popupWidthFor({
 }
 
 /**
- * Compact header switcher for Settings › Models. Displays live connection dots
- * and online-first ordering for every fleet size, and progressively reveals
- * search plus All / Online / Offline filters once more than 10 Computers exist.
+ * Compact header switcher for Settings › Models and Settings › Computers.
+ * Displays live connection dots and online-first ordering for every fleet size,
+ * and progressively reveals search plus All / Online / Offline filters once more
+ * than 10 Computers exist.
  */
 export function ComputerPicker({
   onSelect,
