@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 )
@@ -16,12 +17,16 @@ const claudeDisableNonessentialTrafficKey = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TR
 // configured it, suppressing Claude Code's periodic /api/hello connectivity
 // checks against local gateways without mutating env.
 func ClaudeEnvironment(env map[string]string) map[string]string {
+	return withEnvDefault(env, claudeDisableNonessentialTrafficKey, "1")
+}
+
+func withEnvDefault(env map[string]string, key, value string) map[string]string {
 	cloned := maps.Clone(env)
 	if cloned == nil {
 		cloned = make(map[string]string, 1)
 	}
-	if !hasEnvKey(cloned, claudeDisableNonessentialTrafficKey) {
-		cloned[claudeDisableNonessentialTrafficKey] = "1"
+	if !hasEnvKey(cloned, key) {
+		cloned[key] = value
 	}
 	return cloned
 }
@@ -43,6 +48,24 @@ func claudeInvocation(inv Invocation) Invocation {
 	}
 	out.Env = base
 	return out
+}
+
+// On Windows, agy's detached updater opens a console when it runs agy --version.
+const antigravityDisableAutoUpdateKey = "AGY_CLI_DISABLE_AUTO_UPDATE"
+
+// AntigravityEnvironment returns a copy of env with
+// AGY_CLI_DISABLE_AUTO_UPDATE=1 set unless the caller already configured it,
+// without mutating env.
+func AntigravityEnvironment(env map[string]string) map[string]string {
+	return withEnvDefault(env, antigravityDisableAutoUpdateKey, "1")
+}
+
+func disableAntigravityAutoUpdate(cmd *exec.Cmd) {
+	env := cmd.Environ()
+	if !hasEnvEntry(env, antigravityDisableAutoUpdateKey) {
+		env = append(env, antigravityDisableAutoUpdateKey+"=1")
+	}
+	cmd.Env = env
 }
 
 func hasEnvKey(env map[string]string, name string) bool {

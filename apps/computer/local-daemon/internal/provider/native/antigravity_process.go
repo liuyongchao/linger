@@ -91,6 +91,7 @@ func startACP(inv Invocation, dir string, logger *slog.Logger, handle func(acpFr
 	procCtx, cancel := context.WithCancel(context.Background())
 	args := append([]string{"acp"}, extraArgs...)
 	cmd := ownedCommand(procCtx, inv, args...)
+	disableAntigravityAutoUpdate(cmd)
 	cmd.Dir = dir
 	// A native subagent inherits the ACP process environment but has its own
 	// conversation ID. Keep the routing ID stable across resident turns.

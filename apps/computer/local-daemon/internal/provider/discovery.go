@@ -354,15 +354,11 @@ func prioritizeNewerManagedCandidate(ctx context.Context, kind string, candidate
 	if firstHost < 0 {
 		return candidates
 	}
-	versionEnv := options.Environment
-	if kind == "claude" {
-		versionEnv = native.ClaudeEnvironment(options.Environment)
-	}
 	probeOne := func(candidate *executableCandidate) (string, error) {
 		if candidate.versionChecked {
 			return candidate.probedVersion, candidate.versionErr
 		}
-		ver, err := discoverRuntimeVersion(ctx, native.NewInvocation(candidate.canonical, nil).WithEnvironment(versionEnv), budget)
+		ver, err := discoverRuntimeVersion(ctx, kind, candidate.canonical, options.Environment, budget)
 		candidate.versionChecked = true
 		candidate.versionErr = err
 		if err != nil {
@@ -450,13 +446,8 @@ func diagnoseCandidate(ctx context.Context, kind, protocol string, candidate exe
 	}
 	version := candidate.probedVersion
 	if !candidate.versionChecked {
-		versionEnv := options.Environment
-		if kind == "claude" {
-			versionEnv = native.ClaudeEnvironment(options.Environment)
-		}
-		command := native.NewInvocation(candidate.canonical, nil).WithEnvironment(versionEnv)
 		var err error
-		version, err = discoverRuntimeVersion(ctx, command, budget)
+		version, err = discoverRuntimeVersion(ctx, kind, candidate.canonical, options.Environment, budget)
 		if err != nil {
 			interrupted := ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 			return reject("error", "RUNTIME_DIAGNOSTIC_FAILED", "Runtime version probe failed"), !interrupted
@@ -564,7 +555,14 @@ func redactCandidatePath(path string, environment map[string]string) string {
 // discoverRuntimeVersion retries a timed-out cold start once, after ProbeVersion
 // has reaped its owned process tree. Each attempt has a fresh budget; the caller
 // context bounds the entire discovery. Execution and cleanup errors are final.
-func discoverRuntimeVersion(ctx context.Context, command native.Invocation, budget time.Duration) (string, error) {
+func discoverRuntimeVersion(ctx context.Context, kind, executable string, environment map[string]string, budget time.Duration) (string, error) {
+	switch kind {
+	case "claude":
+		environment = native.ClaudeEnvironment(environment)
+	case "antigravity":
+		environment = native.AntigravityEnvironment(environment)
+	}
+	command := native.NewInvocation(executable, nil).WithEnvironment(environment)
 	for attempt := 0; ; attempt++ {
 		probe, cancel := context.WithTimeout(ctx, budget)
 		version, err := native.ProbeVersion(probe, command)

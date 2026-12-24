@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,47 @@ func readAgyProbeTrace(t *testing.T, path string) []agyProbeTraceEntry {
 		t.Fatal(err)
 	}
 	return entries
+}
+
+func TestDiscoverAntigravityDisablesAutoUpdateUnlessOverridden(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, override, want string }{
+		{"default", "", "1"},
+		{"override", "0", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			env := map[string]string{
+				"HOME":                        root,
+				"PATH":                        filepath.Dir(executable),
+				testAgyProtocolHelperEnv:      filepath.Join(root, "meta.json"),
+				testAgyWantAutoUpdateDisabled: tc.want,
+			}
+			if tc.override != "" {
+				env["AGY_CLI_DISABLE_AUTO_UPDATE"] = tc.override
+			}
+			original := maps.Clone(env)
+			result := discoverResolved(t.Context(), DiscoveryOptions{
+				ConfiguredPaths: map[string]string{"antigravity": executable},
+				Runtimes:        []string{"antigravity"},
+				TempBase:        filepath.Join(root, "probes"),
+				Environment:     env,
+				Timeout:         5 * time.Second,
+			})
+			if len(result.Diagnostics) != 1 {
+				t.Fatalf("got %d diagnostics, want one", len(result.Diagnostics))
+			}
+			if got := result.Diagnostics[0]; got.Status != "ready" {
+				t.Fatalf("Antigravity discovery with AGY_CLI_DISABLE_AUTO_UPDATE=%s: %s, %+v", tc.want, got.Status, got.Error)
+			}
+			if !maps.Equal(env, original) {
+				t.Fatal("discovery changed the caller environment")
+			}
+		})
+	}
 }
 
 func TestDiscoverAntigravityUsesTempBaseForProtocolAuthAndCatalog(t *testing.T) {

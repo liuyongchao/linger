@@ -24,6 +24,7 @@ const (
 	testAgyProtocolHelperEnv      = "LINGER_TEST_AGY_PROTOCOL_HELPER"
 	testAgyProtocolModeEnv        = "LINGER_TEST_AGY_PROTOCOL_MODE"
 	testAgyProtocolTraceEnv       = "LINGER_TEST_AGY_PROTOCOL_TRACE"
+	testAgyWantAutoUpdateDisabled = "LINGER_TEST_AGY_WANT_AUTO_UPDATE_DISABLED"
 	testAgyPruneBaseEnv           = "LINGER_TEST_AGY_PRUNE_BASE"
 	testAgyProtocolModeFileEnv    = "LINGER_TEST_AGY_PROTOCOL_MODE_FILE"
 	testAgyProtocolVersionFileEnv = "LINGER_TEST_AGY_PROTOCOL_VERSION_FILE"
@@ -48,6 +49,10 @@ func captureProbeLog(t *testing.T) *bytes.Buffer {
 }
 
 func runAgyProtocolHelper(metaPath string, args []string) int {
+	if want := os.Getenv(testAgyWantAutoUpdateDisabled); want != "" && os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") != want {
+		fmt.Fprintln(os.Stderr, "unexpected AGY_CLI_DISABLE_AUTO_UPDATE")
+		return 2
+	}
 	if len(args) == 1 && args[0] == "--version" {
 		if versionFile := os.Getenv(testAgyProtocolVersionFileEnv); versionFile != "" {
 			if rawVersion, err := os.ReadFile(versionFile); err == nil {
