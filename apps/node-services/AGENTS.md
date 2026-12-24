@@ -134,8 +134,8 @@ not make an empty message indexable.
 - Role-specific rules live in `src/agent/AGENTS.md`, `src/llm-wiki/AGENTS.md`,
   and `src/document/AGENTS.md`. Memory's human-facing behavior and commands
   live in `src/memory/README.md`.
-- Vitest projects: `roles` and `agent` run in parallel, `document` runs one
-  file at a time after them, and `agent-process`
+- Vitest projects: `roles` and `agent` run in parallel, `document` runs in
+  parallel in the next sequence group (`groupOrder: 1`), and `agent-process`
   (`tests/agent/executor/agent-manager-process.test.ts`, the real process)
   runs alone last.
 - `scripts/generate-feature-catalog.ts` generates
@@ -163,10 +163,11 @@ is unchanged. Invalid JSON remains `DOCUMENT_SOURCE_INVALID`.
   serially (`--no-file-parallelism --maxWorkers=1`) against dedicated migrated
   databases; fails closed (exit 2) when `MEMORY_CHUNK_TEST_DATABASE_URL` or
   `MEMORY_SOURCE_TEST_DATABASE_URL` is unset or empty.
-- In CI, `check (node-services)` aggregates `node-services static`, the
-  project-grouped `node-services tests` matrix (`roles`, `agent` +
-  `agent-process`, `document`), and `node-services postgres`. The PostgreSQL
-  integration job also runs when TeamHub migrations change.
+- In CI, `check (node-services)` runs in one job: static checks
+  (`make check-node-services-static`), unit tests
+  (`make check-node-services-tests`), and PostgreSQL integration tests
+  (`make check-node-services-postgres`). The PostgreSQL integration tests
+  also run when TeamHub migrations change.
 - `pnpm --filter @linger/node-services exec vitest run <test-file>`: run
   one test.
 - `pnpm dev:node-services` (root): start every role through

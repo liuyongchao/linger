@@ -724,23 +724,36 @@ subject's lane is free, so a subject still busy with its own earlier work does n
   for the Wiki. The day read (`day-read.ts`, one memory Agent task) reads the day's raw conversations once
   and writes the memory.md edits, then `timeline/daily/<date>.md`, which is indexed beside the Wiki pages
   as a `period_summary` source, never as Raw. Daily keeps no long-lived entities and builds no graph.
-  After the day read, the same person's `prompts/tracking/tracking-items.md` updates that Human's Tracking Items
-  (`memory_index.tracking_items`). The input is the full text of every Session that day (Pocket Notes included) and
-  the existing items; the model returns only creations and deletions, and items are never edited in place. It keeps
-  only dated arrangements from meetings and the Human's own words (appointments, classes, trips, bookings), promises
-  between people, unanswered questions, things blocked on outside conditions and things the Human explicitly asked to
-  track; ordinary tasks given to Agents, finished items and Agents' requests and suggestions are left out. The call
-  always uses low reasoning effort, and its input carries the program-computed dates and weekdays of the next 14
-  days plus the end dates of this week, next week and this month; a relative period always resolves to its last day.
-  When the day's Sessions exceed 100,000 characters in total, they are read in parts (a very large single Session is
-  split by lines), each part seeing the items left by the previous one, and only the net result is written in one
-  transaction at the end. An item with `due_at` is removed once past; an item without a time is kept three months
-  (deleting and recreating restarts the clock), and the list endpoint filters expired items too. If any check fails
-  (source numbers, deletion ownership, 200-character content, ISO times or the 100-items-per-person cap), nothing is
-  written; a failure of this step fails that person's Daily for the day, which retries as a calendar task, and the
-  Daily output is rewritten unchanged. Each person runs independently: scheduling isolates people and retries only
-  those who failed; a manual `daily` without a subject keeps going after one person fails and reports the errors at
-  the end.
+  After the day read, `prompts/memory/tracking/tracking-items.md` extracts candidates from that
+  Human's Sessions, including Pocket Notes. Memory compares them with existing Tracking Items in
+  pages of 100. It preserves the requested endpoint and supporting progress in the same item.
+  Reconciliation, Pocket Note refresh and idle review omit `notified_message_ids` from
+  model input. AnotherMe can look up relevant sends separately when deciding what to say.
+  One-time reminders and check-ins end after successful delivery or when already covered.
+  Outcome tracking continues through partial progress, missed dates and unavailable evidence.
+  The model marks `deadline_changed` only when evidence changes the commitment.
+  Memory consumes this flag during reconciliation. Progress updates cite the latest
+  evidence while retaining the deadline and the date and timezone of a vague promise.
+  An exact deadline is compared by instant. Repeated evidence
+  leaves the schedule alone. Explicit cancellation closes the obligation.
+  Memory uses retained completions to avoid duplicates. TeamHub commits up to
+  200 changes per batch, including withdrawals. Memory requests plans for open
+  items from committed batches after the writes finish or stop at an error.
+  It propagates the write error even if planning also fails, so a conflict can
+  trigger a fresh read. A planning failure alone leaves all writes in place and
+  fails the request.
+  Daily also runs maintenance on days without Sessions. On each local monthly anniversary
+  from month three after the last substantive update (clamped to month end), Memory reviews
+  open items with no future deadline or active Routine. The model can close only IDs from that
+  page whose evidence shows no follow-up remains. Uncertain outcomes and ongoing commitments
+  stay open. TeamHub rechecks `close_if_idle` against the current revision,
+  deadline and Routines. Idle review runs separately after normal writes and
+  planning. Legacy lists skip review. If a legacy replica rejects an idle-only
+  command, Memory logs the deferral and keeps those items open for the next review.
+  A day without Sessions or review candidates needs no tracking model call.
+  The last ordinary nightly batch sets `X-TeamHub-Prune-Closed: true` with `prune: false` in the
+  body. Older TeamHub servers ignore the header, apply edits and skip cleanup. Meeting
+  and Pocket Note updates omit the header. Each person's Daily retries independently.
 - The day read maintains memory.md in the same task as the Daily, before it: the day's raw conversations go to the model, which returns only add, replace and delete edits (a day too large for one task falls back to separate calls that read it in parts above 100,000 characters, with the Daily); an edit drawn from a Session must quote the Human's words found in that Session. The checked edits become one new TeamHub `user_memory_revisions` version for the day, projected to the read-only `me/memory.md`. Days without Sessions skip the step. Each written Weekly updates it the same way, and TeamHub calls `POST /internal/v1/profile-memory-syncs` about a minute after each Profile publication, merging the newer Revision against memory.md's `base_profile_revision_id` (the first one builds memory.md); if local publication fails after the Profile Revision is stored, the job retries the projection and its Memory revision marker without running the model again. Syncing the same Revision also restores a missing `memory.revision` marker so the Agent can mount Memory again. Apart from those Profile syncs, memory.md has no daytime writes. Rollback: `pnpm --filter @linger/node-services memory:user-memory:rollback <memory-subject-key> <version>`.
 - Weekly on its set day (`weekly`): per AnotherMe, isolated and in parallel, each Subject with its own collection and
   prompt. It still waits for the same midnight's Daily task to succeed (when every AnotherMe fails, Daily still blocks
@@ -846,7 +859,9 @@ The two kinds of automatic retry each have a final or persistent failure state, 
 - Calendar tasks (Session/Daily/Weekly) retry only the failed subjects, after 15 s, 1 min, 3 min, 10 min and 1 h; the sixth failure moves the task to the calendar's `failed` list. A model call the Computer reports `unavailable` (disconnected, draining, unable to reach the network its model needs as when the network is cut overnight, or targeting a standby/idle-unloaded local model from a background call with `wake_local_model: false`) spends no attempt: the task asks again every 5 minutes for up to 24 hours, so a Daily that missed midnight runs once the network returns or the local model is active again; a Computer away or in standby longer moves the task to the `failed` list. Dependencies are isolated per subject: subjects still failing in the prerequisite are held in Daily/Weekly while the others run; when the prerequisite is exhausted, only those subjects' downstream tasks stop with `Dependency exhausted` and an ERROR `memory_calendar_dependency_exhausted` log. A failure that cannot be attributed to subjects still blocks the whole downstream task.
 - A failed Raw Chunk source is recorded as `state='failed'` (including documents never stored that have only a
   normalization failure record); the hourly reconciliation and start-up keep retrying it automatically, with no manual
-  action.
+  action. When a retry verifies unchanged local Raw against its intact index, it clears the failure without
+  rewriting the chunks. A failure recorded during that read is left for the next retry. Before requesting a Wiki
+  refresh, Raw sync checks the batch once more and stops if any of its sources still has a recorded failure.
 
 Wiki indexing has no Memory queue: TeamHub's publication job retries until Memory indexes the published Wiki,
 and the Memory scheduler reconciles Daily and Weekly reports every minute.

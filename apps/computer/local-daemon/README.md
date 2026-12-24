@@ -124,7 +124,10 @@ from an Operation wire request.
 The Daemon pings the Runner Gateway connection every 10 seconds with WebSocket
 control frames and drops it when no data or Pong arrives for 30 seconds, then
 reconnects with the usual backoff, so a half-open connection never leaves Runs
-waiting on TCP retransmission.
+waiting on TCP retransmission. Gateway heartbeat timeouts close with application
+code `4000` (classified as unavailable rather than a Gateway restart), so
+repeated heartbeat timeouts follow normal reconnect backoff instead of entering
+the Gateway-restart shortest-delay window.
 
 Opening the local Registration store deletes records of retired Runtimes such as
 Hermes; connecting and reconnecting report Registration observations only for
@@ -511,6 +514,19 @@ before a Run, the downloaded model that Run's Agent names.
   RAM-resident (`resident: "ram"`) KV prefixes for the default effort
   (`linger-meta` and `linger-alter-ego`, selecting minimal, compact, or full
   instructions from the model's effective `effective_posture.context_tokens`).
+  For minimal-tier models (up to 64K for managed local/BYOK, 32K general, or
+  16K with `micro_prefix` disabled), warm-up scans materialized workspaces
+  under `state/context-views` (ignoring symlinks and non-regular files) for the
+  shared minimal Pi skill index, embeds `<skills>` before
+  `StaticPrefixEndMarker`, and commits the pinned `(Name, Hint)` entries into a
+  generation-fenced `PinnedMinimalSkillsCache` persisted atomically at
+  `state/pinned-minimal-skills.json` (invalidated on local-model unload, reload,
+  or `StopAll`, and preserved across clean Daemon restarts while local model
+  engines keep running). Matching live Runs and `provider.prepare` calls embed
+  the identical `<skills>` block before the static-prefix boundary and append
+  any workspace-specific extra skills at the tail inside `<additional-skills>`,
+  falling back cleanly to the post-dynamic `<skills>` block whenever any pinned
+  entry is missing or modified.
   When PolyStrata reports `effort_position == "start"`, the Daemon then warms
   each remaining supported non-default effort at low priority (yielding whenever
   active user leases hold the model) as SSD-only lazy pins (`resident: "disk"`,
@@ -825,8 +841,13 @@ model it is:
   to sign commits and pull requests as Claude Code.
 - Pi takes them as `--system-prompt`, which drops its built-in
   coding-assistant prompt, tool list and pointers to Pi's own docs.
-  For context windows up to 32K (16K with `micro_prefix` disabled), Pi gets
-  a compact skill index after the static prefix. The index uses the cold-resume
+  For context windows up to 32K (up to 64K for managed local and BYOK models;
+  16K with `micro_prefix` disabled), Pi gets
+  a compact skill index: when PolyStrata prefix warm-up pinned a matching common
+  skill subset for the active model, that `<skills>` block sits immediately
+  before the static-prefix boundary with any extra workspace skills appended at
+  the tail in `<additional-skills>`; otherwise the full workspace `<skills>`
+  index sits after the dynamic instructions. Each block uses the cold-resume
   estimator to stay within 375 tokens and 1,500 bytes. It reserves space for
   every name, then shares the remaining budget among first-sentence hints of
   up to 160 characters each. If names alone exceed either limit, the index
@@ -852,7 +873,9 @@ Computer user's own instruction files:
   neither the user's `SYSTEM.md` nor their `APPEND_SYSTEM.md`.
 - Antigravity runs each Context in an isolated Runtime home
   (`--gemini-dir <RuntimeHome>/gemini`, `--log-file <RuntimeHome>/acp.log`)
-  seeded from the user's `antigravity-oauth-token` and `settings.json`, without
+  seeded from the user's OAuth token files (`antigravity-oauth-token`,
+  `antigravity-oauth-token-unified`, and `antigravity-oauth-token-unified-session`)
+  and `settings.json`, without
   personal `~/.gemini/config/mcp_config.json`, rules, or global skills copied
   into that home; workspace-level rules and skills still load normally.
 
@@ -879,8 +902,11 @@ heredoc (`internal/permission/shell_text.go`). Named variables such as `"$id"`,
   PreToolUse hook for every shell command. Codex on Windows runs PowerShell,
   so it gets no hook.
 - Pi loads the managed extension (`extensions/pi-mcp.mjs`) for every Run. On
-  POSIX, before a `bash` call runs, it runs the shell text check (for calls
-  naming `teamhub` with `$` or a backquote) and permission review on the
+  POSIX, `pi-mcp.mjs` refuses file `read` tool calls targeting non-seekable
+  stdin paths (`/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`) ahead of permission
+  review so models never hit `ESPIPE`, and before a `bash` call runs, it runs
+  the shell text check (for calls naming `teamhub` with `$` or a backquote) and
+  permission review on the
   original command, then prepends `pipefail` for bash and zsh (skipping
   unsupported POSIX `sh` fallbacks) only after the call is allowed. Under
   `pipefail`, a producer killed by `SIGPIPE` when a downstream reader closes
@@ -1044,7 +1070,9 @@ sign-in is absent and `GEMINI_API_KEY` or `GOOGLE_API_KEY` is present).
 
 - Discovery runs `agy --version`, then an ACP `initialize`, then an empty
   `session/new` in an isolated temporary directory seeded with the user's
-  `antigravity-oauth-token` and `settings.json`. The resident Daemon (and the
+  OAuth token files (`antigravity-oauth-token`,
+  `antigravity-oauth-token-unified`, and `antigravity-oauth-token-unified-session`)
+  and `settings.json`. The resident Daemon (and the
   control CLI when a validated private state directory exists) allocates each
   probe directory under `<state>/operation-tmp` (falling back to the OS
   temporary directory when no private temp base is configured), and reports
@@ -1075,11 +1103,15 @@ sign-in is absent and `GEMINI_API_KEY` or `GOOGLE_API_KEY` is present).
 - Each Antigravity Context gets an owner- and scope-isolated Runtime home under
   `<RuntimeHomeRoot>/antigravity/<hash>` (`--gemini-dir <home>/gemini`,
   `--log-file <home>/acp.log`), plus per-Agent redacted
-  `runner-diagnostics.log`. `PrepareAntigravityRuntimeHome` seeds
-  `antigravity-oauth-token` and `settings.json` from the user's
+  `runner-diagnostics.log`. `PrepareAntigravityRuntimeHome` seeds the user's
+  OAuth token files (`antigravity-oauth-token`,
+  `antigravity-oauth-token-unified`, and `antigravity-oauth-token-unified-session`)
+  and `settings.json` from the user's
   `~/.gemini/antigravity-cli`, preserves in-home OAuth token refreshes while
-  the user's source digest stays unchanged, and retires a parked resident for
-  that home before mutating any seeded file.
+  the user's source digest stays unchanged (recognizing the single-file marker
+  digest of earlier releases, and keeping regular auth files that `agy` wrote
+  in the home while at least one source file is present), and retires a parked
+  resident for that home before mutating any seeded file.
 - Turn outcomes report `Outcome.CompactionCount` by counting newly appended
   completed `CHECKPOINT` entries in the session's
   `<appDataDir>/brain/<sessionID>/.system_generated/logs/transcript.jsonl`
@@ -2072,7 +2104,7 @@ longer exists, the action can no longer run, so the Daemon settles the record. T
 call returns `COMPUTER_DRIVER_RESTARTED`, and the next call starts a new service
 and session. A normal exit closes the Chrome the Computer started itself.
 
-Windows uses the bundled `cua/cua-driver.exe` (Cua 0.35.4); the release manifest's
+Windows uses the bundled `cua/cua-driver.exe` (Cua 0.84.1); the release manifest's
 `cua_entry` points to it, and the installer refuses a bundle without it. Cleanly
 drained `cua-driver` clients are pooled across Operations while idle (5 minutes)
 to avoid repeated cold starts; only the driver enters its Job Object, so
@@ -2089,13 +2121,23 @@ unavailable UI Automation returns `COMPUTER_PERMISSION_REQUIRED` without
 elevating. Whole-screen read-only tools use a separate desktop session, which
 does not affect the window tools. Browser and file tools do not depend on Cua.
 
-Windows input stays in the background, because Cua's foreground and desktop
-routes send real input through the system queue, where it reaches whichever
-window is in front or under the pointer when it arrives. The Daemon hides
-`delivery_mode` and `scope` from the Windows input tools and refuses them with
-`COMPUTER_INPUT_NOT_SENT` before anything is sent. It also leaves out
-`bring_to_front`, which keeps another app in front of the user, `move_cursor`,
-which moves the user's pointer, and `invoke_menu`. As defense in depth against
+Windows input defaults to background delivery (`cua-driver` 0.84.1 supports
+background scrolling in Chromium/Electron windows). The Daemon hides `scope`
+from the Windows input tools and refuses whole-desktop `scope` with
+`COMPUTER_INPUT_NOT_SENT` before anything is sent, while leaving out
+`move_cursor` and `invoke_menu`. When a non-shared desktop window refuses a
+background input (`background_unavailable` or `background_occluded`, never
+`background_uipi_blocked` or shared everyday browser windows) or when a
+Chromium/Electron window receives `double_click`/`right_click`, the Daemon
+enforces user-takeover protection (`checkFront`, honoring `isLingerHostApp` so
+Linger's own window does not trip `COMPUTER_USER_TOOK_OVER`), brings the target
+window forward via `bring_to_front`, confirms the target process is now the
+foreground process (otherwise nothing is sent), and retries once with
+`delivery_mode: "foreground"`. Repeated refusals on the same window (3 in a
+row) or UIPI/Administrator refusals (`background_uipi_blocked`) trip a
+per-window circuit breaker (`circuit_breaker: true`, `escalation: "ask_user"`)
+and preserve the raw `driver_subcode` in both the tool payload and
+`cua.call.timing` logs. As defense in depth against
 accidental workstation locks (`Win+L`), Windows `hotkey`, `press_key`, and
 modified pointer calls normalize `cmd`/`command`/`super`/`meta`/`control` to
 `ctrl` and `option`/`opt` to `alt`, and tool hints emit platform-appropriate
@@ -2114,15 +2156,8 @@ file dialogs normalize structural `AutomationId`s (`System.*`, `FileNameControlH
 `1001`, and `IDOK` `1`) across full and delta reads. `run_actions` also exposes
 the optional `read` argument on Windows (for `clickMany({screenshot: true})`),
 and post-input `detectNewOwnedWindows` populates `_meta.modal_window_ids` for
-newly opened visible titled owned dialogs (larger than `40x40`). `double_click` and
-`right_click` are refused in a Chromium window (class `Chrome_WidgetWin_*` or
-`CefBrowser*`: Chrome, Edge and Electron apps), where Cua sends them as real
-mouse events. Cua's background refusals, which recommend a foreground retry or
-`bring_to_front`, reach the Agent as `COMPUTER_INPUT_NOT_SENT` with the
-background route instead. Cua 0.35.4 refuses a background scroll in a
-Chromium window, so the Agent reads such a page with a `get_window_state`
-query instead; elsewhere a list or pane scrolls by its own `element_token`
-through UI Automation. Before a `get_window_state` or an input names a
+newly opened visible titled owned dialogs (larger than `40x40`). Before a
+`get_window_state` or an input names a
 minimized window by `window_id`, the Daemon restores that window without
 activating it and orders it right below the window in front, so the user's
 foreground window and keyboard focus stay unchanged and background input then
@@ -2322,7 +2357,7 @@ settles once the task's Playwright child, the only sender, has stopped. A task
 waits up to 40 seconds for a seat and a Live call up to 8 seconds; the call
 then fails with `BROWSER_BUSY`, which Live reports as `browser_busy`. A task
 passes the seat on when it ends and its Playwright child has stopped, even when
-an unrelated part of its cleanup fails. The `computer` tool names are Cua 0.35.4's real names, such as
+an unrelated part of its cleanup fails. The `computer` tool names are Cua 0.84.1's real names, such as
 `move_cursor`, `press_key`, `launch_app` and `bring_to_front`. `doctor` reports
 Chrome and the extension.
 
@@ -2330,7 +2365,7 @@ The release bundle pins Playwright MCP 0.0.86 and QuickJS-WASI 3.6.2.
 CLI and Desktop ship the same engine in `cli/computer-tools/node_modules/quickjs-wasi/`.
 The release manifest covers its JavaScript files and WebAssembly binary.
 Pi's MCP extension uses the
-official 1.2.0 API. Cua is pinned to the official 0.35.4 release assets: the
+official 1.2.0 API. Cua is pinned to the official 0.84.1 release assets: the
 signed macOS application and `cua-driver.exe` for Windows x64 and ARM64. The
 bundle includes every dependency resource and a per-file SHA-256 manifest; the
 installer refuses files outside the manifest, damaged resources and symlinks. The

@@ -9,10 +9,11 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import { TeamHubRuntimeProvider } from "@/features/teamhub/teamhub-runtime";
-import { getTranslation } from "@/i18n/language";
 
-import { cardNoticeLines, settledCardNotice } from "./card-notice";
-import { DecisionCard, type DecisionMessageCard } from "./decision-card";
+import { isDecisionCardSettled } from "./card-lifecycle";
+import { SettledCardReceipt } from "./card-receipt";
+import { RoomMessageCard } from "./room-message-card";
+import type { DecisionMessageCard } from "./room-message-card-contract";
 import { createTeamHubApi } from "@/features/teamhub/teamhub-api";
 import { fetchDouble } from "@/features/teamhub/teamhub-client-test-support";
 
@@ -78,7 +79,7 @@ function setup(next: Card = card, actorId = "alice") {
       }
     >
       <TeamHubRuntimeProvider runtime={{ client } as never}>
-        <DecisionCard
+        <RoomMessageCard
           card={next}
           currentActorId={actorId}
           messageId="message-1"
@@ -93,6 +94,25 @@ function setup(next: Card = card, actorId = "alice") {
 }
 
 describe("Browser connection card", () => {
+  it("retires the controls when the Room stays silent past the deadline", async () => {
+    const deadline = Date.now() + 60_000;
+    const { decision, request } = setup({
+      ...card,
+      expires_at: new Date(deadline).toISOString(),
+    });
+    await screen.findByRole("button", { name: "Connect Chrome" });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      expect(screen.getByText("Expired")).toBeVisible();
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(request).not.toHaveBeenCalled();
+      expect(decision).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("opens the connection dialog locked to the card's Computer", async () => {
     const { request } = setup();
     const box = await screen.findByRole("region", {
@@ -101,16 +121,16 @@ describe("Browser connection card", () => {
     expect(
       within(box).getByRole("heading", {
         level: 3,
-        name: "Connect Chrome to continue",
+        name: "Connect Chrome",
       }),
     ).toBeVisible();
-    expect(screen.getAllByText("Connect Chrome to continue")).toHaveLength(1);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
     expect(document.querySelector(".card-prompt")).toBeNull();
     expect(box).toHaveTextContent("Chrome");
-    expect(screen.getByRole("button", { name: "Not now" })).toHaveClass(
-      "bg-secondary",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(
+      screen.getByRole("button", { name: "Skip just this time" }),
+    ).toHaveClass("bg-secondary");
+    fireEvent.click(screen.getByRole("button", { name: "Connect Chrome" }));
     expect(await screen.findByText("Alice's Mac")).toBeVisible();
     expect(
       screen.queryByRole("combobox", { name: "Computer" }),
@@ -120,7 +140,9 @@ describe("Browser connection card", () => {
 
   it("declines with a deny decision", async () => {
     const { decision } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Skip just this time" }),
+    );
     await waitFor(() =>
       expect(decision).toHaveBeenCalledWith({
         decision: "deny",
@@ -133,6 +155,15 @@ describe("Browser connection card", () => {
 
   it("skips and remembers with a skipped decision", async () => {
     const { decision } = setup();
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Use the built-in browser from now on",
+      }),
+    );
+    expect(decision).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Skip just this time" }),
+    ).toBeNull();
     fireEvent.click(
       await screen.findByRole("button", { name: "Skip and remember" }),
     );
@@ -188,21 +219,42 @@ describe("Browser connection card", () => {
     },
   );
 
-  it("renders a distinct system notice for skipped vs connected Chrome", () => {
-    const lineText = (settled: Card) => {
-      const notice = settledCardNotice(settled, "alice");
-      expect(notice).not.toBeNull();
-      return cardNoticeLines(notice!, getTranslation())
-        .map((line) => line.parts.map((part) => part.text).join(""))
-        .join("\n");
+  it("renders a distinct receipt for skipped vs connected Chrome", () => {
+    const skipped: Card = {
+      ...connected,
+      status: "answered",
+      answer: { decision: "skipped" },
     };
-    expect(lineText(connected)).toBe("You connected Chrome");
+    expect(isDecisionCardSettled(card)).toBe(false);
+    expect(isDecisionCardSettled(connected)).toBe(true);
+    expect(isDecisionCardSettled(skipped)).toBe(true);
+
+    const { rerender } = render(
+      <SettledCardReceipt
+        card={connected}
+        currentActorId="alice"
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant_one"
+      />,
+    );
     expect(
-      lineText({
-        ...connected,
-        status: "answered",
-        answer: { decision: "skipped" },
-      }),
-    ).toBe("You skipped Chrome and chose the built-in browser");
+      screen.getByRole("button", { name: /Authorized Chrome/ }),
+    ).toBeVisible();
+
+    rerender(
+      <SettledCardReceipt
+        card={skipped}
+        currentActorId="alice"
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant_one"
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /Skipped Chrome/ }),
+    ).toBeVisible();
   });
 });

@@ -701,11 +701,15 @@ describe("16K minimal instruction tier", () => {
       "- Wrong: calling a tool whose name is teamhub or teamhub message send.",
       '- Right: your shell tool with the command teamhub message send --content "Doing well, you?"',
       "## How a turn works",
+      "1. Reply first: if quick, send the answer right away with teamhub message send; otherwise",
+      "For greetings, small talk, and opinions, reply in one standalone teamhub message send call (no files, browsing, or Skills); use a Skill only when the task matches.",
+      "Use incoming messages directly when sufficient; read earlier history with teamhub message read/search only when needed.",
       "## Who you answer to",
       "teamhub docs list [--shared]",
       "teamhub docs get <id>",
       'teamhub docs create --title "..." --file <markdown-path>',
       '"presentation":"card"',
+      'teamhub routine create --name "..." --content "..." --at <RFC3339>',
       'teamhub task create --name "<title>" --requirement "<brief>"',
       '"type":"document","document_id":"<document-id>"',
       '"content-path":"<path>"',
@@ -725,7 +729,7 @@ describe("16K minimal instruction tier", () => {
       "pptx",
       "canvas",
       "collaborate",
-      "--every-minutes",
+      "--mention-actor-id self",
       "Team outing",
       "--agent-id <actor-id>",
     ]) {
@@ -898,6 +902,9 @@ describe("Windows vs POSIX conditional prompt rendering", () => {
       }
       if (instructionTier === "minimal" && contextKind === "meta") {
         expect(prompt.length).toBeLessThanOrEqual(9_200);
+        expect(prompt).toContain(
+          "Use incoming messages directly when sufficient; read earlier history with teamhub message read/search only when needed.",
+        );
       }
     },
   );

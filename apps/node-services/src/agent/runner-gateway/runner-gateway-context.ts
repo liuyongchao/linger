@@ -57,6 +57,7 @@ import { operationMCPPrepareIdentity } from "./runner-operations.js";
 import type { RunnerComputerTools } from "./runner-computer-tools.js";
 import type { RunnerLocalModels } from "./runner-local-models.js";
 import type { RunnerLocalModelsKit } from "./runner-local-models-kit.js";
+import type { RunnerLocalModelsStaticMetrics } from "./runner-local-models-static-metrics.js";
 import type { RunnerLocalSpeech } from "./runner-local-speech.js";
 import type { RunnerLocalTts } from "./runner-local-tts.js";
 import type { ModelQueue } from "./model-queue.js";
@@ -139,11 +140,13 @@ export interface RunnerGatewayPeer {
     envelope: AgentToDaemonEnvelope,
     guardWrite?: RunnerGatewayWriteGuard,
   ): Promise<void>;
+  ping?(): void;
   close(code: number, reason: string): void;
 }
 
 export interface RunnerGatewayConnection {
   recordActivity(envelope: DaemonToAgentEnvelope): void;
+  recordTransportActivity?(): void;
   receive(envelope: DaemonToAgentEnvelope): Promise<void>;
   /**
    * An Operation frame that failed the Runner contract. Only its identity
@@ -197,6 +200,8 @@ export interface RunnerGatewayOptions {
   readonly openConnectionsLater?: boolean;
   readonly heartbeatIntervalMs?: number;
   readonly heartbeatTimeoutMs?: number;
+  readonly heartbeatWakeDriftThresholdMs?: number;
+  readonly heartbeatWakeGraceMs?: number;
   readonly operationCancelTimeoutMs?: number;
   /** How long a yield may stay unconfirmed before the Run stops counting as
    * yielding and another Run may be asked. */
@@ -205,7 +210,7 @@ export interface RunnerGatewayOptions {
    * its Computer has not confirmed the stop. */
   readonly stoppedTaskGraceMs?: number;
   readonly createId?: () => string;
-  /** Clock in milliseconds used by ModelQueue occupancy and probe windows. */
+  /** Clock in milliseconds used by ModelQueue occupancy, probe windows, and heartbeat timers. */
   readonly now?: () => number;
   readonly runtimeModels?: LocalRuntimeModelCatalog;
   /**
@@ -234,6 +239,8 @@ export interface RunnerGatewayOptions {
    * a Computer reports no speech status and refuses every speech command.
    */
   readonly localSpeech?: boolean;
+  /** Root directory containing `agents/<agentId>/events.ndjson` logs. */
+  readonly logDirectory?: string;
   /**
    * Hears every matched `model_invoke` receipt carrying token usage before the
    * call resolves, yields, or drops an aborted caller. Must not throw or block.
@@ -391,7 +398,10 @@ export interface RunnerGatewayContext {
   readonly options: RunnerGatewayOptions;
   readonly heartbeatIntervalMs: number;
   readonly createId: () => string;
+  readonly now: () => number;
   readonly heartbeatTimeoutMs: number;
+  readonly heartbeatWakeDriftThresholdMs: number;
+  readonly heartbeatWakeGraceMs: number;
   readonly operationCancelTimeoutMs: number;
   readonly operationYieldDeadlineMs: number;
   readonly stoppedTaskGraceMs: number;
@@ -418,11 +428,13 @@ export interface RunnerGatewayControllers {
   readonly computerTools: () => RunnerComputerTools;
   readonly localModels: () => RunnerLocalModels;
   readonly localModelsKit: () => RunnerLocalModelsKit;
+  readonly localModelsStaticMetrics: () => RunnerLocalModelsStaticMetrics;
   readonly localSpeech: () => RunnerLocalSpeech;
   readonly localTts: () => RunnerLocalTts;
   readonly contextViewContent: () => ContextViewContent | undefined;
 }
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 5_000;
+const DEFAULT_HEARTBEAT_WAKE_DRIFT_THRESHOLD_MS = 1_000;
 const DEFAULT_OPERATION_CANCEL_TIMEOUT_MS = 15_000;
 const DEFAULT_AGENT_RUNNER_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_DEBUG_INSPECTION_TIMEOUT_MS = 15_000;
@@ -433,8 +445,15 @@ export function createRunnerGatewayContext(
   const heartbeatIntervalMs =
     options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const createId = options.createId ?? randomUUID;
+  const now = options.now ?? Date.now;
   const heartbeatTimeoutMs =
     options.heartbeatTimeoutMs ?? heartbeatIntervalMs * 3;
+  const heartbeatWakeDriftThresholdMs =
+    options.heartbeatWakeDriftThresholdMs ??
+    DEFAULT_HEARTBEAT_WAKE_DRIFT_THRESHOLD_MS;
+  const heartbeatWakeGraceMs =
+    options.heartbeatWakeGraceMs ??
+    Math.min(heartbeatTimeoutMs, heartbeatIntervalMs * 2);
   const operationCancelTimeoutMs =
     options.operationCancelTimeoutMs ?? DEFAULT_OPERATION_CANCEL_TIMEOUT_MS;
   const operationYieldDeadlineMs =
@@ -457,7 +476,10 @@ export function createRunnerGatewayContext(
     options,
     heartbeatIntervalMs,
     createId,
+    now,
     heartbeatTimeoutMs,
+    heartbeatWakeDriftThresholdMs,
+    heartbeatWakeGraceMs,
     operationCancelTimeoutMs,
     operationYieldDeadlineMs,
     stoppedTaskGraceMs,
@@ -488,6 +510,10 @@ export function validateRunnerGatewayContext(
   if (
     !Number.isSafeInteger(context.heartbeatTimeoutMs) ||
     context.heartbeatTimeoutMs <= 0 ||
+    !Number.isSafeInteger(context.heartbeatWakeDriftThresholdMs) ||
+    context.heartbeatWakeDriftThresholdMs <= 0 ||
+    !Number.isSafeInteger(context.heartbeatWakeGraceMs) ||
+    context.heartbeatWakeGraceMs <= 0 ||
     !Number.isSafeInteger(context.operationCancelTimeoutMs) ||
     context.operationCancelTimeoutMs <= 0 ||
     !Number.isSafeInteger(context.agentRunnerReadyTimeoutMs) ||

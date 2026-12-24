@@ -3539,10 +3539,19 @@ const bridgeBytecode =
   };
   const isNonRootPath = (url, origin) => { const rest = url.slice(origin.length); return rest !== '' && rest !== '/'; };
   const humanPageDirectPathNote = 'Note: Navigate further in-page via links and search inputs; do not construct search or filter URLs.';
+  const parseDeliveryMode = raw => {
+    if (raw === undefined) return undefined;
+    const mode = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (mode !== 'background' && mode !== 'foreground') {
+      throw new Error('Unsupported delivery_mode "' + String(raw) + '"; use "background" or "foreground".');
+    }
+    return mode;
+  };
   const parseScrollArgs = (dirOrOpts = 'down', amt = 5) => {
     let direction = 'down';
     let amount = 5;
     let element_token;
+    let delivery_mode;
     if (typeof dirOrOpts === 'number' && Number.isFinite(dirOrOpts)) {
       direction = dirOrOpts < 0 ? 'up' : 'down';
       amount = Math.max(1, Math.min(20, Math.round(Math.abs(dirOrOpts) / 100) || 1));
@@ -3554,11 +3563,12 @@ const bridgeBytecode =
       if (typeof dirOrOpts.element_token === 'string' && dirOrOpts.element_token.trim()) {
         element_token = dirOrOpts.element_token.trim();
       }
+      delivery_mode = parseDeliveryMode(dirOrOpts.delivery_mode);
     } else {
       direction = typeof dirOrOpts === 'string' && dirOrOpts.trim() ? dirOrOpts.trim().toLowerCase() : 'down';
       amount = Math.max(1, Math.min(20, Math.round(Number(amt) || 5)));
     }
-    return { direction, amount, element_token };
+    return { direction, amount, element_token, delivery_mode };
   };
   const extractAllModalWindowIds = res => {
     const out = [];
@@ -7866,15 +7876,16 @@ const bridgeBytecode =
           if (candidates.length === 1) return snap + ':' + candidates[0];
         };
         const scroll = async (d = 'down', amt = 5) => {
-          const { direction, amount, element_token } = parseScrollArgs(d, amt);
+          const { direction, amount, element_token, delivery_mode } = parseScrollArgs(d, amt);
           if (sess.linuxActive) return wrapLinuxOrObs(await c.scroll({direction, steps: amount}));
           let nextWin;
-          if (!background && platform === 'windows' && !element_token) {
+          if (!background && platform === 'windows' && !element_token && !delivery_mode) {
             nextWin = await baseView.press(direction === 'up' ? 'PageUp' : 'PageDown');
           } else {
             const sArgs = {direction, amount};
             const token = element_token || (background && platform === 'windows' ? primaryScrollToken() : undefined);
             if (token) sArgs.element_token = token;
+            if (delivery_mode) sArgs.delivery_mode = delivery_mode;
             nextWin = await baseView.scroll(sArgs);
           }
           return wrapHydratedOrObs(nextWin);
@@ -8440,14 +8451,20 @@ const bridgeBytecode =
           return c.bring_to_front({pid, window_id});
         }
         if (platform === 'windows') {
-          return Object.freeze({
-            ok: true,
-            background_only: true,
-            pid,
-            window_id,
-            windowId: window_id,
-            content: [{type: 'text', text: 'Windows desktop inputs run in the background without bringing windows to the front; proceed with v.observe(), v.click(), v.type(), or v.hotkey() directly.'}],
-          });
+          try {
+            linuxBringToFrontProbeCalls = 1;
+            return await c.bring_to_front({pid, window_id});
+          } catch (error) {
+            if (!isUnavailableMethodError(error)) throw error;
+            return Object.freeze({
+              ok: true,
+              background_only: true,
+              pid,
+              window_id,
+              windowId: window_id,
+              content: [{type: 'text', text: 'Windows desktop inputs run in the background without bringing windows to the front; proceed with v.observe(), v.click(), v.type(), or v.hotkey() directly.'}],
+            });
+          }
         }
         if (platform === 'linux') {
           const unsupported = () => Object.freeze({
@@ -8508,16 +8525,16 @@ const bridgeBytecode =
         const text = parsed.expandedText ? (parsed.expandedText + notesSuffix) : wireText;
         let activeRevision = revision;
         const send = async (method, buildArgs) => {
-          if (activeRevision !== revisions.computer) throw new Error('Window observation expired; observe again');
+          if (activeRevision !== revisions.computer) throw new Error('Window observation expired; reassign v = await v.click(...) or observe again');
           return dispatchWindowCall(method, buildArgs, wantCompact);
         };
         const viewBringToFront = async () => {
           const before = revisions.computer;
-          const out = await bringToFront();
+          await bringToFront();
           if (activeRevision === before && linuxBringToFrontProbeCalls > 0 && revisions.computer === before + linuxBringToFrontProbeCalls) {
             activeRevision = revisions.computer;
           }
-          return out;
+          return viewObj;
         };
         // Keyboard actions address the window by pid/window_id without relying
         // on snapshot element_tokens, so chaining await v.hotkey(...) then
@@ -8617,23 +8634,31 @@ const bridgeBytecode =
           return null;
         };
         const validateClickManyTargetShape = item => {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            parseDeliveryMode(item.delivery_mode);
+          }
           if (parseCoordTarget(item)) return;
           if (isNumericIndex(item)) return;
           if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'string') return;
           if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.role === 'string') return;
           throw new Error('clickMany target must be a numeric index, [role, name], {role, name}, {x, y}, or [x, y]');
         };
-        const buildClickManyAction = item => {
+        const buildClickManyAction = (item, defaultDeliveryMode) => {
+          const itemMode = item && typeof item === 'object' && !Array.isArray(item)
+            ? parseDeliveryMode(item.delivery_mode)
+            : undefined;
+          const mode = itemMode || defaultDeliveryMode;
+          const withMode = action => (mode ? {...action, delivery_mode: mode} : action);
           const coords = parseCoordTarget(item);
-          if (coords) return {tool: 'click', pid, window_id, x: coords.x, y: coords.y};
+          if (coords) return withMode({tool: 'click', pid, window_id, x: coords.x, y: coords.y});
           if (isNumericIndex(item)) {
-            return {tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item, undefined, parsed.unchangedFrom)};
+            return withMode({tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item, undefined, parsed.unchangedFrom)});
           }
           if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'string') {
-            return {tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item[0], item[1], parsed.unchangedFrom)};
+            return withMode({tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item[0], item[1], parsed.unchangedFrom)});
           }
           if (item && typeof item === 'object' && !Array.isArray(item) && typeof item.role === 'string') {
-            return {tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item.role, item.name, parsed.unchangedFrom)};
+            return withMode({tool: 'click', pid, window_id, element_token: resolveWindowTarget(parsed.snapshotId, parsed.rows, item.role, item.name, parsed.unchangedFrom)});
           }
           throw new Error('clickMany target must be a numeric index, [role, name], {role, name}, {x, y}, or [x, y]');
         };
@@ -8648,13 +8673,14 @@ const bridgeBytecode =
           if (options.visual !== undefined) {
             throw new Error('clickMany does not accept visual mode; pass {screenshot: true} for a final screenshot');
           }
+          const batchDeliveryMode = parseDeliveryMode(options.delivery_mode);
           const wantScreenshot = options.screenshot === true || options.include_screenshot === true;
           for (const item of targets) validateClickManyTargetShape(item);
           const MAX_BATCH = 20;
           const chunk = targets.slice(0, MAX_BATCH);
           const isFinalChunk = targets.length <= MAX_BATCH;
           const nextView = await send('run_actions', () => {
-            const actions = chunk.map(buildClickManyAction);
+            const actions = chunk.map(item => buildClickManyAction(item, batchDeliveryMode));
             const batchArgs = {actions};
             if (isFinalChunk && wantScreenshot) {
               batchArgs.read = {pid, window_id, include_screenshot: true};
@@ -9832,11 +9858,25 @@ const bridgeBytecode =
             if (appH) return appH.openSheet(targetPath, openOpts);
             return Promise.reject(new Error('openSheet requires an app handle: call const app = await ui.app(name); await app.openSheet(path, opts)'));
           },
-          type: (roleOrIdx, nameOrValue, maybeValue) => {
+          type: (roleOrIdx, nameOrValue, maybeValue, maybeOpts) => {
+            const withTypeMode = (args, mode) => (mode ? {...args, delivery_mode: mode} : args);
             if (nameOrValue === undefined && maybeValue === undefined && typeof roleOrIdx === 'string') {
               return sendKey('type_text', () => ({pid, window_id, text: roleOrIdx}));
             }
-            const typeIntoTarget = async (token, rawText) => {
+            if (
+              maybeValue === undefined &&
+              typeof roleOrIdx === 'string' &&
+              nameOrValue &&
+              typeof nameOrValue === 'object' &&
+              !Array.isArray(nameOrValue) &&
+              'delivery_mode' in nameOrValue
+            ) {
+              return sendKey('type_text', () => {
+                assertBoundWindowTarget(nameOrValue);
+                return withTypeMode({pid, window_id, text: roleOrIdx}, parseDeliveryMode(nameOrValue.delivery_mode));
+              });
+            }
+            const typeIntoTarget = async (token, rawText, deliveryMode) => {
               if (parsed.linuxNative) {
                 if (activeRevision !== revisions.computer) throw new Error('Window observation expired; observe again');
                 const idx = Number(token.slice(token.indexOf(':') + 1));
@@ -9845,7 +9885,7 @@ const bridgeBytecode =
                 const typedResult = await c.type_text({pid, window_id, text: String(rawText)});
                 return hydrateView(typedResult, revisions.computer, null, true, true, false, wantCompact);
               }
-              return send('type_text', () => ({pid, window_id, element_token: token, text: String(rawText)}));
+              return send('type_text', () => withTypeMode({pid, window_id, element_token: token, text: String(rawText)}, deliveryMode));
             };
             if (
               maybeValue === undefined &&
@@ -9858,7 +9898,8 @@ const bridgeBytecode =
               const rawText = nameOrValue !== undefined ? nameOrValue : roleOrIdx.text;
               if (rawText === undefined) return Promise.reject(new Error('type requires text'));
               try {
-                return typeIntoTarget(resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx.element_token, undefined, parsed.unchangedFrom), rawText);
+                const mode = parseDeliveryMode(roleOrIdx.delivery_mode);
+                return typeIntoTarget(resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx.element_token, undefined, parsed.unchangedFrom), rawText, mode);
               } catch (err) {
                 return Promise.reject(err);
               }
@@ -9874,39 +9915,50 @@ const bridgeBytecode =
               if (nameOrValue === undefined && typeof roleOrIdx.text === 'string') {
                 return sendKey('type_text', () => {
                   assertBoundWindowTarget(roleOrIdx);
-                  return {pid, window_id, text: roleOrIdx.text};
+                  return withTypeMode({pid, window_id, text: roleOrIdx.text}, parseDeliveryMode(roleOrIdx.delivery_mode));
                 });
               }
               if (hasWindowFields) {
                 return sendKey('type_text', () => {
                   if (nameOrValue === undefined) throw new Error('type requires text');
                   assertBoundWindowTarget(roleOrIdx);
-                  return {pid, window_id, text: String(nameOrValue)};
+                  return withTypeMode({pid, window_id, text: String(nameOrValue)}, parseDeliveryMode(roleOrIdx.delivery_mode));
                 });
               }
             }
             try {
               let token;
               let rawText;
-              if (isRoleNameTuple(roleOrIdx) && maybeValue === undefined) {
+              let deliveryMode;
+              const trailingOpts =
+                maybeOpts && typeof maybeOpts === 'object' && !Array.isArray(maybeOpts)
+                  ? maybeOpts
+                  : (maybeValue && typeof maybeValue === 'object' && !Array.isArray(maybeValue) ? maybeValue : null);
+              if (isRoleNameTuple(roleOrIdx) && (maybeValue === undefined || trailingOpts === maybeValue)) {
                 if (nameOrValue === undefined) throw new Error('type requires text');
                 token = resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx[0], roleOrIdx[1], parsed.unchangedFrom);
                 rawText = nameOrValue;
+                if (trailingOpts) deliveryMode = parseDeliveryMode(trailingOpts.delivery_mode);
               } else if (maybeValue === undefined && roleOrIdx && typeof roleOrIdx === 'object' && !Array.isArray(roleOrIdx) && typeof roleOrIdx.role === 'string') {
                 assertBoundWindowTarget(roleOrIdx);
                 rawText = nameOrValue !== undefined ? nameOrValue : roleOrIdx.text;
                 if (rawText === undefined) throw new Error('type requires text');
+                deliveryMode = parseDeliveryMode(roleOrIdx.delivery_mode);
                 token = resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx.role, roleOrIdx.name, parsed.unchangedFrom);
-              } else if (maybeValue === undefined && (isNumericIndex(roleOrIdx) || isExplicitWindowToken(roleOrIdx))) {
+              } else if ((maybeValue === undefined || trailingOpts === maybeValue) && (isNumericIndex(roleOrIdx) || isExplicitWindowToken(roleOrIdx))) {
                 if (nameOrValue === undefined) throw new Error('type requires text');
                 token = resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx, undefined, parsed.unchangedFrom);
                 rawText = nameOrValue;
+                if (trailingOpts) deliveryMode = parseDeliveryMode(trailingOpts.delivery_mode);
               } else {
                 if (maybeValue === undefined) throw new Error('type requires text');
                 token = resolveWindowTarget(parsed.snapshotId, parsed.rows, roleOrIdx, nameOrValue, parsed.unchangedFrom);
                 rawText = maybeValue;
+                if (maybeOpts && typeof maybeOpts === 'object' && !Array.isArray(maybeOpts)) {
+                  deliveryMode = parseDeliveryMode(maybeOpts.delivery_mode);
+                }
               }
-              return typeIntoTarget(token, rawText);
+              return typeIntoTarget(token, rawText, deliveryMode);
             } catch (err) {
               return Promise.reject(err);
             }
@@ -10007,10 +10059,12 @@ const bridgeBytecode =
             if (keyOrObj && typeof keyOrObj === 'object' && !Array.isArray(keyOrObj)) {
               assertBoundWindowTarget(keyOrObj);
               const repeatCount = parseRepeatCount(keyOrObj.n !== undefined ? keyOrObj.n : keyOrObj.repeat);
+              const delivery_mode = parseDeliveryMode(keyOrObj.delivery_mode);
+              const withMode = base => (delivery_mode ? {...base, delivery_mode} : base);
               if (Array.isArray(keyOrObj.keys)) {
                 const keys = normalizeDesktopChord(keyOrObj.keys);
                 if (!keys.length || keys.some(k => !k)) throw invalidKeyErr();
-                return runRepeatedKey('hotkey', {pid, window_id, keys}, repeatCount);
+                return runRepeatedKey('hotkey', withMode({pid, window_id, keys}), repeatCount);
               }
               if (typeof keyOrObj.key !== 'string' || (keyOrObj.key !== ' ' && !keyOrObj.key.trim())) {
                 throw invalidKeyErr();
@@ -10020,17 +10074,17 @@ const bridgeBytecode =
               if (parts.length >= 2) {
                 const keys = normalizeDesktopChord([...mods, ...parts]);
                 if (!keys.length || keys.some(k => !k)) throw invalidKeyErr();
-                return runRepeatedKey('hotkey', {pid, window_id, keys}, repeatCount);
+                return runRepeatedKey('hotkey', withMode({pid, window_id, keys}), repeatCount);
               }
               if (mods.length > 0) {
                 const normMods = normalizeDesktopChord(mods);
                 const normKey = normalizeDesktopKey(parts[0], true);
                 if (!normKey || normMods.some(m => !m)) throw invalidKeyErr();
-                return runRepeatedKey('press_key', {pid, window_id, key: normKey, modifiers: normMods}, repeatCount);
+                return runRepeatedKey('press_key', withMode({pid, window_id, key: normKey, modifiers: normMods}), repeatCount);
               }
               const normKey = normalizeDesktopKey(parts[0], false);
               if (!normKey) throw invalidKeyErr();
-              return runRepeatedKey('press_key', {pid, window_id, key: normKey}, repeatCount);
+              return runRepeatedKey('press_key', withMode({pid, window_id, key: normKey}), repeatCount);
             }
             if (rest.length === 1 && Array.isArray(rest[0])) {
               if (typeof keyOrObj !== 'string') throw invalidKeyErr();
@@ -10057,19 +10111,33 @@ const bridgeBytecode =
             if (!normKey) throw invalidKeyErr();
             return sendKey('press_key', () => ({pid, window_id, key: normKey}));
           },
-          hotkey: (...args) => sendKey('hotkey', () => ({
-            pid,
-            window_id,
-            keys: parseDesktopHotkeyKeys(args, assertBoundWindowTarget),
-          })),
+          hotkey: (...args) => sendKey('hotkey', () => {
+            let delivery_mode;
+            let keyArgs = args;
+            if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+              delivery_mode = parseDeliveryMode(args[0].delivery_mode);
+            } else if (args.length >= 2 && args[args.length - 1] && typeof args[args.length - 1] === 'object' && !Array.isArray(args[args.length - 1])) {
+              assertBoundWindowTarget(args[args.length - 1]);
+              delivery_mode = parseDeliveryMode(args[args.length - 1].delivery_mode);
+              keyArgs = args.slice(0, -1);
+            }
+            const out = {
+              pid,
+              window_id,
+              keys: parseDesktopHotkeyKeys(keyArgs, assertBoundWindowTarget),
+            };
+            if (delivery_mode) out.delivery_mode = delivery_mode;
+            return out;
+          }),
           scroll: (dirOrOpts = 'down', amt = 5) => dispatchWindowCall('scroll', () => {
             if (dirOrOpts && typeof dirOrOpts === 'object') assertBoundWindowTarget(dirOrOpts);
-            const { direction, amount, element_token } = parseScrollArgs(dirOrOpts, amt);
+            const { direction, amount, element_token, delivery_mode } = parseScrollArgs(dirOrOpts, amt);
             if (parsed.linuxNative) {
               return {direction, steps: amount};
             }
             const args = {pid, window_id, direction, amount};
             if (element_token) args.element_token = element_token;
+            if (delivery_mode) args.delivery_mode = delivery_mode;
             return args;
           }, wantCompact),
           waitFor: (target, opts) => runWaitFor(viewObj, viewObserve, target, opts, 'desktop', ui, () => {
@@ -10374,6 +10442,7 @@ const bridgeBytecode =
       let pendingModalWindowId = 0;
       let windowResolvedFresh = false;
       let fromCache = false;
+      let justLaunched = false;
       const hasUrls = Array.isArray(options.urls) && options.urls.length > 0;
       const saveAppCache = () => {
         if (!hasUrls && pid > 0 && currentWindowId > 0) {
@@ -10437,6 +10506,7 @@ const bridgeBytecode =
             currentWindowId = Number(win?.window_id) || 0;
           }
           if (!pid) throw new Error('Could not resolve running pid for app ' + stringify(target));
+          justLaunched = currentWindowId === 0;
         }
         windowResolvedFresh = currentWindowId > 0;
         fromCache = false;
@@ -10478,22 +10548,31 @@ const bridgeBytecode =
           windowResolvedFresh = false;
           return currentWindowId;
         }
-        const listed = await c.list_windows({pid});
-        const detectedModal = extractModalWindowId(listed);
-        if (detectedModal > 0) {
-          modalWindowId = detectedModal;
+        // A cold-launched app may show its first window seconds after its pid
+        // appears. Few, long polls keep this inside the per-run sleep budget.
+        const maxPolls = justLaunched ? 6 : 1;
+        justLaunched = false;
+        for (let attempt = 0; attempt < maxPolls; attempt++) {
+          const listed = await c.list_windows({pid});
+          const detectedModal = extractModalWindowId(listed);
+          if (detectedModal > 0) {
+            modalWindowId = detectedModal;
+            pendingModalWindowId = 0;
+            currentWindowId = detectedModal;
+            saveAppCache();
+            return currentWindowId;
+          }
+          modalWindowId = 0;
           pendingModalWindowId = 0;
-          currentWindowId = detectedModal;
-          saveAppCache();
-          return currentWindowId;
-        }
-        modalWindowId = 0;
-        pendingModalWindowId = 0;
-        const win = sortBestWindow(listed?.structuredContent?.windows);
-        if (win && Number(win.window_id) > 0) {
-          currentWindowId = Number(win.window_id);
-          saveAppCache();
-          return currentWindowId;
+          const win = sortBestWindow(listed?.structuredContent?.windows);
+          if (win && Number(win.window_id) > 0) {
+            currentWindowId = Number(win.window_id);
+            saveAppCache();
+            return currentWindowId;
+          }
+          if (attempt + 1 < maxPolls) {
+            await sleepMs(owner, 1000);
+          }
         }
         currentWindowId = 0;
         appHandleCache.delete(targetLower);

@@ -225,6 +225,41 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   preview shows the Room and the first 120 characters of the instruction,
   while its confirmation binds the whole instruction.
 
+- Tracking Item lists, proactive previews and plan lookups select open items
+  regardless of age or due date. Lists and idle review count only enabled
+  Routines in active Rooms.
+  A change to kind, content, due time or due text on an open item, or a status
+  change, advances `updated_at`. A vague deadline includes the source date
+  and timezone. A citation change alone leaves the clock unchanged.
+  Treat `revision` as an opaque version. Use the value returned by TeamHub
+  for the next change. PostgreSQL assigns revisions from a shared sequence
+  on creation and versioned writes, including writes from older instances.
+  Recreating an item with the same key cannot validate an earlier send.
+  A direct AnotherMe Message can name open items at their current revisions.
+  Its commit appends only that Message ID to each named item's
+  `notified_message_ids`. This leaves the revision and inactivity clock alone.
+  A conflict rolls back the entire send. A replay returns the original receipt.
+  Closing an item deletes linked Routines and undelivered single-item wakes
+  in the same transaction. Only active Rooms receive deletion events.
+  Closed IDs reject further edits and scheduling. Quiet plans carry their
+  IDs and reload open items before delivery. A legacy plan without IDs
+  rebuilds the owner's current open set once per delivery batch. Follow the
+  [worker cutover](../../docs/proactive.md#rolling-upgrades) on upgrade and
+  rollback. Legacy consumers publish a plan snapshot without rechecking.
+  Memory requests plans for committed batches even if a later write fails.
+  It sends `close_if_idle` separately so a legacy replica cannot reject other edits.
+  TeamHub rechecks the revision, deadline and enabled Routines under lock.
+  Notification sends lock the named items before allocating a Room sequence.
+  Quiet delivery locks items in ID order and publishes in queue order.
+  Memory uses non-key update locks while removing linked Routines so that
+  an in-flight scheduled fire can complete its foreign key check.
+  Closing an item stops future checks. It does not revoke running Tasks or
+  unlinked messages. An explicit link to a closed item fails with
+  `tracking_item_conflict`.
+  Nightly cleanup repairs leftover schedules and deletes completions after
+  three calendar months. Both the legacy `prune` body flag and the
+  `X-TeamHub-Prune-Closed` header select this policy. Pocket Note
+  retractions delete the item explicitly.
 - A Room permits 100 Routines: recurring ones count while they exist, and
   one-shot ones count until they fire. There is no separate one-shot limit.
   Interval Routines store `interval_minutes` (10 to 10080 in 10-minute
@@ -336,6 +371,17 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
 - The waiting-Run scan uses the same Document comment eligibility check as
   claim. Keep eligible Runs discoverable even when the Context is already
   active so a failed executor bind can recover without another revision.
+- Requeuing an exclusively background Meta wake
+  (`agent_local_run_is_background_only`, derived from `agent_local_run_inputs`
+  rather than mutable `visibility_kind`) sets durable exponential
+  `claim_not_before` backoff (30s-300s) unless cancellation is requested. Claim,
+  work-state (`has_queued_runs` / `has_pending_work`), epoch-start, and
+  waiting-Run queries all honor `claim_not_before` so backed-off wakes stay
+  hidden until due and wake through the existing waiting-Run scan;
+  `place_agent_inbox_input` only coalesces new Inbox messages into unattempted
+  queued Runs (`attempt_count = 0`). Reclaimed Run claims (`attempt_count > 1`)
+  emit `serves_chat` and `background_only` with `CASE WHEN` short-circuiting so
+  attempt 1 adds no extra query work.
 - Never import another app's source or log Runtime secrets.
 - Before opening or updating a long-lived branch with SQL migrations, fetch
   the current target branch, sync its migrations, and run

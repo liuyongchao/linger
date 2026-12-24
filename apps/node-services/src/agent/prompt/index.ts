@@ -1,4 +1,6 @@
+export { COMPACT_MENTIONED_DELIVERY_CUE } from "./accepted-notification.js";
 export {
+  COMPACT_INBOX_PROMPT_TEMPLATE,
   DEFAULT_INBOX_PROMPT_TEMPLATE,
   renderDirectInboxChange,
   renderDirectMessagePreviews,
@@ -16,10 +18,15 @@ export {
 } from "./environment-knowledge.js";
 export {
   COMPACT_INSTRUCTIONS_MAX_CONTEXT_WINDOW,
+  LOCAL_MINIMAL_INSTRUCTIONS_MAX_CONTEXT_WINDOW,
   MINIMAL_INSTRUCTIONS_MAX_CONTEXT_WINDOW,
   instructionTierForContextWindow,
+  isManagedLocalOrByokModelId,
 } from "./instruction-tier.js";
-export type { InstructionTier } from "./instruction-tier.js";
+export type {
+  InstructionTier,
+  InstructionTierOptions,
+} from "./instruction-tier.js";
 export { renderStaticPrefixBundle } from "./static-prefixes.js";
 export type {
   RenderStaticPrefixBundleOptions,

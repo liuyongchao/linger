@@ -60,6 +60,12 @@ The code says what kind of failure it is, and the exit status what to do next:
 
 After `outcome_unknown`, run the same command again with the printed `--operation-id`; TeamHub returns the original result instead of writing twice. A Tracking Item write has no Operation ID: rerun `add` with the same `idempotency_key`, or run `tracking-items list` and compare the revision before repeating `update` or `done`.
 
+`tracking-items list` includes overdue open items. The text output shows the revision, source, active Routine IDs and purposes, and sent message IDs in append order. Pass the returned `next_cursor` to `--cursor` for the next page. Add `--include-closed` to see retained completions.
+
+During upgrades, check that the item from `tracking-items list --json` has `notified_message_ids` and the command's local `--schema --json` includes `tracking_items`. If either is missing, omit the optional link before sending. Never strip the link to retry a failed write.
+
+In the Human's AnotherMe direct Room, add `--notify-item <id>@<revision>` to `message send` or `message card` once per open item actually reported. Use the latest revision from `tracking-items list --json`. A `tracking_item_conflict` cancels the entire send. Re-read before deciding again. Success appends the new ID to each item's `notified_message_ids` without changing its revision. Use `message read --message-ids <id1,id2> --json` to check relevant earlier messages under current permissions. Only TeamHub writes the list.
+
 `-` reads stdin only where a path is expected (`--file -`, `--item-file -`). The inline twin of such a flag, for example `--content` or `--item`, rejects a lone `-` with `invalid_input` instead of sending it as text.
 
 ## Documents and recovery

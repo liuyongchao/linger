@@ -110,18 +110,22 @@ type Profile struct {
 }
 
 type RunSpec struct {
-	Dir                   string
-	Model                 string
-	DefaultModel          string
-	Budget                time.Duration
-	ResumeID              string
-	AssignSessionID       string
-	ResumeRequired        bool
-	PrepareOnly           bool
-	WarmMCP               bool
-	MCPReady              func(context.Context) error
-	Title                 string
-	SystemPrompt          string
+	Dir             string
+	Model           string
+	DefaultModel    string
+	Budget          time.Duration
+	ResumeID        string
+	AssignSessionID string
+	ResumeRequired  bool
+	PrepareOnly     bool
+	WarmMCP         bool
+	MCPReady        func(context.Context) error
+	Title           string
+	SystemPrompt    string
+	// SkillsIndexed reports that SystemPrompt already embeds the minimal Pi
+	// skill index (aligned with a warmed prefix), so piEffectiveSystemPrompt
+	// must not append a duplicate <skills> block.
+	SkillsIndexed         bool
 	BaseInstructions      *string
 	DeveloperInstructions *string
 	ComputerArgs          []string
@@ -216,7 +220,14 @@ type Outcome struct {
 	Diagnostics  RuntimeFailureDiagnostics
 	// FailureCode is a public failure code set only from a runtime-specific
 	// structured signal; empty leaves classification to Diagnostics.
-	FailureCode     string
+	FailureCode string
+	// StopReason is the runtime's structured stopReason on the final assistant
+	// message when reported (for example "stop", "length", "aborted", "error").
+	StopReason string
+	// InternalReason is a structured, secret-free failure cause sentinel
+	// ("length", "aborted", "unsettled", "no_assistant", "prompt_error") for
+	// deterministic background model-call classification.
+	InternalReason  string
 	Usage           map[string]TokenCount
 	LastUsage       map[string]TokenCount
 	CompactionCount *int64

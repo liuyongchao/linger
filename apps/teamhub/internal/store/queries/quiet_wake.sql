@@ -1,9 +1,9 @@
 -- name: InsertPendingWake :exec
 INSERT INTO proactive_pending_wakes (id, tenant_id, room_id, author_actor_id, agent_actor_id, body, tracking_item_id, source, connection_grant,
-                                     fired_routine_id, fired_routine_instruction, deliver_at, urgent)
+                                     fired_routine_id, fired_routine_instruction, deliver_at, urgent, plan_item_ids)
 VALUES (sqlc.arg(id), sqlc.arg(tenant_id), sqlc.arg(room_id), sqlc.arg(author_actor_id),
         sqlc.arg(agent_actor_id), sqlc.arg(body), sqlc.narg(tracking_item_id), sqlc.arg(source), sqlc.arg(connection_grant),
-        sqlc.narg(fired_routine_id), sqlc.narg(fired_routine_instruction), sqlc.narg(deliver_at), sqlc.arg(urgent));
+        sqlc.narg(fired_routine_id), sqlc.narg(fired_routine_instruction), sqlc.narg(deliver_at), sqlc.arg(urgent), sqlc.narg(plan_item_ids)::text[]);
 
 -- name: LockRoomPendingWakes :exec
 -- Serializes delivery for one Room so wakes go out once and in order.
@@ -18,7 +18,8 @@ WHERE room_id=sqlc.arg(room_id)::text AND delivered_at IS NULL
 ORDER BY created_at, id;
 
 -- name: MarkWakeDelivered :exec
-UPDATE proactive_pending_wakes SET delivered_at=clock_timestamp(), message_id=sqlc.arg(message_id)::text
+UPDATE proactive_pending_wakes SET delivered_at=clock_timestamp(), message_id=sqlc.arg(message_id)::text,
+    body=sqlc.arg(body)::text, plan_item_ids=sqlc.narg(plan_item_ids)::text[]
 WHERE id=sqlc.arg(id)::text;
 
 -- name: DeleteOldDeliveredWakes :exec
@@ -104,11 +105,23 @@ ON CONFLICT (room_id) DO NOTHING;
 UPDATE proactive_conversation_windows SET judged_count=sqlc.arg(judged_count), updated_at=now()
 WHERE room_id=sqlc.arg(room_id)::text AND judged_count=sqlc.arg(expected_judged_count);
 
+-- name: LockDeliveryTrackingItems :many
+-- All IDs originate in persisted wakes or their Room inputs. Lock the
+-- transaction's entire set before testing eligibility in delivery order.
+SELECT id, tenant_id, owner_actor_id, created_at FROM memory_index.tracking_items
+WHERE status='open' AND (id=ANY(sqlc.arg(ids)::text[])
+  OR owner_actor_id=ANY(sqlc.arg(rebuild_owners)::text[]))
+ORDER BY id FOR SHARE;
+
 -- name: ListOpenTrackingItemsByID :many
-SELECT id, kind, content, due_at, due_text
-FROM memory_index.tracking_items
-WHERE tenant_id=sqlc.arg(tenant_id)::text AND owner_actor_id=sqlc.arg(owner_actor_id)::text
-  AND id = ANY(sqlc.arg(ids)::text[]) AND status='open'
+-- Lock in item order like sends and closures, then present by deadline.
+SELECT id, kind, content, due_at, due_text FROM (
+  SELECT id, kind, content, due_at, due_text
+  FROM memory_index.tracking_items
+  WHERE tenant_id=sqlc.arg(tenant_id)::text AND owner_actor_id=sqlc.arg(owner_actor_id)::text
+    AND id = ANY(sqlc.arg(ids)::text[]) AND status='open'
+  ORDER BY id FOR SHARE
+) locked
 ORDER BY due_at NULLS LAST, id;
 
 -- name: DeletePendingWake :exec

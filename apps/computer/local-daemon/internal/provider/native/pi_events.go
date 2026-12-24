@@ -221,6 +221,7 @@ func (t *piTurn) apply(event piEventFrame, observed time.Time) {
 			t.failure = ""
 			t.failureCode = ""
 			t.diagnostics = RuntimeFailureDiagnostics{}
+			t.assistantStopReason = ""
 			t.lengthTruncated = false
 			t.aborted = false
 			t.compactionAbortRequested = false
@@ -288,7 +289,13 @@ func (t *piTurn) apply(event piEventFrame, observed time.Time) {
 				emitResponding = wasPrefilling
 			}
 		}
-		t.requests.item("", observed)
+		if event.AssistantMessageEvent != nil {
+			switch event.AssistantMessageEvent.Type {
+			case "start", "done", "error":
+			default:
+				t.requests.item("", observed)
+			}
+		}
 		if emitResponding {
 			t.emit(Event{Kind: EventResponding, ObservedAt: observed})
 		}
@@ -442,6 +449,7 @@ func (t *piTurn) noteFailure(message string) {
 	t.failure = message
 	t.aborted = false
 	t.compactionAbortRequested = false
+	t.assistantStopReason = ""
 	t.lengthTruncated = false
 	t.failureCode = failureCode
 	t.diagnostics = diagnostics
@@ -563,9 +571,9 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 	t.textID = ""
 	t.sawAssistant = true
 	// Provider strings can contain request data. Only log known protocol values.
-	switch message.StopReason {
+	switch sr := strings.TrimSpace(message.StopReason); sr {
 	case "stop", "length", "toolUse", "error", "aborted":
-		t.assistantStopReason = message.StopReason
+		t.assistantStopReason = sr
 	default:
 		t.assistantStopReason = "unknown"
 	}
@@ -622,8 +630,7 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 	}
 	model := piQualifiedModel(message.Provider, message.Model)
 	response := ModelResponse{Model: model}
-	if usage := message.Usage; usage != nil {
-		count := usage.count()
+	if count, hasUsage := calibratePiUsageCount(message.Usage, t.pendingKVCache); hasUsage {
 		response.Usage = count
 		t.lastUsage = map[string]TokenCount{model: count}
 		total := t.usage[model]

@@ -6,9 +6,25 @@ import { defineMessages } from "@/i18n/messages";
  * card becomes. Titles, questions, options and bodies come with the card.
  */
 export const cardsMessages = defineMessages("cards", {
+  webSearch: "Web search",
+  addBackendKey: "Add a {backend} key",
+  detectedSearchBackendHint: "Looks like a {backend} key.",
+  switchSearchBackend: "Switch to {backend}",
+  searchProvider: "Search provider",
+  addComposioKey: "Add a Composio key",
+  operationDetails: "Operation details",
+  approveSend: "Send",
+  editDraft: "Edit draft",
+  approveChange: "Approve",
+  setupStep: "Another Me · {step} / 2",
+  connectedCount: "{count} connected",
+  optional: "Optional",
+  personalLink: "Personal link",
+  rememberBrowser: "Use the built-in browser from now on",
+  skipOnce: "Skip just this time",
+  continueAuthorization: "Continue authorization",
   // Shared by several cards.
   cardDecisionFailed: "Card decision failed.",
-  cardUpdateFailed: "The card could not be updated.",
   decisionMismatch:
     "Card decision response does not match the active Room command.",
   expired: "Expired",
@@ -18,6 +34,7 @@ export const cardsMessages = defineMessages("cards", {
   notConnected: "Not connected",
   connect: "Connect",
   connectApp: "Connect {name}",
+  allowApp: "Allow {name}",
   notNow: "Not now",
   none: "None",
   listSeparator: ", ",
@@ -29,11 +46,10 @@ export const cardsMessages = defineMessages("cards", {
 
   // Approve or deny, with a reason.
   approve: "Approve",
+  alwaysAllow: "Always allow",
   alwaysAllowApp: "Always allow {app}",
   deny: "Deny",
   approvalActions: "Approval actions",
-  closeReason: "Close the reason",
-  denyWithoutReason: "Deny without a reason",
   continueReason: "Continue your reason",
   addReason: "Add a reason",
   denyReasonLabel: "Reason for denying",
@@ -79,15 +95,8 @@ export const cardsMessages = defineMessages("cards", {
   agentFieldDescription: "description",
   agentFieldName: "name",
   agentFieldInstructions: "instructions",
-  newAgent: "New Agent {name}",
-  changeAgent: "Change {name}",
-  newRoom: "New Room {name}",
-  memberCount: { one: "{count} member", other: "{count} members" },
-  memberCountWithNames: {
-    one: "{count} member · {names}",
-    other: "{count} members · {names}",
-  },
-
+  agentDetails: "Agent details",
+  agentChanges: "Proposed changes",
   // An Agent change.
   fieldDescription: "Description",
   fieldName: "Name",
@@ -99,7 +108,7 @@ export const cardsMessages = defineMessages("cards", {
   // A Room creation and its first message.
   membersLine: "<label>Members: </label>{names}",
   openRoom: "Open Room",
-  initialTaskInput: "Initial task input",
+  initialTaskInput: "First message",
   referenceTarget: "Reference target: {name} ({type})",
   spaceMember: "Space member",
   fileSegment: "File: {name}",
@@ -113,6 +122,13 @@ export const cardsMessages = defineMessages("cards", {
   screenshotOwnerOnly: "Only {name} can see the screenshot.",
   screenshotAlt: "The screen before this action, with its target marked",
   screenshotCaption: "Before the action · the target is marked",
+  viewChanges: "View changes",
+  hideChanges: "Hide changes",
+  deletedFile: "Delete {path}",
+  moreChangedLines: {
+    one: "{count} more changed line",
+    other: "{count} more changed lines",
+  },
   diffLabel: "Diff · +{added} −{removed}",
   scriptLabel: "Script · {path}",
   scriptLabelWithHash: "Script · {path} · sha256 {hash}",
@@ -123,6 +139,7 @@ export const cardsMessages = defineMessages("cards", {
 
   // A connected app write.
   noSubject: "No subject",
+  readOnly: "Read only",
   emailToLine: "To {recipients}",
   emailFrom: "From",
   emailTo: "To",
@@ -138,7 +155,6 @@ export const cardsMessages = defineMessages("cards", {
   // A question.
   labelHumanInteraction: "Human interaction requested",
   previousQuestion: "Previous question",
-  nextQuestion: "Next question",
   chooseAny: "Choose any",
   next: "Next",
   other: "Other…",
@@ -146,6 +162,10 @@ export const cardsMessages = defineMessages("cards", {
   ownAnswer: "Your own answer",
 
   // The Another Me setup cards.
+  setupAppsTitle: "Which apps do you use for work?",
+  setupSourcesTitle: "Share a little about yourself",
+  setupSourcesHint:
+    "Add a website or portfolio, or upload a resume or work samples.",
   labelAnotherMeSetup: "AnotherMe setup",
   linkCount: { one: "{count} link", other: "{count} links" },
   fileCount: { one: "{count} file", other: "{count} files" },
@@ -188,16 +208,12 @@ export const cardsMessages = defineMessages("cards", {
   signInFailed: "Failed: the sign-in did not complete",
   appUnavailableForAgents: "This app is unavailable for Agent access.",
   authorizationNotStarted: "Authorization could not be started.",
-  authorizationNotCancelled: "Authorization could not be cancelled.",
   openAuthorizationWindow: "Open authorization window",
   popupBlocked:
     "Your browser blocked the authorization popup. Allow popups and try again.",
   allowAgent: "Allow {name}",
   allow: "Allow",
-  allowConnectedAccount: "Allow {agent} to use your connected {app} account?",
-  allowConnectedAccountNamed:
-    "Allow {agent} to use your connected {app} account ({account})?",
-  allowAndAlwaysAllow: "Allow & Always allow writes",
+  alwaysAllowRoutineWrites: "Always allow routine writes",
   allowAndAlwaysAllowAccount:
     "Allow {agent} to use {app} ({account}) and always allow writes",
   accountsNotLoaded: "Accounts could not be loaded.",
@@ -208,30 +224,17 @@ export const cardsMessages = defineMessages("cards", {
 
   // A Composio API key request.
   labelComposioKey: "Composio API key requested",
-  composioApiKey: "Composio API key",
-  addKey: "Add key",
-  addComposioKeyTitle: "Add a Composio API key",
   keyAdded: "Key added",
+  keyChecking: "Key saved. Checking the request…",
+  keyPending: "Key saved. This request is still pending.",
+  keyCheckFailed: "Key saved. Couldn’t check the request.",
+  checkRequest: "Check again",
   noKeyAdded: "No key added",
   notCompleted: "Not completed",
 
   // A web search API key request. Backend names and descriptions come from
-  // TeamHub. Requested: the Agent named the backend; Suggested: TeamHub
-  // picked it.
+  // TeamHub.
   labelSearchKey: "Web search key requested",
-  requested: "Requested",
-  suggested: "Suggested",
-  searchKeyNoLongerAccepted:
-    "{backend} no longer accepts the saved key. Paste a new one.",
-  freeSearchesUsedUp:
-    "The free {backend} searches are used up. Add a key to keep searching.",
-  searchKeySetupTipDetail:
-    "Add a web search API key for faster, cleaner results; this won't block your task.",
-  searchKeyQuotaTipDetail:
-    "{backend} ran out of quota. Add another provider's key below or top up to keep searching; this won't block your task.",
-  otherProviders: "Other providers",
-  otherProvidersCount: "Other providers ({count})",
-  hideOtherProviders: "Hide other providers",
   searchKeyAdded: "{backend} key added. Your Agent is continuing.",
   searchKeyAddedInstead:
     "{backend} key added instead of {requested}. Your Agent continues with {backend}.",
@@ -240,21 +243,20 @@ export const cardsMessages = defineMessages("cards", {
 
   // A browser connection.
   labelBrowserConnection: "Browser connection requested",
-  everydayChrome: "Chrome",
   skipAndRemember: "Skip and remember",
   skippedBuiltInBrowser: "Skipped · built-in browser",
   browserConnectionFailed: "Failed: the connection did not complete",
 
   // Signed-in website authorization.
   labelWebSiteAuth: "Signed-in site access",
-  webSiteAuthDetail:
-    "Reads in a background zero-CDP browser window on your computer and leaves a receipt in this Room. Expires after 30 minutes if unanswered.",
   allowSiteOnce: "Allow once (1h)",
-  alwaysAllowSite: "Always for {site}",
+  alwaysAllowSite: "Always allow this site",
   webSiteAuthAllowedOnce: "Allowed {site} for 1 hour",
   webSiteAuthAlwaysAllowed: "Always allowed for {site}",
 
   // A system permission of a Computer.
+  declineRequest: "Decline request",
+  permissionHint: "Continues when all permissions are granted",
   labelSystemPermission: "System permission requested",
   permissionAccessibility: "Accessibility",
   permissionScreenRecording: "Screen Recording",
@@ -269,45 +271,24 @@ export const cardsMessages = defineMessages("cards", {
   permissionsUnreadable: "The Mac's permissions could not be read.",
   openLingerOnThatMac: "Open Linger on that Mac to grant these permissions.",
 
-  // The system line of a settled card. `{who}` is "You", "Someone" or
-  // `noticeActor`; a translation that needs a space after a name puts it in
-  // `noticeActor`.
-  noticeActor: "{name}",
-  noticeSomeone: "Someone",
-  noAnswer: "No answer",
-  noticeUnanswered: "No one answered “{title}” in time",
-  noticeAnswered: "{who} answered “{question}” with “{answer}”",
-  noticeAddedNote: "{who} added “{note}”",
-  noticeExpired: "“{title}” expired",
-  noticeWithdrawn: "“{title}” was withdrawn",
-  noticeStopped: "“{title}” was stopped",
-  noticeDeclined: "{who} declined “{title}”",
-  noticeDeclinedWithReason: "{who} declined “{title}”: “{reason}”",
-  noticeAllowedOnce: "{who} allowed “{title}” once",
-  noticeAllowedOnceRan: "{who} allowed “{title}” once, and it ran",
-  noticeAllowedForTask: "{who} allowed “{title}” for this task",
-  noticeAlwaysAllowed: "{who} always allowed “{title}”",
-  noticeConnectedChrome: "{who} connected Chrome",
-  noticeSkippedChrome: "{who} skipped Chrome and chose the built-in browser",
-  noticeAddedComposioKey: "{who} added the Composio API key",
-  noticeAddedSearchKey: "{who} added a {backend} key",
-  noticeAddedSearchKeyInstead:
-    "{who} added a {backend} key instead of {requested}",
-  noticeAllowedSiteOnce: "{who} allowed signed-in access to {site} for 1 hour",
-  noticeAlwaysAllowedSite: "{who} always allowed signed-in access to {site}",
-  noticeConnectedApp: "{who} connected <link>{app}</link>",
-  noticeDidNotFinish: "“{title}” did not finish",
-  noticeDidNotFinishWithOutcome: "“{title}” did not finish: {outcome}",
-  noticeGranted: "{who} granted “{title}”",
-  noticeSkipped: "{who} skipped “{title}”",
-  noticeCompleted: "{who} completed “{title}”",
-  noticeCreatedRoom: "{who} created Room <link>{room}</link>",
-  noticeApproved: "{who} approved “{title}”",
-  noticeApprovedFailed: "{who} approved “{title}”, but it failed",
-  noticeApprovedFailedWithOutcome:
-    "{who} approved “{title}”, but it failed: {outcome}",
-  noticeApprovedUnknown: "{who} approved “{title}”; the result is unknown",
-  noticeApprovedUnknownWithOutcome:
-    "{who} approved “{title}”; the result is unknown: {outcome}",
-  noticeEnded: "“{title}” ended",
+  // Compact 40px expandable receipts and unified card controls.
+  view: "View",
+  collapse: "Collapse",
+  getKey: "Get key",
+  pasteApiKey: "Paste API key…",
+  receiptAuthorized: "Authorized {app}",
+  receiptSent: "Sent {title}",
+  receiptApproved: "Approved {title}",
+  receiptAllowed: "Allowed {title}",
+  receiptDeclined: "Declined {title}",
+  receiptWithdrawn: "Withdrawn {title}",
+  receiptStopped: "Stopped {title}",
+  receiptExpired: "Expired {title}",
+  receiptConfigured: "Configured {name}",
+  receiptAnswered: "Answered {title}",
+  receiptCompleted: "Completed {title}",
+  receiptSkipped: "Skipped {title}",
+  receiptCreated: "Created {name}",
+  receiptFailed: "Failed {title}",
+  receiptUnknown: "Uncertain {title}",
 });

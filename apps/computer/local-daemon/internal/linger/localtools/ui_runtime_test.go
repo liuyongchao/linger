@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/png"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/exec"
@@ -563,7 +565,7 @@ func TestUnifiedUIToolGuidanceAndInvalidHelpTopic(t *testing.T) {
 			os: "windows",
 			want: []string{
 				"Windows desktop: open/attach with const app=await ui.app(name);",
-				"All input stays in the background.",
+				"background-first, controlled foreground fallback",
 				"ui.help('guide')",
 			},
 			forbid: []string{"macOS desktop:", "Linux desktop:"},
@@ -4588,4 +4590,555 @@ func TestUnifiedUIHumanPageErrorCodePropagationAcrossToolServer(t *testing.T) {
 		t.Fatalf("unexpected reopen failure before unknown-outcome check: %+v", reopenForUnknown)
 	}
 	checkSensitiveEscalation("unknown_outcome", "COMPUTER_ACTION_UNKNOWN", "stop")
+}
+
+func TestUIExecFailedBatchCarriesRefusalMetadataAndLogOmitsGuestText(t *testing.T) {
+	var logBuf bytes.Buffer
+	origLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(origLogger) })
+
+	var failStep atomic.Int32
+	failStep.Store(1)
+	var clickCalls atomic.Int32
+	client := testMCPClient(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+		if method != "tools/call" {
+			return json.RawMessage(`{}`), nil
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(params, &req)
+		switch req.Name {
+		case "get_window_state":
+			return json.RawMessage(`{"content":[{"type":"text","text":"window_id=198788 pid=27608 snapshot_id=s1\n- [1] AXButton \"First\"\n- [2] AXButton \"Second\""}]}`), nil
+		case "click":
+			n := clickCalls.Add(1)
+			if n == failStep.Load() {
+				return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"uipi blocked"}],"structuredContent":{"code":"background_uipi_blocked"}}`), nil
+			}
+			return json.RawMessage(`{"content":[{"type":"text","text":"clicked"}]}`), nil
+		default:
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		}
+	})
+	journal, err := openJournal(filepath.Join(t.TempDir(), "batch-journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{journal: journal, goos: "windows"}
+	op := &operation{manager: mgr, label: "batch-op", spec: provider.OperationSpec{AgentID: "agent-batch"}}
+	sess := &cuaSession{op: op, client: client, label: "batch-op", started: true, permitted: true, goos: "windows"}
+
+	f := newUIRuntimeDriverFixtureForOS(t, "windows", false, "computer", []string{"get_window_state", "click", "run_actions"}, func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+		if name == "run_actions" {
+			return sess.runActions(ctx, args)
+		}
+		return sess.call(ctx, name, args)
+	})
+	clear, err := f.set.RegisterToolReviewer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear()
+
+	// 1. Step 1 of clickMany fails with UIPI block -> outer ui_exec response
+	//    preserves driver_subcode, circuit_breaker, and escalation:"ask_user".
+	parseResp := func(raw json.RawMessage) map[string]any {
+		t.Helper()
+		var env struct {
+			IsError    bool           `json:"isError"`
+			Structured map[string]any `json:"structuredContent"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("decode ui_exec response: %v (%s)", err, raw)
+		}
+		if !env.IsError {
+			t.Fatalf("expected error response, got %s", raw)
+		}
+		return env.Structured
+	}
+	batch1 := parseResp(f.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.clickMany([1, 2]);
+`))
+	if batch1["driver_subcode"] != "background_uipi_blocked" || batch1["circuit_breaker"] != true || batch1["escalation"] != "ask_user" {
+		t.Fatalf("batch step-1 UIPI refusal lost metadata: %+v", batch1)
+	}
+
+	// 2. Step 1 succeeds and step 2 fails with UIPI block -> outer ui_exec still
+	//    carries refusal metadata and does not mark the partial batch not_dispatched.
+	clickCalls.Store(0)
+	failStep.Store(2)
+	batch2 := parseResp(f.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.clickMany([1, 2]);
+`))
+	if batch2["driver_subcode"] != "background_uipi_blocked" || batch2["circuit_breaker"] != true || batch2["escalation"] != "ask_user" {
+		t.Fatalf("batch step-2 UIPI refusal lost metadata: %+v", batch2)
+	}
+	receipts, _ := batch2["receipts"].([]any)
+	if len(receipts) == 0 {
+		t.Fatalf("expected receipts in batch2 response: %+v", batch2)
+	}
+	lastReceipt, _ := receipts[len(receipts)-1].(map[string]any)
+	if lastReceipt["status"] == "not_dispatched" {
+		t.Fatalf("partial batch with completed step 1 must not be marked not_dispatched: %+v", lastReceipt)
+	}
+
+	// 3. Free-form guest throws (unquoted, >200-char truncated quoted text, and
+	//    code-shaped guest strings) must never appear in ui_exec.failed logs.
+	logBuf.Reset()
+	_ = parseResp(f.execute(t, `throw new Error("UNQUOTED_SECRET_ALICE_Q4_FINANCIALS");`))
+	_ = parseResp(f.execute(t, `throw new Error('prefix "' + 'X'.repeat(210) + 'TRUNCATED_SECRET_TAIL"');`))
+	_ = parseResp(f.execute(t, `throw new Error("UI_PRIVATE_ACCOUNT_12345");`))
+	logged := logBuf.String()
+	if !strings.Contains(logged, `"msg":"ui_exec.failed"`) || !strings.Contains(logged, `"error_category":"script_error"`) {
+		t.Fatalf("expected structured ui_exec.failed warning log, got %s", logged)
+	}
+	if strings.Contains(logged, "UNQUOTED_SECRET_ALICE_Q4_FINANCIALS") || strings.Contains(logged, "TRUNCATED_SECRET_TAIL") || strings.Contains(logged, "XXXXXX") || strings.Contains(logged, "UI_PRIVATE_ACCOUNT_12345") {
+		t.Fatalf("ui_exec.failed log leaked guest error text: %s", logged)
+	}
+}
+
+func TestUIExecWindowsForegroundReviewDeniedPreservesAskUser(t *testing.T) {
+	origFront := frontmostPID
+	origFrontWin := windowsForegroundWindow
+	origHost := isLingerHostApp
+	t.Cleanup(func() {
+		frontmostPID = origFront
+		windowsForegroundWindow = origFrontWin
+		isLingerHostApp = origHost
+	})
+	frontmostPID = func(context.Context) (int, error) { return 999, nil }
+	windowsForegroundWindow = func(context.Context) (int, int64, error) { return 999, 9990, nil }
+	isLingerHostApp = func(_ context.Context, pid int) bool { return pid == 999 }
+
+	var pngBuf bytes.Buffer
+	_ = png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	pngB64 := base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+
+	var bringToFrontCalls atomic.Int32
+	var observeCalls atomic.Int32
+	var clickCalls atomic.Int32
+	client := testMCPClient(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+		if method != "tools/call" {
+			return json.RawMessage(`{}`), nil
+		}
+		var req struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		_ = json.Unmarshal(params, &req)
+		switch req.Name {
+		case "get_window_state":
+			if req.Arguments["display_only"] == true {
+				return json.RawMessage(`{"content":[{"type":"image","mimeType":"image/png","data":"` + pngB64 + `"}]}`), nil
+			}
+			observeCalls.Add(1)
+			return json.RawMessage(`{"content":[{"type":"text","text":"window_id=198788 pid=27608 snapshot_id=s1\n- [1] AXButton \"First\"\n- [2] AXButton \"Second\""}]}`), nil
+		case "list_windows":
+			return json.RawMessage(`{"content":[{"type":"text","text":"Listed 1 window."}],"structuredContent":{"windows":[{"pid":27608,"window_id":198788,"app_name":"Feishu","title":"R&D"}]}}`), nil
+		case "scroll":
+			return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"refused"}],"structuredContent":{"code":"background_unavailable"}}`), nil
+		case "click":
+			if clickCalls.Add(1) == 1 {
+				return json.RawMessage(`{"content":[{"type":"text","text":"clicked"}]}`), nil
+			}
+			return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"refused"}],"structuredContent":{"code":"background_unavailable"}}`), nil
+		case "bring_to_front":
+			bringToFrontCalls.Add(1)
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		default:
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		}
+	})
+	journal, err := openJournal(filepath.Join(t.TempDir(), "fg-deny-journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{journal: journal, goos: "windows"}
+	op := &operation{manager: mgr, label: "fg-deny-op", spec: provider.OperationSpec{AgentID: "agent-fg-deny"}}
+	sess := &cuaSession{op: op, client: client, label: "fg-deny-op", started: true, permitted: true, goos: "windows"}
+	op.cua = sess
+
+	f := newUIRuntimeDriverFixtureForOS(t, "windows", true, "computer", []string{"get_window_state", "scroll", "click", "run_actions"}, func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+		if name == "run_actions" {
+			return sess.runActions(ctx, args)
+		}
+		return sess.call(ctx, name, args)
+	})
+	op.set = f.set
+
+	req := &recordingUIRequester{allow: func(input string) bool {
+		return !strings.Contains(input, `"delivery_mode":"foreground"`)
+	}}
+	localEvidence := func(ctx context.Context, tool, input string) *permission.Evidence {
+		name, ok := strings.CutPrefix(tool, "mcp__computer__")
+		if !ok {
+			return nil
+		}
+		return sess.evidence(ctx, name, json.RawMessage(input))
+	}
+	clear, err := f.set.RegisterToolReviewer(&permission.Reviewer{
+		Requester:     req,
+		LocalAllowed:  f.set.LocalAllowed,
+		LocalEvidence: localEvidence,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear()
+
+	parseErr := func(raw json.RawMessage) map[string]any {
+		t.Helper()
+		var env struct {
+			IsError    bool           `json:"isError"`
+			Structured map[string]any `json:"structuredContent"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil || !env.IsError {
+			t.Fatalf("expected error response, got err=%v raw=%s", err, raw)
+		}
+		return env.Structured
+	}
+
+	// 1. Direct scroll falling back to foreground -> denied -> escalation:"ask_user",
+	//    no bring_to_front, and no extra auto-context observe read.
+	observeBefore := observeCalls.Load()
+	scrollResp := parseErr(f.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.scroll("down");
+`))
+	if scrollResp["escalation"] != "ask_user" {
+		t.Fatalf("denied foreground scroll escalation = %v, want ask_user (%+v)", scrollResp["escalation"], scrollResp)
+	}
+	if observeCalls.Load() != observeBefore+1 {
+		t.Fatalf("denied foreground scroll must suppress auto-context read, observeCalls=%d (want %d)", observeCalls.Load(), observeBefore+1)
+	}
+	if bringToFrontCalls.Load() != 0 {
+		t.Fatalf("bring_to_front called %d times on denied foreground scroll", bringToFrontCalls.Load())
+	}
+
+	// 2. Partial clickMany batch: step 1 succeeds, step 2 falls back to foreground
+	//    -> denied -> outer ui_exec still gets escalation:"ask_user" and does not
+	//    mark the partial batch not_dispatched.
+	clickCalls.Store(0)
+	observeBefore = observeCalls.Load()
+	batchResp := parseErr(f.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.clickMany([1, 2]);
+`))
+	if batchResp["escalation"] != "ask_user" {
+		t.Fatalf("denied partial batch foreground fallback escalation = %v, want ask_user (%+v)", batchResp["escalation"], batchResp)
+	}
+	if observeCalls.Load() != observeBefore+1 {
+		t.Fatalf("denied partial batch must suppress auto-context read, observeCalls=%d (want %d)", observeCalls.Load(), observeBefore+1)
+	}
+	if bringToFrontCalls.Load() != 0 {
+		t.Fatalf("bring_to_front called %d times on denied partial batch", bringToFrontCalls.Load())
+	}
+	receipts, _ := batchResp["receipts"].([]any)
+	if len(receipts) == 0 {
+		t.Fatalf("expected receipts in partial batch response: %+v", batchResp)
+	}
+	lastReceipt, _ := receipts[len(receipts)-1].(map[string]any)
+	if lastReceipt["status"] == "not_dispatched" {
+		t.Fatalf("partial batch with completed step 1 must not be marked not_dispatched: %+v", lastReceipt)
+	}
+}
+
+func TestUIExecWindowsExplicitBackgroundScrollAndAmbiguousBatch(t *testing.T) {
+	origFront := frontmostPID
+	origFrontWin := windowsForegroundWindow
+	origHost := isLingerHostApp
+	t.Cleanup(func() {
+		frontmostPID = origFront
+		windowsForegroundWindow = origFrontWin
+		isLingerHostApp = origHost
+	})
+	frontmostPID = func(context.Context) (int, error) { return 999, nil }
+	windowsForegroundWindow = func(context.Context) (int, int64, error) { return 999, 9990, nil }
+	isLingerHostApp = func(_ context.Context, pid int) bool { return pid == 999 }
+
+	var bringToFrontCalls atomic.Int32
+	var scrollModes []string
+	var scrollMu sync.Mutex
+	var pressKeyCalls atomic.Int32
+	client := testMCPClient(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+		if method != "tools/call" {
+			return json.RawMessage(`{}`), nil
+		}
+		var req struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		_ = json.Unmarshal(params, &req)
+		switch req.Name {
+		case "get_window_state":
+			return json.RawMessage(`{"content":[{"type":"text","text":"window_id=198788 pid=27608 snapshot_id=s1\n- [1] AXButton \"OK\""}]}`), nil
+		case "list_windows":
+			return json.RawMessage(`{"content":[{"type":"text","text":"Listed 1 window."}],"structuredContent":{"windows":[{"pid":27608,"window_id":198788,"app_name":"Feishu","title":"R&D","is_on_screen":true}]}}`), nil
+		case "scroll":
+			mode, _ := req.Arguments["delivery_mode"].(string)
+			scrollMu.Lock()
+			scrollModes = append(scrollModes, mode)
+			scrollMu.Unlock()
+			return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"refused"}],"structuredContent":{"code":"background_unavailable"}}`), nil
+		case "press_key":
+			pressKeyCalls.Add(1)
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		case "bring_to_front":
+			bringToFrontCalls.Add(1)
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		default:
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		}
+	})
+	journal, err := openJournal(filepath.Join(t.TempDir(), "bg-scroll-batch-journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{journal: journal, goos: "windows"}
+	op := &operation{manager: mgr, label: "bg-scroll-op", spec: provider.OperationSpec{AgentID: "agent-bg"}}
+	sess := &cuaSession{op: op, client: client, label: "bg-scroll-op", started: true, desktop: true, permitted: true, goos: "windows"}
+	op.cua = sess
+
+	f := newUIRuntimeDriverFixtureForOS(t, "windows", true, "computer", []string{"get_window_state", "scroll", "press_key", "click", "run_actions"}, func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+		if name == "run_actions" {
+			return sess.runActions(ctx, args)
+		}
+		return sess.call(ctx, name, args)
+	})
+	op.set = f.set
+
+	req := &recordingUIRequester{allow: func(string) bool { return true }}
+	clear, err := f.set.RegisterToolReviewer(&permission.Reviewer{
+		Requester:    req,
+		LocalAllowed: f.set.LocalAllowed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear()
+
+	// 1. v.scroll({ direction: 'down', delivery_mode: 'background' }) must
+	//    forward delivery_mode:"background" to Windows driver and make ZERO
+	//    bring_to_front calls even when background scroll is refused.
+	rawScroll := f.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.scroll({ direction: "down", delivery_mode: "background" });
+`)
+	if !strings.Contains(string(rawScroll), "COMPUTER_INPUT_NOT_SENT") {
+		t.Fatalf("expected background scroll refusal, got %s", rawScroll)
+	}
+	scrollMu.Lock()
+	gotModes := slices.Clone(scrollModes)
+	scrollMu.Unlock()
+	if len(gotModes) != 1 || gotModes[0] != "background" {
+		t.Fatalf("expected single background scroll delivery_mode, got %v", gotModes)
+	}
+	if bringToFrontCalls.Load() != 0 {
+		t.Fatalf("explicit background v.scroll must not call bring_to_front, got %d calls", bringToFrontCalls.Load())
+	}
+
+	// 2. Approve a navigation batch (press_key:pagedown) via GUIReuseKey, then
+	//    attempt an ambiguous batch containing both lowercase "actions" and
+	//    "ACTIONS" (carrying a foreground step): must be rejected BEFORE review
+	//    and execution with zero extra driver or activation calls.
+	frontmostPID = func(context.Context) (int, error) { return 27608, nil }
+	windowsForegroundWindow = func(context.Context) (int, int64, error) { return 27608, 198788, nil }
+	rawOK := f.execute(t, `
+return await ui.computer.run_actions({
+  actions: [{ tool: "press_key", pid: 27608, window_id: 198788, key: "pagedown" }]
+});
+`)
+	if strings.Contains(string(rawOK), `"isError":true`) || pressKeyCalls.Load() != 1 || len(req.inputs) != 1 {
+		t.Fatalf("initial approved navigation batch failed: raw=%s pressKey=%d reviews=%d", rawOK, pressKeyCalls.Load(), len(req.inputs))
+	}
+	rawAmbiguous := f.execute(t, `
+return await ui.computer.run_actions({
+  actions: [{ tool: "press_key", pid: 27608, window_id: 198788, key: "pagedown" }],
+  ACTIONS: [{ tool: "click", pid: 27608, window_id: 198788, delivery_mode: "foreground" }]
+});
+`)
+	if !strings.Contains(string(rawAmbiguous), "COMPUTER_INPUT_NOT_SENT") || !strings.Contains(string(rawAmbiguous), "unsupported batch field spelling") {
+		t.Fatalf("expected ambiguous run_actions batch to be rejected pre-review, got %s", rawAmbiguous)
+	}
+	if len(req.inputs) != 1 || pressKeyCalls.Load() != 1 || bringToFrontCalls.Load() != 0 {
+		t.Fatalf("ambiguous batch must not reach reviewer or driver: reviews=%d pressKey=%d btf=%d", len(req.inputs), pressKeyCalls.Load(), bringToFrontCalls.Load())
+	}
+}
+
+func TestUIExecWindowsExplicitBackgroundKeyHelpersAndPartialBatchNoReplay(t *testing.T) {
+	origFront := frontmostPID
+	origFrontWin := windowsForegroundWindow
+	origHost := isLingerHostApp
+	t.Cleanup(func() {
+		frontmostPID = origFront
+		windowsForegroundWindow = origFrontWin
+		isLingerHostApp = origHost
+	})
+	frontmostPID = func(context.Context) (int, error) { return 27608, nil }
+	windowsForegroundWindow = func(context.Context) (int, int64, error) { return 27608, 198788, nil }
+	isLingerHostApp = func(_ context.Context, pid int) bool { return pid == 999 }
+
+	var bringToFrontCalls atomic.Int32
+	var modesMu sync.Mutex
+	var keyModes []string
+
+	client := testMCPClient(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+		if method != "tools/call" {
+			return json.RawMessage(`{}`), nil
+		}
+		var req struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		_ = json.Unmarshal(params, &req)
+		switch req.Name {
+		case "get_window_state":
+			return json.RawMessage(`{"content":[{"type":"text","text":"window_id=198788 pid=27608 snapshot_id=s1\n- [1] AXButton \"OK\""}]}`), nil
+		case "list_windows":
+			return json.RawMessage(`{"content":[{"type":"text","text":"Listed 1 window."}],"structuredContent":{"windows":[{"pid":27608,"window_id":198788,"app_name":"Feishu","title":"R&D","is_on_screen":true}]}}`), nil
+		case "press_key", "hotkey", "type_text", "click":
+			mode, _ := req.Arguments["delivery_mode"].(string)
+			modesMu.Lock()
+			keyModes = append(keyModes, req.Name+":"+mode)
+			modesMu.Unlock()
+			return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"refused"}],"structuredContent":{"code":"background_unavailable"}}`), nil
+		case "bring_to_front":
+			bringToFrontCalls.Add(1)
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		default:
+			return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+		}
+	})
+	journal, err := openJournal(filepath.Join(t.TempDir(), "bg-key-journal.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{journal: journal, goos: "windows"}
+	op := &operation{manager: mgr, label: "bg-key-op", spec: provider.OperationSpec{AgentID: "agent-bg-key"}}
+	sess := &cuaSession{op: op, client: client, label: "bg-key-op", started: true, desktop: true, permitted: true, goos: "windows"}
+	op.cua = sess
+
+	f := newUIRuntimeDriverFixtureForOS(t, "windows", false, "computer", []string{"get_window_state", "press_key", "hotkey", "type_text", "click", "run_actions"}, func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+		if name == "run_actions" {
+			return sess.runActions(ctx, args)
+		}
+		return sess.call(ctx, name, args)
+	})
+	op.set = f.set
+	clear, err := f.set.RegisterToolReviewer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear()
+
+	// 1. v.press / repeated v.press / v.hotkey / v.type / v.clickMany with
+	//    delivery_mode:"background" forward the mode to Windows driver and make
+	//    ZERO bring_to_front calls.
+	for _, script := range []string{
+		`const v = await ui.window(27608, 198788).observe(); await v.press("PageDown", { delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.press("PageDown", { repeat: 2, delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.hotkey({ keys: ["ctrl", "c"], delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.type({ text: "draft", delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.type({ element_token: "s1:1", text: "draft", delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.type(1, "draft", { delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.clickMany([1], { delivery_mode: "background" });`,
+		`const v = await ui.window(27608, 198788).observe(); await v.clickMany([{ x: 10, y: 20, delivery_mode: "background" }]);`,
+	} {
+		raw := f.execute(t, script)
+		if !strings.Contains(string(raw), "COMPUTER_INPUT_NOT_SENT") {
+			t.Fatalf("expected refused background input for %s, got %s", script, raw)
+		}
+	}
+	modesMu.Lock()
+	gotKeyModes := slices.Clone(keyModes)
+	modesMu.Unlock()
+	wantModes := []string{
+		"press_key:background",
+		"press_key:background",
+		"hotkey:background",
+		"type_text:background",
+		"type_text:background",
+		"type_text:background",
+		"click:background",
+		"click:background",
+	}
+	if !slices.Equal(gotKeyModes, wantModes) {
+		t.Fatalf("input delivery modes = %v, want %v", gotKeyModes, wantModes)
+	}
+	if bringToFrontCalls.Load() != 0 {
+		t.Fatalf("explicit background helpers must not call bring_to_front, got %d", bringToFrontCalls.Load())
+	}
+
+	// 2. Partial macOS key batch (repeat: 2) where step 1 completes and step 2
+	//    hits ErrFrontWindowBlocked through real runActions' stopped() handler:
+	//    stopped() must omit front_window_blocked so runtime.mjs never replays
+	//    step 1 individually.
+	if runtime.GOOS == "darwin" {
+		var stepIdx atomic.Int32
+		blockStep2Client := testMCPClient(t, func(method string, params json.RawMessage) (json.RawMessage, error) {
+			if method != "tools/call" {
+				return json.RawMessage(`{}`), nil
+			}
+			var req struct {
+				Name string `json:"name"`
+			}
+			_ = json.Unmarshal(params, &req)
+			switch req.Name {
+			case "list_windows":
+				if stepIdx.Load() >= 1 {
+					return json.RawMessage(`{"content":[{"type":"text","text":"Listed 2 windows."}],"structuredContent":{"windows":[{"pid":27608,"window_id":999999,"app_name":"Notes","title":"Other","is_on_screen":true,"z_index":10},{"pid":27608,"window_id":198788,"app_name":"Notes","title":"Doc","is_on_screen":true,"z_index":20}]}}`), nil
+				}
+				return json.RawMessage(`{"content":[{"type":"text","text":"Listed 1 window."}],"structuredContent":{"windows":[{"pid":27608,"window_id":198788,"app_name":"Notes","title":"Doc","is_on_screen":true,"z_index":10}]}}`), nil
+			case "press_key":
+				stepIdx.Add(1)
+				return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+			default:
+				return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+			}
+		})
+		journal2, err := openJournal(filepath.Join(t.TempDir(), "partial-key-journal.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mgr2 := &Manager{journal: journal2, goos: "darwin"}
+		op2 := &operation{manager: mgr2, label: "partial-key-op", spec: provider.OperationSpec{AgentID: "agent-partial"}}
+		sess2 := &cuaSession{op: op2, client: blockStep2Client, label: "partial-key-op", started: true, desktop: true, permitted: true, goos: "darwin"}
+		op2.cua = sess2
+
+		var batchCallCount atomic.Int32
+		f3 := newUIRuntimeDriverFixtureForOS(t, "darwin", false, "computer", []string{"get_window_state", "press_key", "run_actions"}, func(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
+			switch name {
+			case "get_window_state":
+				return json.RawMessage(`{"content":[{"type":"text","text":"window_id=198788 pid=27608 snapshot_id=s1\n- [1] AXButton \"OK\""}]}`), nil
+			case "run_actions":
+				batchCallCount.Add(1)
+				return sess2.runActions(ctx, args)
+			case "press_key":
+				batchCallCount.Add(100)
+				return json.RawMessage(`{"content":[{"type":"text","text":"replayed"}]}`), nil
+			default:
+				return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
+			}
+		})
+		clear3, err := f3.set.RegisterToolReviewer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear3()
+
+		rawPartial := f3.execute(t, `
+const v = await ui.window(27608, 198788).observe();
+await v.press("down", { repeat: 2 });
+`)
+		if !strings.Contains(string(rawPartial), "Step 1 completed") {
+			t.Fatalf("expected partial batch failure after step 1 completed, got %s", rawPartial)
+		}
+		if batchCallCount.Load() != 1 || stepIdx.Load() != 1 {
+			t.Fatalf("partial key batch must not replay step 1 individually: batchCalls=%d driverPresses=%d", batchCallCount.Load(), stepIdx.Load())
+		}
+	}
 }

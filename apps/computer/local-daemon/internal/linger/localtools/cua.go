@@ -58,8 +58,10 @@ type cuaSession struct {
 	// lost marks a session whose service has exited; the Operation opens a
 	// new one on its next call.
 	lost bool
-	// leased is the macOS app the Computer last brought to the front, or 0.
-	leased int
+	// leased is the app the Computer last brought to the front, or 0;
+	// leasedWindow is the specific window_id leased on Windows, or 0.
+	leased       int
+	leasedWindow int64
 	// focus is, per macOS app, the window the Computer last saw become the
 	// app's key window. Cua's z_index does not follow a window raised inside
 	// an app, so this record decides which window holds the keys.
@@ -121,9 +123,10 @@ type cuaSession struct {
 	// pixel scale factor (plus the window size it was measured at) used solely by
 	// retryEditableTextClickByCenter. Kept separate from coordScales so wide
 	// (>1366pt) windows never cross-contaminate normalized screenshot scaling.
-	logicalScales  map[string]logicalWindowScale
-	winFileDialogs map[string]bool
-	frame          windowFrame
+	logicalScales    map[string]logicalWindowScale
+	winFileDialogs   map[string]bool
+	winRefusalStreak map[windowKey]int
+	frame            windowFrame
 	// goos overrides runtime.GOOS in cross-platform unit tests.
 	goos string
 }
@@ -270,7 +273,7 @@ type focusRecord struct {
 // Cua catalog and the unavailable-driver catalog add it beside cuaTools.
 const checkPermissionsTool = "check_permissions"
 
-// cuaTools are the Cua 0.35.4 tools an Agent may call. Both platforms ship the
+// cuaTools are the Cua tools an Agent may call. Both platforms ship the
 // same catalog; Cua owns the platform-specific input routes.
 var cuaTools = map[string]bool{"list_windows": true, "get_window_state": true, "get_desktop_state": true, "get_screen_size": true, "get_cursor_position": true,
 	"click": true, "double_click": true, "right_click": true, "move_cursor": true, "drag": true, "scroll": true, "type_text": true, "set_value": true, "press_key": true, "hotkey": true, "invoke_menu": true,
@@ -732,7 +735,7 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 		delete(arguments, "visual")
 	}
 	if runtime.GOOS == "windows" {
-		if err := windowsInputRefusal(name, arguments, func() bool { return c.chromiumTarget(arguments) }); err != nil {
+		if err := windowsInputRefusal(name, arguments); err != nil {
 			return nil, err
 		}
 		normalizeWindowsKeyArgs(name, arguments)
@@ -864,7 +867,7 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 	started := time.Now()
 	var focusMs, driverMs, rereadMs, finishMs int64
 	defer func() {
-		callFailed, driverFailed, code := cuaTimingStatus(output, callErr)
+		callFailed, driverFailed, code, subcode := cuaTimingStatus(output, callErr)
 		fields := []any{
 			"tool", name,
 			"pid", arguments["pid"],
@@ -880,6 +883,9 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 		}
 		if code != "" {
 			fields = append(fields, "driver_code", code)
+		}
+		if subcode != "" && subcode != code {
+			fields = append(fields, "driver_subcode", subcode)
 		}
 		slog.Info("cua.call.timing", fields...)
 	}()
@@ -1069,7 +1075,7 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 			bgAXHandled = true
 		}
 	}
-	if !bgAXHandled && (appKeys || runtime.GOOS == "darwin" && foregroundInput(name, arguments)) {
+	if !bgAXHandled && (appKeys || c.targetOS() == "darwin" && foregroundInput(name, arguments)) {
 		focusStarted := time.Now()
 		targetPanel, err := c.focusAppWithPanel(ctx, name, arguments)
 		focusMs = time.Since(focusStarted).Milliseconds()
@@ -1108,7 +1114,34 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 		}
 	}
 	if !bgAXHandled {
-		result, activatedForeground, extraFocusMs, err = c.sendInputDetailed(ctx, name, arguments, appKeys, agentChrome)
+		callCtx := ctx
+		if c.targetOS() == "windows" && receipt != nil {
+			withJournalReleased := func(work func() error) error {
+				if receipt == nil {
+					return work()
+				}
+				r := receipt
+				receipt = nil
+				if finErr := r.finish(true); finErr != nil {
+					c.mu.Lock()
+					c.unknown = r
+					c.mu.Unlock()
+					c.op.markUnknown()
+					return errors.Join(mcpproxy.ErrCleanupUnconfirmed, finErr)
+				}
+				if workErr := work(); workErr != nil {
+					return workErr
+				}
+				nextReceipt, beginErr := c.op.manager.journal.begin(ctx, id)
+				if beginErr != nil {
+					return beginErr
+				}
+				receipt = nextReceipt
+				return nil
+			}
+			callCtx = context.WithValue(ctx, cuaJournalReleaseKey{}, withJournalReleased)
+		}
+		result, activatedForeground, extraFocusMs, err = c.sendInputDetailed(callCtx, name, arguments, appKeys, agentChrome)
 	}
 	focusMs += extraFocusMs
 	if inBatch && activatedForeground && batch.escalated != nil {
@@ -1140,7 +1173,7 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 		}
 	}
 	driverMs = time.Since(driverStarted).Milliseconds()
-	if err == nil && runtime.GOOS == "windows" && inputTools[name] {
+	if err == nil && c.targetOS() == "windows" && inputTools[name] {
 		occPID, occWid := c.occlusionTarget(arguments)
 		if _, wid, browser, sensitive, ok := c.sharedBrowserWindowMeta(occPID, occWid); ok {
 			if rewritten, matched := windowsSharedBrowserOcclusionRefusal(result, browser, int64(wid), sensitive); matched {
@@ -1151,6 +1184,8 @@ func (c *cuaSession) call(ctx context.Context, name string, args json.RawMessage
 		} else {
 			result = windowsRefusedResult(name, result)
 		}
+		targetPID, targetWID := c.targetWindow(arguments)
+		result = c.applyWindowsRefusalCircuitBreaker(targetPID, targetWID, result)
 	}
 	if err == nil {
 		result = c.annotateInputResult(name, result)
@@ -1441,7 +1476,7 @@ func (c *cuaSession) prepareInput(ctx context.Context, name string, arguments ma
 	// focused field through Cua's desktop session, as a person's keys do.
 	// The Computer's own browser is never brought forward: its keys go to its
 	// window in the background, which works while it is hidden.
-	appKeys = runtime.GOOS == "darwin" && keyboardInput(name, arguments)
+	appKeys = c.targetOS() == "darwin" && keyboardInput(name, arguments)
 	if appKeys && agentChrome {
 		if err := c.agentChromeKeys(ctx, arguments); err != nil {
 			return false, false, err
@@ -1743,7 +1778,9 @@ func (c *cuaSession) sendInputDetailed(ctx context.Context, name string, argumen
 		}
 	}
 	if c.targetOS() == "windows" {
-		result, err = c.dispatchWindowsDriverCall(ctx, name, arguments)
+		result, activatedForeground, extraWinFocusMs, err := c.sendWindowsInputDetailed(ctx, name, arguments, agentChrome, respectUserFocus)
+		focusMs += extraWinFocusMs
+		return result, activatedForeground, focusMs, err
 	} else {
 		result, err = c.client.request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments})
 	}
@@ -2780,7 +2817,7 @@ func (c *cuaSession) rereadWindow(ctx context.Context, name string, arguments ma
 		json.Unmarshal(result, &reply) == nil && reply.IsError &&
 		reply.Structured.Tool == name && reply.Structured.Code == "typed_output_mismatch" &&
 		reply.Structured.Detail == "returned_element_count does not match elements" {
-		// Cua 0.35.4 can reject its own delta-tree count. Read the same window
+		// Cua can reject its own delta-tree count. Read the same window
 		// once without the delta baseline; never replay an input or a lost call.
 		delete(arguments, "since")
 		result, err = c.client.request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments})
@@ -3416,6 +3453,9 @@ func compactFailedStructured(rawStructured, rawContent json.RawMessage) json.Raw
 	var src struct {
 		Outcome        string          `json:"outcome"`
 		Code           string          `json:"code"`
+		DriverSubcode  string          `json:"driver_subcode"`
+		CircuitBreaker bool            `json:"circuit_breaker"`
+		RefusalStreak  int             `json:"refusal_streak"`
 		Error          json.RawMessage `json:"error"`
 		ErrorReason    string          `json:"error_reason"`
 		DegradedReason string          `json:"degraded_reason"`
@@ -3429,6 +3469,15 @@ func compactFailedStructured(rawStructured, rawContent json.RawMessage) json.Raw
 	}
 	if s := strings.TrimSpace(src.Code); s != "" && len(s) <= 128 {
 		compact["code"] = s
+	}
+	if s := strings.TrimSpace(src.DriverSubcode); s != "" && len(s) <= 128 {
+		compact["driver_subcode"] = s
+	}
+	if src.CircuitBreaker {
+		compact["circuit_breaker"] = true
+	}
+	if src.RefusalStreak > 0 {
+		compact["refusal_streak"] = src.RefusalStreak
 	}
 	if s := strings.TrimSpace(src.ErrorReason); s != "" && len(s) <= 128 {
 		compact["error_reason"] = s
@@ -3757,18 +3806,59 @@ func isImagePart(item json.RawMessage) bool {
 	return json.Unmarshal(item, &part) == nil && part.Type == "image"
 }
 
+type canonicalRunActions struct {
+	Actions []map[string]any
+	Read    map[string]any
+}
+
+// decodeCanonicalRunActions parses run_actions strictly by exact lowercase JSON
+// keys (matching permission.GUIReuseKey) and rejects ambiguous mixed-case
+// aliases before review or execution.
+func decodeCanonicalRunActions(args json.RawMessage) (canonicalRunActions, error) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(args, &raw) != nil || raw == nil {
+		return canonicalRunActions{}, fmt.Errorf("actions must list 1 to %d steps: %w", maxBatchActions, errNotSent)
+	}
+	for key := range raw {
+		if (strings.EqualFold(key, "actions") && key != "actions") || (strings.EqualFold(key, "read") && key != "read") {
+			return canonicalRunActions{}, codedErrorf("COMPUTER_INPUT_NOT_SENT", "unsupported batch field spelling %q; use lowercase actions and read: %w", key, errNotSent)
+		}
+	}
+	var out canonicalRunActions
+	actionsRaw, ok := raw["actions"]
+	if !ok || json.Unmarshal(actionsRaw, &out.Actions) != nil || len(out.Actions) == 0 || len(out.Actions) > maxBatchActions {
+		return canonicalRunActions{}, fmt.Errorf("actions must list 1 to %d steps: %w", maxBatchActions, errNotSent)
+	}
+	for i, step := range out.Actions {
+		if step == nil {
+			return canonicalRunActions{}, fmt.Errorf("step %d: must be an object: %w", i+1, errNotSent)
+		}
+		for key := range step {
+			if strings.EqualFold(key, "tool") && key != "tool" {
+				return canonicalRunActions{}, codedErrorf("COMPUTER_INPUT_NOT_SENT", "step %d: unsupported tool field spelling %q; use lowercase tool: %w", i+1, key, errNotSent)
+			}
+			if strings.EqualFold(key, "delivery_mode") && key != "delivery_mode" {
+				return canonicalRunActions{}, codedErrorf("COMPUTER_INPUT_NOT_SENT", "step %d: unsupported delivery_mode spelling %q; use lowercase delivery_mode: %w", i+1, key, errNotSent)
+			}
+		}
+	}
+	if readRaw, ok := raw["read"]; ok && len(readRaw) > 0 && string(readRaw) != "null" {
+		if json.Unmarshal(readRaw, &out.Read) != nil {
+			return canonicalRunActions{}, fmt.Errorf("read must be a JSON object: %w", errNotSent)
+		}
+	}
+	return out, nil
+}
+
 // runActions sends inputs planned on one snapshot in order and reads the last
 // window once. Each step is its own driver call: an input does not replace the
 // snapshot, so later steps keep their tokens, and a token from an older read
 // is refused instead of rebound to another element with the same label, as
 // Cua run_steps would.
 func (c *cuaSession) runActions(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	var params struct {
-		Actions []map[string]any `json:"actions"`
-		Read    map[string]any   `json:"read"`
-	}
-	if json.Unmarshal(args, &params) != nil || len(params.Actions) == 0 || len(params.Actions) > maxBatchActions {
-		return nil, fmt.Errorf("actions must list 1 to %d steps", maxBatchActions)
+	params, err := decodeCanonicalRunActions(args)
+	if err != nil {
+		return nil, err
 	}
 	names := make([]string, len(params.Actions))
 	allBackground := runtime.GOOS == "darwin"
@@ -3889,11 +3979,21 @@ func (c *cuaSession) runActions(ctx context.Context, args json.RawMessage) (json
 	var reports []json.RawMessage
 	first := 0
 	total := len(params.Actions)
-	stopped := func(message string) (json.RawMessage, error) {
+	stopped := func(message string, cause error) (json.RawMessage, error) {
 		note, _ := json.Marshal(map[string]string{"type": "text", "text": message})
+		sc := map[string]any{"outcome": "failed", "completed_steps": first}
+		if code := uiruntime.ErrorCode(cause); code != "" {
+			sc["code"] = code
+		}
+		// stopped is only used after at least one step completed (first > 0).
+		// Do not emit front_window_blocked here, or runtime.mjs would retry
+		// the entire run_actions call individually and replay completed steps.
+		if errors.Is(cause, errUIReviewDenied) {
+			sc["error_reason"] = "review_denied"
+		}
 		return json.Marshal(map[string]any{
 			"isError": true, "content": append(reports, note),
-			"structuredContent": map[string]any{"outcome": "failed", "completed_steps": first},
+			"structuredContent": sc,
 		})
 	}
 	// send runs steps first..last (0-based) as one driver call and keeps its
@@ -3936,15 +4036,16 @@ func (c *cuaSession) runActions(ctx context.Context, args json.RawMessage) (json
 			return nil, fmt.Errorf("%s%s has an unknown outcome: do not resend it. Further writes in this Operation are blocked: %w.%s", done, steps, err, rest)
 		case errors.Is(err, errNotSent):
 			if first > 0 {
-				return stopped(fmt.Sprintf("%sDo not replay the completed steps. %s was not sent: %s.%s", done, steps, err, rest))
+				return stopped(fmt.Sprintf("%sDo not replay the completed steps. %s was not sent: %s.%s", done, steps, err, rest), err)
 			}
 			return nil, fmt.Errorf("%s was not sent: %w.%s", steps, err, rest)
 		default:
 			return nil, fmt.Errorf("%s%s failed and may have taken effect: read the window before resending it: %w.%s", done, steps, err, rest)
 		}
 		var reply struct {
-			IsError bool              `json:"isError"`
-			Content []json.RawMessage `json:"content"`
+			IsError    bool              `json:"isError"`
+			Content    []json.RawMessage `json:"content"`
+			Structured json.RawMessage   `json:"structuredContent"`
 		}
 		if json.Unmarshal(result, &reply) == nil && reply.IsError {
 			hint := ""
@@ -3952,7 +4053,19 @@ func (c *cuaSession) runActions(ctx context.Context, args json.RawMessage) (json
 				hint = doubleClickFallbackHint(runtime.GOOS)
 			}
 			note, _ := json.Marshal(map[string]string{"type": "text", "text": fmt.Sprintf("%s%s failed; the driver report below says which of them ran, and a failed step may have taken effect: read the window before resending it.%s%s", done, steps, rest, hint)})
-			refused, _ := json.Marshal(map[string]any{"isError": true, "content": append(append(reports, note), reply.Content...)})
+			out := map[string]any{"isError": true, "content": append(append(reports, note), reply.Content...)}
+			if len(reply.Structured) > 0 && string(reply.Structured) != "null" {
+				var sc map[string]any
+				if json.Unmarshal(reply.Structured, &sc) == nil && sc != nil {
+					if first > 0 {
+						// Earlier steps already ran, so do not mark the whole
+						// batch as not_dispatched.
+						delete(sc, "outcome")
+					}
+					out["structuredContent"] = sc
+				}
+			}
+			refused, _ := json.Marshal(out)
 			return refused, nil
 		}
 		if stepArgs, ok := arguments.(map[string]any); ok && isWindowsPostMessageHotkey(runtime.GOOS, name, stepArgs, result) {
@@ -4031,7 +4144,7 @@ func (c *cuaSession) runActions(ctx context.Context, args json.RawMessage) (json
 		read, err := c.call(readCtx, "get_window_state", encoded)
 		if err != nil {
 			if errors.Is(err, errNotSent) && !errors.Is(err, mcpproxy.ErrCleanupUnconfirmed) && !errors.Is(err, errOutcomeUnknown) {
-				return stopped(fmt.Sprintf("All %d steps completed. Do not replay them. Only the final read was not sent: %s", total, err))
+				return stopped(fmt.Sprintf("All %d steps completed. Do not replay them. Only the final read was not sent: %s", total, err), err)
 			}
 			return nil, fmt.Errorf("Steps 1-%d completed; the read after them failed: %w", total, err)
 		}
@@ -5823,8 +5936,12 @@ type listedWindow struct {
 	} `json:"bounds"`
 }
 
-// frontmostPID returns the pid of the macOS front application.
+// frontmostPID returns the pid of the front application on macOS or Windows.
 var frontmostPID = func(ctx context.Context) (int, error) {
+	if runtime.GOOS == "windows" {
+		pid, _, err := windowsForegroundWindow(ctx)
+		return pid, err
+	}
 	front, err := exec.CommandContext(ctx, "/usr/bin/lsappinfo", "front").Output()
 	if err != nil {
 		return 0, err
@@ -6367,9 +6484,25 @@ func (c *cuaSession) focusAppWithPanel(ctx context.Context, name string, argumen
 			}
 			if window != nil && !panel && (effectiveTop == nil || effectiveTop.WindowID != window) {
 				above := "no window of this app is shown"
+				var aboveID float64
+				var aboveLayer int
+				aboveTitled := false
 				if effectiveTop != nil {
+					aboveID = effectiveTop.WindowID
+					aboveTitled = strings.TrimSpace(effectiveTop.Title) != ""
+					aboveLayer = effectiveTop.Layer
 					above = fmt.Sprintf("window %v %q of this app is in front of it and would receive the input", effectiveTop.WindowID, effectiveTop.Title)
 				}
+				// Window titles can name user documents, so only whether one exists is logged.
+				slog.Warn("cua.focus.blocked",
+					"tool", name,
+					"pid", int(number),
+					"target_window_id", window,
+					"above_window_id", aboveID,
+					"above_titled", aboveTitled,
+					"above_layer", aboveLayer,
+					"is_pointer", isPointer,
+				)
 				if isPointer {
 					return false, codedErrorf("COMPUTER_INPUT_NOT_SENT", "window %v is not the app's front window; %s: %w. Use a background click (omit delivery_mode) or call bring_to_front with window %v first", window, above, errNotSent, window)
 				}
@@ -6486,7 +6619,13 @@ var lingerHostBundlePrefixes = []string{
 // its window-share helper so checking chat in Linger between desktop actions
 // does not trigger COMPUTER_USER_TOOK_OVER.
 var isLingerHostApp = func(ctx context.Context, pid int) bool {
-	if runtime.GOOS != "darwin" || pid <= 0 {
+	if pid <= 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return windowsIsLingerHostPIDOS(pid)
+	}
+	if runtime.GOOS != "darwin" {
 		return false
 	}
 	bundleID, _, ok := pidAppIdentity(ctx, pid)
@@ -7312,19 +7451,59 @@ func withDegradedReason(result json.RawMessage, reason string) json.RawMessage {
 
 var cuaTimingCode = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
 
-func cuaTimingStatus(output json.RawMessage, callErr error) (callFailed, driverFailed bool, code string) {
+func cuaTimingStatus(output json.RawMessage, callErr error) (callFailed, driverFailed bool, code, subcode string) {
+	if len(output) == 0 {
+		if callErr == nil {
+			return false, false, "", ""
+		}
+		errCode := uiruntime.ErrorCode(callErr)
+		if errCode == "" {
+			errCode = extractUIErrorCode(callErr.Error())
+		}
+		if !cuaTimingCode.MatchString(errCode) {
+			errCode = ""
+		}
+		return true, false, errCode, ""
+	}
 	driverFailed = failed(output)
 	if driverFailed {
-		var reply cuaResult
+		var reply struct {
+			Structured struct {
+				Code          string          `json:"code"`
+				DriverSubcode string          `json:"driver_subcode"`
+				Error         json.RawMessage `json:"error"`
+			} `json:"structuredContent"`
+		}
 		if json.Unmarshal(output, &reply) == nil {
-			for _, candidate := range []string{reply.Structured.Code, reply.Structured.Error.Code} {
+			var errObj struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(reply.Structured.Error, &errObj)
+			for _, candidate := range []string{reply.Structured.Code, errObj.Code} {
 				if cuaTimingCode.MatchString(candidate) {
-					return true, true, candidate
+					code = candidate
+					break
 				}
 			}
+			for _, candidate := range []string{reply.Structured.DriverSubcode, errObj.Code} {
+				if candidate != "" && candidate != code && cuaTimingCode.MatchString(candidate) {
+					subcode = candidate
+					break
+				}
+			}
+			return true, true, code, subcode
 		}
 	}
-	return callErr != nil || driverFailed, driverFailed, ""
+	if callErr != nil {
+		errCode := uiruntime.ErrorCode(callErr)
+		if errCode == "" {
+			errCode = extractUIErrorCode(callErr.Error())
+		}
+		if cuaTimingCode.MatchString(errCode) {
+			code = errCode
+		}
+	}
+	return callErr != nil || driverFailed, driverFailed, code, subcode
 }
 
 // failed reports whether a driver result is an error.
@@ -7496,7 +7675,9 @@ func sleepContext(ctx context.Context, wait time.Duration) error {
 }
 
 // launchAppWait bounds how long a launched app may take to show a window.
-var launchAppWait = 5 * time.Second
+// Heavy desktop apps (slicers, Electron/Qt suites) can take 6-10s on cold start;
+// the poll loop exits immediately as soon as a visible window appears.
+var launchAppWait = 12 * time.Second
 
 // reviewScope is the scope a reviewed Run's Skill script reviews belong to,
 // or empty when the Run's calls are not reviewed. It uses the executor's own

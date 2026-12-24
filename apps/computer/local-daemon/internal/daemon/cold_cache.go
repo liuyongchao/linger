@@ -81,8 +81,8 @@ func (d *Daemon) inspectPiSessionCache(ctx context.Context, spec provider.Operat
 		return markWarm, 0
 	}
 	tokens, valid := native.EstimatePiResumeTokens(ctx, spec.Prompt, native.RunSpec{
-		RuntimeHome: home, Dir: spec.WorkingDirectory, ResumeID: resume,
-		SystemPrompt: spec.SystemPrompt, ContextWindow: spec.ContextWindow, DisableMicroPrefix: d.executor.DisableMicroPrefix,
+		RuntimeHome: home, Dir: spec.WorkingDirectory, Model: spec.Model, DefaultModel: spec.DefaultModel, ResumeID: resume,
+		SystemPrompt: spec.SystemPrompt, SkillsIndexed: spec.SkillsIndexed, ContextWindow: spec.ContextWindow, DisableMicroPrefix: d.executor.DisableMicroPrefix,
 	})
 	if !valid {
 		return markWarm, 0

@@ -1,13 +1,14 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { getTranslation, setLanguage, translate } from "@/i18n/language";
+import { setLanguage, translate } from "@/i18n/language";
 import zhCN from "@/i18n/locales/zh-CN.json";
 
 import { agentOpeningMessages as opening } from "./agent-opening.messages";
+import { isDecisionCardSettled } from "./card-lifecycle";
 import { decisionCardHeading } from "./card-prompts";
-import type { DecisionMessageCard } from "./decision-card";
-import { cardNoticeLines, settledCardNotice } from "./card-notice";
+import { SettledCardReceipt } from "./card-receipt";
+import type { DecisionMessageCard } from "./room-message-card-contract";
 import { QuestionDecision } from "./decision-question-view";
 
 const assignee = {
@@ -74,20 +75,6 @@ function questionsCard(
   };
 }
 
-/** The system lines a settled card becomes, as the reader sees them. */
-function noticeLines(
-  card: Parameters<typeof settledCardNotice>[0],
-  viewerId: string,
-) {
-  const notice = settledCardNotice(card, viewerId);
-  return (
-    notice &&
-    cardNoticeLines(notice, getTranslation()).map((line) =>
-      line.parts.map((part) => part.text).join(""),
-    )
-  );
-}
-
 describe("QuestionDecision", () => {
   function renderCard(
     card: DecisionMessageCard,
@@ -126,6 +113,8 @@ describe("QuestionDecision", () => {
     ).toBeVisible();
     await act(() => setLanguage("zh-CN"));
     expect(decisionCardHeading(card, translate)).toBe(zhCN.agentOpening.title);
+    expect(screen.getByText(zhCN.agentOpening.title)).toBeVisible();
+    expect(screen.queryByText(opening.title.source)).toBeNull();
     expect(
       screen.getByRole("heading", { name: zhCN.agentOpening.question }),
     ).toBeVisible();
@@ -134,6 +123,7 @@ describe("QuestionDecision", () => {
         name: zhCN.agentOpening.opening_review_code,
       }),
     );
+    fireEvent.click(screen.getByRole("button", { name: zhCN.cards.send }));
     await vi.waitFor(() =>
       expect(onDecision).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -142,13 +132,29 @@ describe("QuestionDecision", () => {
       ),
     );
 
+    const receiptText = (settled: DecisionMessageCard) => {
+      const view = render(
+        <SettledCardReceipt
+          card={settled}
+          currentActorId={assignee.id}
+          messageId="message-1"
+          onDecision={vi.fn()}
+          roomId="room-1"
+          tenantId="tenant-1"
+        />,
+      );
+      const text = view.container.textContent ?? "";
+      view.unmount();
+      return text;
+    };
+
     const answeredById: DecisionMessageCard = {
       ...card,
       status: "answered",
       decided_by: assignee,
       answer: { decision: "submit", answers: { q1: "o1" } },
     };
-    const noticeById = noticeLines(answeredById, assignee.id)!.join("");
+    const noticeById = receiptText(answeredById);
     expect(noticeById).toContain(zhCN.agentOpening.question);
     expect(noticeById).toContain(zhCN.agentOpening.opening_review_code);
     const answeredByText: DecisionMessageCard = {
@@ -158,18 +164,14 @@ describe("QuestionDecision", () => {
         answers: { q1: zhCN.agentOpening.opening_review_code },
       },
     };
-    expect(noticeLines(answeredByText, assignee.id)!.join("")).toContain(
+    expect(receiptText(answeredByText)).toContain(
       zhCN.agentOpening.opening_review_code,
     );
 
     const ordinary = { ...answeredById, expires_at: "2099-01-01T00:00:00Z" };
     expect(decisionCardHeading(ordinary, translate)).toBe(card.title);
-    expect(noticeLines(ordinary, assignee.id)!.join("")).toContain(
-      question.prompt,
-    );
-    expect(noticeLines(ordinary, assignee.id)!.join("")).toContain(
-      question.options[0]!.label,
-    );
+    expect(receiptText(ordinary)).toContain(question.prompt);
+    expect(receiptText(ordinary)).toContain(question.options[0]!.label);
     const custom = {
       ...answeredById,
       question: {
@@ -185,17 +187,13 @@ describe("QuestionDecision", () => {
       },
     };
     expect(decisionCardHeading(custom, translate)).toBe(custom.title);
-    expect(noticeLines(custom, assignee.id)!.join("")).toContain(
-      question.prompt,
-    );
+    expect(receiptText(custom)).toContain(question.prompt);
 
     await act(() => setLanguage("en"));
     expect(
       screen.getByRole("heading", { name: question.prompt }),
     ).toBeVisible();
-    expect(noticeLines(answeredById, assignee.id)!.join("")).toContain(
-      question.options[0]!.label,
-    );
+    expect(receiptText(answeredById)).toContain(question.options[0]!.label);
   });
 
   it("submits option IDs in English and localized labels in zh-CN for semantic opening keys", async () => {
@@ -234,6 +232,7 @@ describe("QuestionDecision", () => {
     fireEvent.click(
       screen.getByRole("button", { name: opening.opening_plan_week.source }),
     );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() =>
       expect(onDecision).toHaveBeenCalledWith(
         expect.objectContaining({ answers: { q1: "opening_plan_week" } }),
@@ -249,6 +248,7 @@ describe("QuestionDecision", () => {
         name: zhCN.agentOpening.opening_track_project,
       }),
     );
+    fireEvent.click(screen.getByRole("button", { name: zhCN.cards.send }));
     await vi.waitFor(() =>
       expect(onDecision).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -263,6 +263,7 @@ describe("QuestionDecision", () => {
         name: opening.opening_write_scripts.source,
       }),
     );
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() =>
       expect(onDecision).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -272,7 +273,7 @@ describe("QuestionDecision", () => {
     );
   });
 
-  it("puts the question in the box as its heading, with plain option rows", async () => {
+  it("lets the owner change a single choice before explicitly submitting", async () => {
     const onDecision = vi.fn();
     renderCard(questionsCard("pending"), onDecision);
     expect(
@@ -284,12 +285,21 @@ describe("QuestionDecision", () => {
     // Options carry no letter keys.
     expect(screen.queryByText("A")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Go for a walk" }));
-    // The chosen row stays lit for a beat before the next question.
+    expect(
+      screen.getByRole("button", { name: "Go for a walk" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(
       await screen.findByRole("heading", { name: "Which day?" }),
     ).toBeVisible();
     expect(onDecision).not.toHaveBeenCalled();
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Sunday" }));
     fireEvent.click(screen.getByRole("button", { name: "Saturday" }));
+    expect(onDecision).not.toHaveBeenCalled();
+    fireEvent.click(send);
+    expect(onDecision).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(onDecision).toHaveBeenCalled());
     expect(onDecision).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -311,6 +321,7 @@ describe("QuestionDecision", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     fireEvent.click(screen.getByRole("button", { name: "Sunday" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await vi.waitFor(() => expect(onDecision).toHaveBeenCalled());
     expect(onDecision).toHaveBeenCalledWith(
       expect.objectContaining({ answers: { day: "sun", hobby: "Go hiking" } }),
@@ -357,44 +368,127 @@ describe("QuestionDecision", () => {
     );
   });
 
-  it("leaves nothing once answered; each answer becomes a system line", () => {
+  it("collapses an answered question into a receipt and expands to show all answers", async () => {
     const card = questionsCard("answered");
-    const { container } = renderCard(card);
+    const { container, unmount } = renderCard(card);
     expect(container).toBeEmptyDOMElement();
-    expect(noticeLines(card, assignee.id)).toEqual([
-      "You answered “What would you rather do this weekend?” with “Go for a walk”",
-      "You answered “Which day?” with “Saturday”",
-    ]);
+    unmount();
+
+    expect(isDecisionCardSettled(card)).toBe(true);
+    render(
+      <SettledCardReceipt
+        card={card}
+        currentActorId={assignee.id}
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant-1"
+      />,
+    );
+    const receipt = screen.getByRole("button", {
+      name: /Answered What would you rather do this weekend\?/,
+    });
+    expect(receipt).toHaveTextContent("Go for a walk");
+
+    fireEvent.click(receipt);
+    expect(await screen.findByText("Which day?")).toBeVisible();
+    expect(screen.getByText("Go for a walk")).toBeVisible();
+    expect(screen.getByText("Saturday")).toBeVisible();
   });
 
-  it("names someone else who answered, and keeps a note and their own words", () => {
-    const card = questionsCard("answered");
+  it("shows custom answers and historical answer.comment when expanding a settled receipt and across remounts", async () => {
+    const card: DecisionMessageCard = {
+      ...questionsCard("answered"),
+      answer: {
+        answers: { day: "sun", hobby: "Go hiking" },
+        comment: "Back by six.",
+        decision: "submit",
+      },
+    };
+    const { unmount } = render(
+      <SettledCardReceipt
+        card={card}
+        currentActorId="someone-else"
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant-1"
+      />,
+    );
+    const receipt = screen.getByRole("button", {
+      name: /Answered What would you rather do this weekend\?/,
+    });
+    expect(receipt).toHaveTextContent("Go hiking");
+    fireEvent.click(receipt);
+    expect(await screen.findByText("Go hiking")).toBeVisible();
+    expect(screen.getByText("Sunday")).toBeVisible();
+    expect(screen.getByText("Back by six.")).toBeVisible();
+
+    // Simulate reload / remount and verify comment remains accessible on expand.
+    unmount();
+    render(
+      <SettledCardReceipt
+        card={card}
+        currentActorId="someone-else"
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant-1"
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Answered What would you rather do this weekend\?/,
+      }),
+    );
+    expect(await screen.findByText("Back by six.")).toBeVisible();
+  });
+
+  it("keeps a receipt when the question expires before the Room event", () => {
+    renderCard({
+      ...questionsCard("pending"),
+      expires_at: "2001-01-01T00:00:00Z",
+    });
+    expect(screen.getByText("Expired")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("announces a failed answer and leaves the draft available", async () => {
+    renderCard(
+      questionsCard("pending"),
+      vi.fn().mockRejectedValue(new Error("Try again")),
+    );
+    for (const name of ["Go for a walk", "Next", "Sunday", "Send"]) {
+      fireEvent.click(await screen.findByRole("button", { name }));
+    }
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+    expect(screen.getByRole("button", { name: "Sunday" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("shows an expired question receipt with its first prompt", () => {
+    const expired = questionsCard("expired");
+    expect(isDecisionCardSettled(expired)).toBe(true);
+    render(
+      <SettledCardReceipt
+        card={expired}
+        currentActorId={assignee.id}
+        messageId="message-1"
+        onDecision={vi.fn()}
+        roomId="room-1"
+        tenantId="tenant-1"
+      />,
+    );
     expect(
-      noticeLines(
-        {
-          ...card,
-          answer: {
-            answers: { day: "sun", hobby: "Go hiking" },
-            comment: "Back by six.",
-            decision: "submit",
-          },
-        },
-        "someone-else",
-      ),
-    ).toEqual([
-      "mallory answered “What would you rather do this weekend?” with “Go hiking”",
-      "mallory answered “Which day?” with “Sunday”",
-      "mallory added “Back by six.”",
-    ]);
-  });
-
-  it("says an expired question went unanswered", () => {
-    expect(noticeLines(questionsCard("expired"), assignee.id)).toEqual([
-      "No one answered “Please answer a few easy questions.” in time",
-    ]);
+      screen.getByRole("button", {
+        name: /Expired What would you rather do this weekend\?/,
+      }),
+    ).toBeVisible();
   });
 
   it("keeps a waiting question a card", () => {
-    expect(settledCardNotice(questionsCard("pending"), assignee.id)).toBeNull();
+    expect(isDecisionCardSettled(questionsCard("pending"))).toBe(false);
   });
 });

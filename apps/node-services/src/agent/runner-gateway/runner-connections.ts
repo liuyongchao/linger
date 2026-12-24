@@ -30,6 +30,7 @@ import {
   FIRST_MODEL_INVOKE_MODEL_COMPUTER_VERSION,
   FIRST_MODEL_INVOKE_NONE_EFFORT_COMPUTER_VERSION,
   FIRST_MODEL_INVOKE_WAKE_LOCAL_MODEL_COMPUTER_VERSION,
+  FIRST_MODEL_INVOKE_WARMUP_COMPUTER_VERSION,
   FIRST_PI_MODEL_INVOKE_COMPUTER_VERSION,
   FIRST_ANTIGRAVITY_MODEL_INVOKE_COMPUTER_VERSION,
   FIRST_BYOK_ENDPOINT_COMPUTER_VERSION,
@@ -66,6 +67,7 @@ import {
 import { isLocalSkillOutcome } from "./runner-local-capabilities.js";
 import { isLocalModelsOutcome } from "./runner-local-models.js";
 import { isLocalModelsKitOutcome } from "./runner-local-models-kit.js";
+import { isLocalModelsStaticMetricsOutcome } from "./runner-local-models-static-metrics.js";
 import {
   isLocalAsrTranscribeOutcome,
   isLocalSpeechActionOutcome,
@@ -82,6 +84,9 @@ import {
   RunnerOperationState,
   RunnerUpgradeRequiredError,
 } from "./runner-operation.js";
+
+/** RFC 6455 application close code used when a Runner misses its heartbeat deadline. */
+export const RUNNER_HEARTBEAT_TIMEOUT_CLOSE_CODE = 4000;
 
 export class RunnerConnections {
   readonly #startedAtMs = Date.now();
@@ -125,6 +130,7 @@ export class RunnerConnections {
       | "computerTools"
       | "localModels"
       | "localModelsKit"
+      | "localModelsStaticMetrics"
       | "localSpeech"
       | "localTts"
       | "operations"
@@ -358,13 +364,18 @@ export class RunnerConnections {
         connection_epoch: connection.connectionEpoch,
         registrations,
       });
-      this.armHeartbeat(connection);
       await connection.agentRunnerReconciliation.start(
         this.owners
           .lifecycle()
           .connectionPlacements(connection.runnerId, placements),
         hello.agent_runners,
       );
+      if (
+        connection.connected &&
+        this.#connections.get(connection.runnerId) === connection
+      ) {
+        this.armHeartbeat(connection);
+      }
       return this.#connectionHandle(connection);
     } catch (error) {
       this.disconnect(connection);
@@ -621,6 +632,15 @@ export class RunnerConnections {
           throw new RunnerGatewayProtocolError(
             "Runner frame identity mismatch",
           );
+        }
+        this.armHeartbeat(connection);
+      },
+      recordTransportActivity: () => {
+        if (
+          !connection.connected ||
+          this.#connections.get(connection.runnerId) !== connection
+        ) {
+          return;
         }
         this.armHeartbeat(connection);
       },
@@ -910,6 +930,12 @@ export class RunnerConnections {
       this.owners.localModelsKit().receiveOutcome(connection, envelope);
       return;
     }
+    if (isLocalModelsStaticMetricsOutcome(envelope)) {
+      this.owners
+        .localModelsStaticMetrics()
+        .receiveOutcome(connection, envelope);
+      return;
+    }
     if (envelope.type === "runner.local_speech") {
       this.owners.localSpeech().receiveSnapshot(connection, envelope);
       return;
@@ -1138,6 +1164,22 @@ export class RunnerConnections {
     );
   }
 
+  /** Whether the Computer on this connection decodes `warmup` on `model_invoke`. */
+  supportsModelInvokeWarmup(
+    runnerId: string,
+    connectionEpoch: number,
+  ): boolean {
+    const connection = this.#connections.get(runnerId);
+    return (
+      isServingConnection(connection) &&
+      connection.connectionEpoch === connectionEpoch &&
+      isComputerVersionAtLeast(
+        connection.hello.daemon_version,
+        FIRST_MODEL_INVOKE_WARMUP_COMPUTER_VERSION,
+      )
+    );
+  }
+
   /** Whether the Computer can run a model invocation on this Runtime now. */
   supportsModelInvoke(
     runnerId: string,
@@ -1304,6 +1346,7 @@ export class RunnerConnections {
     this.owners.cli().rejectCredentialWaitersForComputer(connection);
     this.owners.localModels().disconnected(connection);
     this.owners.localModelsKit().disconnected(connection);
+    this.owners.localModelsStaticMetrics().disconnected(connection);
     this.owners.localSpeech().disconnected(connection);
     this.owners.localTts().disconnected(connection);
   }
@@ -1336,23 +1379,71 @@ export class RunnerConnections {
 
   armHeartbeat(connection: ConnectedRunner): void {
     this.#clearHeartbeat(connection);
-    connection.lastActivityAtMs = Date.now();
-    connection.heartbeatTimer = setTimeout(() => {
+    connection.lastActivityAtMs = this.context.now();
+    this.#scheduleHeartbeat(connection, this.context.heartbeatTimeoutMs, false);
+  }
+
+  #scheduleHeartbeat(
+    connection: ConnectedRunner,
+    delayMs: number,
+    inGrace: boolean,
+  ): void {
+    this.#clearHeartbeat(connection);
+    const expectedAtMs = this.context.now() + delayMs;
+    const timer = setTimeout(() => {
       if (
-        connection.connected &&
-        this.#connections.get(connection.runnerId) === connection
+        !connection.connected ||
+        this.#connections.get(connection.runnerId) !== connection ||
+        connection.heartbeatTimer !== timer
       ) {
-        logAgentEvent("warn", "runner.connection.heartbeat_timeout", {
+        return;
+      }
+      const timerDriftMs = Math.max(0, this.context.now() - expectedAtMs);
+      if (
+        !inGrace &&
+        timerDriftMs >= this.context.heartbeatWakeDriftThresholdMs
+      ) {
+        logAgentEvent("info", "runner.connection.heartbeat_wake_grace", {
           computerId: connection.runnerId,
           connectionEpoch: connection.connectionEpoch,
           lastActivityAtMs: connection.lastActivityAtMs,
           heartbeatTimeoutMs: this.context.heartbeatTimeoutMs,
+          timerDriftMs,
+          graceMs: this.context.heartbeatWakeGraceMs,
         });
-        connection.peer.close(1001, "Runner heartbeat timed out");
-        this.disconnect(connection);
+        // Schedule the grace timer before pinging so a synchronous activity
+        // callback or disconnect inside ping() clears it instead of being
+        // overwritten.
+        this.#scheduleHeartbeat(
+          connection,
+          this.context.heartbeatWakeGraceMs,
+          true,
+        );
+        try {
+          connection.peer.ping?.();
+        } catch {
+          // The grace timer is already armed and will close the connection if
+          // the peer stays silent.
+        }
+        return;
       }
-    }, this.context.heartbeatTimeoutMs);
-    connection.heartbeatTimer.unref();
+      logAgentEvent("warn", "runner.connection.heartbeat_timeout", {
+        computerId: connection.runnerId,
+        connectionEpoch: connection.connectionEpoch,
+        lastActivityAtMs: connection.lastActivityAtMs,
+        heartbeatTimeoutMs: this.context.heartbeatTimeoutMs,
+        timerDriftMs,
+        graceApplied: inGrace,
+        phase: connection.phase,
+      });
+      connection.peer.close(
+        RUNNER_HEARTBEAT_TIMEOUT_CLOSE_CODE,
+        "Runner heartbeat timed out",
+      );
+      this.disconnect(connection);
+    }, delayMs);
+    timer.unref();
+    connection.heartbeatTimer = timer;
   }
 
   #clearHeartbeat(connection: ConnectedRunner): void {
