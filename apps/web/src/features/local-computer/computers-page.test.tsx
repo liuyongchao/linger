@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { Suspense } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +32,10 @@ import {
   tenantAgentAvailabilityQueryOptions,
   tenantAgentsQueryOptions,
 } from "@/features/rooms/room-queries";
+import {
+  readLastModelsComputer,
+  writeLastModelsComputer,
+} from "@/features/local-models/last-models-computer";
 import { tenantLocalModelsQueryKey } from "@/features/local-models/local-models-queries";
 
 import { ComputersPage } from "./computers-page";
@@ -46,6 +57,7 @@ describe("ComputersPage", () => {
       name: "Offline Lab Mac details",
     });
     expect(within(detail).getByRole("status")).toHaveTextContent("Offline");
+    expect(screen.queryByRole("combobox", { name: "Computer" })).toBeNull();
     expect(
       within(detail).getByRole("link", { name: /Manage local models/ }),
     ).toHaveAttribute(
@@ -77,7 +89,7 @@ describe("ComputersPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows only the current Computer, with no list, count, or link to another", async () => {
+  it("opens one Computer, with no directory, count, or link to another", async () => {
     const runtime = await authenticatedFixture();
     await renderPage(
       runtime,
@@ -95,6 +107,106 @@ describe("ComputersPage", () => {
     expect(screen.queryByText(/^\d+ computers?$/u)).toBeNull();
     expect(screen.queryByRole("button", { name: "All computers" })).toBeNull();
     expect(screen.queryByText("Legacy Mac")).toBeNull();
+  });
+
+  it("removes an offline Computer while another one is online", async () => {
+    const runtime = await authenticatedFixture();
+    runtime.server.on(
+      "DELETE",
+      "/v0/tenants/{tenantId}/local-computers/{computerId}",
+      ({ params }) => {
+        runtime.seed.localComputers = runtime.seed.localComputers.filter(
+          (computer) => computer.computer_id !== params.computerId,
+        );
+      },
+    );
+    await renderPage(runtime);
+
+    await chooseComputer("Legacy Mac · Offline");
+    expect(
+      screen.getByRole("region", { name: "Legacy Mac details" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove computer" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Local Computer",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    expect(
+      await screen.findByRole("region", { name: "Jenny's Mac details" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("combobox", { name: "Computer" }));
+    expect(
+      await screen.findByRole("option", { name: "Offline Lab Mac · Offline" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("option", { name: "Legacy Mac · Offline" }),
+    ).toBeNull();
+  });
+
+  it("opens the same Computer on every visit, whichever sent the last heartbeat", async () => {
+    const runtime = await authenticatedFixture();
+    const jennysMac = runtime.seed.localComputers[0]!;
+    const secondMac = {
+      ...jennysMac,
+      computer_id: "computer-second-online",
+      display_name: "Second Mac",
+    };
+    for (const [jennysMacSeen, secondMacSeen] of [
+      ["2026-07-31T10:00:20Z", "2026-07-31T10:00:10Z"],
+      ["2026-07-31T10:00:20Z", "2026-07-31T10:00:30Z"],
+    ]) {
+      runtime.seed.localComputers = [
+        { ...jennysMac, last_seen_at: jennysMacSeen },
+        { ...secondMac, last_seen_at: secondMacSeen },
+      ];
+      await renderPage(runtime);
+      expect(
+        await screen.findByRole("region", { name: "Jenny's Mac details" }),
+      ).toBeVisible();
+      cleanup();
+    }
+  });
+
+  it("shows a Computer connected from this page while another is online", async () => {
+    const runtime = await authenticatedFixture();
+    const queryClient = await renderPage(runtime);
+    await screen.findByRole("region", { name: "Jenny's Mac details" });
+
+    act(() => {
+      publishLocalComputerEnrollment({
+        computerId: "computer-new-build-mac",
+        tenantId: "tenant-northstar",
+      });
+      queryClient.setQueryData(localComputersQueryKey("tenant-northstar"), {
+        items: [
+          ...runtime.seed.localComputers,
+          ...replacementComputerInventory().items,
+        ],
+      });
+    });
+    expect(
+      await screen.findByRole("region", { name: "New Build Mac details" }),
+    ).toBeVisible();
+
+    await chooseComputer("Jenny's Mac");
+    expect(
+      screen.getByRole("region", { name: "Jenny's Mac details" }),
+    ).toBeVisible();
+  });
+
+  it("shares the last chosen Computer with Settings › Models", async () => {
+    writeLastModelsComputer("tenant-northstar", "computer-legacy-mac");
+    const runtime = await authenticatedFixture();
+    await renderPage(runtime);
+    expect(
+      await screen.findByRole("region", { name: "Legacy Mac details" }),
+    ).toBeVisible();
+
+    await chooseComputer("Offline Lab Mac · Offline");
+    expect(readLastModelsComputer("tenant-northstar")).toBe(
+      "computer-offline-lab",
+    );
   });
 
   it("keeps showing the same Computer when another online Computer is seen more recently", async () => {
@@ -133,7 +245,8 @@ describe("ComputersPage", () => {
     expect(screen.queryByText("Second Mac")).toBeNull();
   });
 
-  it("shows the Computer this desktop runs on even while it is offline", async () => {
+  it("opens the Computer this desktop runs on even while it is offline or another was chosen last", async () => {
+    writeLastModelsComputer("tenant-northstar", "computer-legacy-mac");
     (window as { lingerDesktop?: unknown }).lingerDesktop = {
       computer: {
         getStatus: vi.fn(async () => ({ computerId: "computer-offline-lab" })),
@@ -148,6 +261,11 @@ describe("ComputersPage", () => {
         await screen.findByRole("region", { name: "Offline Lab Mac details" }),
       ).toBeVisible();
       expect(screen.queryByText("Jenny's Mac")).toBeNull();
+
+      await chooseComputer("Jenny's Mac");
+      expect(
+        screen.getByRole("region", { name: "Jenny's Mac details" }),
+      ).toBeVisible();
     } finally {
       delete (window as { lingerDesktop?: unknown }).lingerDesktop;
     }
@@ -597,6 +715,11 @@ describe("ComputersPage", () => {
     expect(main).not.toHaveClass("min-h-0");
   });
 });
+
+async function chooseComputer(option: string) {
+  fireEvent.click(await screen.findByRole("combobox", { name: "Computer" }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
 
 async function authenticatedFixture() {
   const runtime = createTestTeamHubRuntime();
