@@ -96,6 +96,15 @@ request. The Live route must not retry it again, with or without tools.
   TeamHub claims the chat first. Do not add a second
   scheduler, execution store, or Runtime executor beside it, and do not
   restore TeamHub Run admission.
+- `RunLoop` bounds exclusively background Meta wakes (`routine` / `proactive`
+  with no non-background steer or prior input) to five attempts across
+  resumable restarts, chat preemptions, and single-claim `scheduler_yield`
+  loops (at most two in-place yields per attempt before persisting the session
+  and requeuing or terminating as `failed / interrupted`). On reclaimed Runs,
+  `servesChat` governs `"chat"` priority while `backgroundOnly` governs
+  retry/yield exemption; when an older TeamHub omits `backgroundOnly`, `RunLoop`
+  falls back to `getLocalRun(runId).steerMessageIds` inside a `try/catch` that
+  exempts conservatively on error.
 - A trusted turn commits the queued Run and active residency together. A ready
   executor can claim that work directly. Cache its acknowledged revision
   without waking the same executor again for an unchanged residency.
@@ -186,6 +195,12 @@ request. The Live route must not retry it again, with or without tools.
   service-wide native home or shared app-server, E2B, or the Kubernetes cloud
   sandbox. Every Agent registration, update, and stored Ghost carries a Local
   placement; one without it is rejected.
+- Runner Gateway counts WebSocket `ping`/`pong` control frames as transport
+  liveness for accepted Runner connections, grants one bounded wake-drift grace
+  window with a `ping` probe when the heartbeat timer fires significantly past
+  its deadline (such as after host suspend/wake or an event-loop stall), and
+  closes timed-out Runner connections with RFC 6455 application close code
+  `4000`.
 - A Computer's model library is the Daemon's; Agent Service stores none of it
   (`runner-gateway/runner-local-models.ts`). It records each
   `runner.local_models` snapshot in TeamHub (`recordAgentRuntimeLocalModels`),
@@ -441,6 +456,24 @@ request. The Live route must not retry it again, with or without tools.
   `expected_session_instance_id` fails fast before sending with
   `session_mismatch: true` (so callers re-seed with full history rather than
   running a delta-only turn context-free).
+- Sending `warmup: true` on `execute` `model_invoke` requires Computer 0.81.0
+  or later (`FIRST_MODEL_INVOKE_WARMUP_COMPUTER_VERSION`), because older
+  Computers reject unknown envelope fields and close the connection. On
+  `POST /internal/v1/voice/live-llm/stream`, callers may specify `purpose`
+  (`turn`, `summary`, or `warmup`) and `allow_retry` (defaults to `true`;
+  `false` disables the single pre-output retry on both structured and text
+  turns): `summary` is restricted to text-only stateless-per-compaction calls
+  (rejecting non-empty `tools` or `expected_session_instance_id` with HTTP
+  400), routes to the non-interactive compaction-priority `voice_live_summary`
+  model-call kind without pre-output retries, delta streaming, or Another Me
+  background-failure banner reporting, `warmup` skips busy single-slot
+  endpoints via `skipWhenSingleSlotBusy` (emitting a clean SSE `done` event
+  with `skipped: true` rather than preempting active work or returning an
+  error), SSE `done` carries optional `context_window` from the resolved model
+  catalog, and SSE `error` forwards retained `stateful_session` /
+  `session_instance_id` only for recoverable `warmup` failures (`failed` or
+  empty-output `invalid_output`) where the Daemon kept the reset resident
+  session alive.
 - `execute` `download_source` goes only to Computer 0.75.0 or later
   (`FIRST_DOWNLOAD_SOURCE_COMPUTER_VERSION`). An older Computer closes the
   connection on a kind it cannot decode, so Agent Service refuses the command

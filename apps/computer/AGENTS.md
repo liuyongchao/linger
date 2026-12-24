@@ -509,7 +509,17 @@
   fails —
   keeping prompt-level schema instructions when enforcement or requested
   streaming is unavailable, and resident `PiModelSessions` reuse over
-  `pi --mode rpc --no-session --no-tools` for streaming/multi-turn `SessionKey`-scoped calls), and
+  `pi --mode rpc --no-session --no-tools` for streaming/multi-turn `SessionKey`-scoped calls;
+  `PiModelCall.Warmup` is excluded from the session signature so Turn 1 reuses
+  a warmed process, recoverable warm-up outcomes (empty text, `length`, or
+  `no_assistant`) retain the session only after verifying idle state, wiping
+  Pi's in-memory transcript via `new_session`, re-verifying managed idle state
+  via `get_state`, and re-applying any clamped `set_thinking_level` (retiring
+  via `abortAndStop` on any reset failure) while reporting `stateful_session` /
+  `session_instance_id` on retained outcomes (including retained warm-up
+  failures), and structured `StopReason` / `InternalReason` fields drive
+  sentinel background failure messages without forwarding unsanitized provider
+  prose), and
   Antigravity (isolated headless `agy`
   `--input-format text|stream-json --output-format stream-json` without
   `--json-schema`, embedding the JSON schema and a no-native-tools directive in
@@ -699,8 +709,12 @@
   `"-pip,-think_gears"`), or set `"off"` to restore legacy pre-overhaul
   behavior across Daemon, QuickJS runtime, and Pi
   extension (note: `micro_prefix` reverts the Daemon's local Pi skill-index
-  cutoff from 32K to 16K; Agent Service's server-side 32K minimal tier remains a
-  static cross-service baseline).
+  cutoff from 32K (64K for managed local and BYOK models) to 16K; Agent
+  Service's server-side minimal tier — 32K general, 64K for managed local and
+  BYOK models — remains a static cross-service baseline).
+- Pi UI masking preserves cached prefixes until 85% of the context window
+  after the compaction reserve. Use Pi's current usage for this decision and
+  check the estimated post-edit history against the compaction threshold.
 - The bundled sculpted purple `cua-driver` cursor theme lives at
   `apps/computer/assets/cursor-themes/com.heylinger.cursor.purple.cua-theme`
   and is deterministically regenerated via
@@ -861,7 +875,9 @@ To bump a pinned runtime version (e.g., Codex, Claude Code, or Antigravity):
   uninstaller, release generator, publish, or image paths;
   ordinary Computer tests, fixtures, documentation, and example configuration
   do not require the full installer lifecycle gate. CI runs
-  `make check-computer-go` (the daemon's Go unit tests) when `local-daemon/`
+  `make check-computer-go` (the daemon's Go unit tests plus
+  `apps/desktop/scripts/build-daemon.mjs --all` and `--verify-teamhub-launcher`)
+  when `local-daemon/`
   changes, and `check (computer-go-windows)` builds every daemon package for
   Windows and tests only `cmd/linger-computer-launcher`, `cmd/linger-pi-launcher`, `cmd/linger-teamhub-launcher`, `internal/computercli`,
   `internal/computerconfig`, `internal/localmodels`, and `internal/process`

@@ -11,7 +11,9 @@ import { type ComponentProps, type ReactNode, useLayoutEffect } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createTestTeamHubRuntime } from "@/test/teamhub-test-runtime";
 import type {
+  TeamHubExternalConnection,
   TeamHubMessage,
   TeamHubRunStatus,
   TeamHubRuntimePresentationEventRecord,
@@ -504,6 +506,22 @@ describe("Room Message timeline cards", () => {
     expect(screen.getAllByText("An ordinary Agent answer")).toHaveLength(2);
   });
 
+  it("uses the document name for the file icon when metadata is unavailable", () => {
+    const message = ordinaryAgentMessage();
+    message.segments = [
+      {
+        type: "document",
+        document_id: "plan",
+        content: "report.pdf",
+        presentation: "card",
+      },
+    ];
+    const view = renderTimeline(message);
+    expect(
+      view.container.querySelector("[data-message-file-item] [data-kind]"),
+    ).toHaveAttribute("data-kind", "pdf");
+  });
+
   it("shows a document card as a placeholder, not a guessed type, until its metadata loads", () => {
     const message = ordinaryAgentMessage();
     message.segments = [
@@ -587,7 +605,50 @@ describe("Room Message timeline cards", () => {
       screen.getAllByRole("button", { name: "Open Renamed" }),
     ).toHaveLength(2);
   });
-  it("shows a delivery card as its title bubble and its files as ordinary file items, without its text", () => {
+  it.each([
+    [
+      "Schedule",
+      "schedule.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "spreadsheet",
+      true,
+    ],
+    ["Legacy", "report", "application/vnd.ms-excel", "spreadsheet", true],
+    ["Budget.xlsx", "budget.csv", "text/csv", "spreadsheet", false],
+    ["board.xlsx", "board.pdf", "application/pdf", "pdf", false],
+  ])(
+    "keeps the source icon after a rename to %s",
+    (title, filename, mediaType, kind, excel) => {
+      const message = ordinaryAgentMessage();
+      message.segments = [
+        {
+          type: "document",
+          document_id: "doc",
+          content: filename,
+          presentation: "card",
+        },
+      ];
+      const { container } = renderTimeline(message, {
+        documentMetadata: {
+          doc: {
+            title,
+            format: "binary",
+            representation_format: "binary",
+            version: { filename, media_type: mediaType },
+          },
+        },
+      });
+      const icon = container.querySelector(
+        "[data-message-file-item] [data-kind]",
+      );
+      expect(icon).toHaveAttribute("data-kind", kind);
+      expect(
+        Boolean(icon?.querySelector('img[src="/card-logos/excel.svg"]')),
+      ).toBe(excel);
+    },
+  );
+
+  it("groups the delivery title, summary and a single copy of the file", () => {
     const message = ordinaryAgentMessage();
     const onOpenMessageFile = vi.fn();
     message.card_title = "Last week competitor findings";
@@ -637,13 +698,19 @@ describe("Room Message timeline cards", () => {
       name: "Last week competitor findings",
     });
     expect(
-      within(card).queryByText("Company A cut enterprise pricing 15%."),
-    ).toBeNull();
+      within(card).getByRole("heading", { name: message.card_title }),
+    ).toBeVisible();
+    expect(
+      within(card).getByText("Company A cut enterprise pricing 15%."),
+    ).toBeVisible();
     // The file is the same item every Message file uses, once.
     const file = within(card).getByRole("button", {
       name: "Preview competitor-comparison.xlsx",
     });
-    expect(file.closest("[data-message-file-item]")).toHaveClass("rounded-xl");
+    expect(file.closest("[data-message-file-item]")).toHaveClass(
+      "card-surface",
+      "card-file",
+    );
     expect(within(card).getByText("Excel · 2 KB")).toBeVisible();
     expect(container.querySelectorAll("[data-message-file-item]")).toHaveLength(
       1,
@@ -653,7 +720,18 @@ describe("Room Message timeline cards", () => {
       expect.objectContaining({ document_id: "doc-table" }),
     );
     expect(container.querySelector(".room-message-bubble")).toBeNull();
-    expect(within(card).queryByRole("link", { name: "Open" })).toBeNull();
+    expect(
+      within(card).queryByRole("link", { name: "View profile" }),
+    ).toBeNull();
+  });
+  it("shows the title only once when it is also the delivery text", () => {
+    const message = ordinaryAgentMessage();
+    message.card_title = "Report delivered";
+    message.raw_message = message.card_title;
+    message.segments = [{ type: "text", content: message.raw_message }];
+    renderTimeline(message);
+    const card = screen.getByRole("region", { name: message.card_title });
+    expect(within(card).getAllByText(message.card_title)).toHaveLength(1);
   });
   it("does not enhance a Profile-like card without confirming its owner", () => {
     const message = ordinaryAgentMessage();
@@ -666,8 +744,10 @@ describe("Room Message timeline cards", () => {
     expect(
       within(card).queryByRole("img", { name: "Jenny Bin avatar" }),
     ).toBeNull();
-    expect(within(card).queryByRole("link", { name: "Open" })).toBeNull();
-    expect(within(card).queryByText(/Growth Design Lead/)).toBeNull();
+    expect(
+      within(card).queryByRole("link", { name: "View profile" }),
+    ).toBeNull();
+    expect(within(card).getByText(/Growth Design Lead/)).toBeVisible();
   });
   it("links only a card TeamHub marks as the Profile delivery to Wiki Profile", async () => {
     const runtime = createDocumentTestRuntime();
@@ -697,11 +777,13 @@ describe("Room Message timeline cards", () => {
     );
     const card = screen.getByRole("region", { name: "Jenny Bin" });
     expect(
-      await within(card).findByRole("link", { name: "Open" }),
+      await within(card).findByRole("link", { name: "View profile" }),
     ).toHaveAttribute("href", "/t/tenant-1/library/wiki");
     const digest = screen.getByRole("region", { name: "Weekly digest" });
-    expect(within(digest).queryByRole("link", { name: "Open" })).toBeNull();
-    expect(within(digest).queryByText("See the wiki profile page")).toBeNull();
+    expect(
+      within(digest).queryByRole("link", { name: "View profile" }),
+    ).toBeNull();
+    expect(within(digest).getByText("See the wiki profile page")).toBeVisible();
   });
   it("opens the Actor from an Agent reference whose label has no at prefix", () => {
     const message = ordinaryAgentMessage();
@@ -1253,7 +1335,9 @@ describe("Room Message timeline cards", () => {
       3,
     );
     expect(container.querySelector(".room-message-bubble")).toBeNull();
-    expect(screen.getByText("7 files \u00b7 80 KB")).toBeVisible();
+    const folder = screen.getByText("7 files \u00b7 80 KB");
+    expect(folder).toBeVisible();
+    expect(folder.closest(".room-message-card")).toHaveClass("has-wide-card");
     fireEvent.click(screen.getByRole("button", { name: "Expand folder deck" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Preview deck" }),
@@ -1451,6 +1535,116 @@ describe("Room Message timeline cards", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Don't create" })).toBeVisible();
     expect(screen.queryByText("Only Bob can decide.")).toBeNull();
+  });
+
+  it("retires a pending connection lookup as soon as another device denies the card", async () => {
+    const runtime = createTestTeamHubRuntime();
+    const { connections } = await runtime.client.listExternalConnections();
+    const pending: TeamHubExternalConnection = {
+      ...connections[0]!,
+      provider: "notion",
+      status: "pending",
+    };
+    vi.spyOn(runtime.client, "listExternalConnections").mockResolvedValue({
+      connections: [pending],
+    });
+    let rejectLookup!: (error: Error) => void;
+    const lookup = vi
+      .spyOn(runtime.client, "getExternalConnection")
+      .mockReturnValue(
+        new Promise((_, reject) => {
+          rejectLookup = reject;
+        }),
+      );
+    const create = vi
+      .spyOn(runtime.client, "createExternalConnection")
+      .mockResolvedValue(pending);
+    const onCardDecision = vi.fn();
+    const message = roomCreationCardMessage();
+    const card = {
+      ...message.card!,
+      kind: "connection_auth" as const,
+      connection_auth: { app_key: "notion" as const },
+      title: "Connect Notion",
+    };
+    delete card.room_creation;
+    const view = (current: typeof message.card) => (
+      <TeamHubRuntimeProvider runtime={runtime}>
+        {timelineElement({ ...message, card: current }, { onCardDecision })}
+      </TeamHubRuntimeProvider>
+    );
+    const { rerender } = render(view(card));
+    const connect = await screen.findByRole("button", {
+      name: "Connect Notion",
+    });
+    await waitFor(() => expect(connect).toBeEnabled());
+    fireEvent.click(connect);
+    await waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+
+    rerender(view({ ...card, version: 2, status: "denied" }));
+    await act(async () => rejectLookup(new Error("Gone")));
+    expect(create).not.toHaveBeenCalled();
+    expect(onCardDecision).not.toHaveBeenCalled();
+    expect(connect).not.toBeInTheDocument();
+  });
+
+  it("auto-collapses a pending card into a 40px receipt when its local deadline expires", async () => {
+    const message = roomCreationCardMessage();
+    message.card = {
+      card_type: "personal_notice",
+      decision_id: "q-local-expiry",
+      decision_owner: { display_name: "Alice", id: "human-1", kind: "human" },
+      expires_at: new Date(Date.now() + 900).toISOString(),
+      intent: "decision_requested",
+      kind: "question",
+      question: {
+        questions: [
+          {
+            id: "q1",
+            input: "radio",
+            options: [
+              { id: "a", label: "Option A" },
+              { id: "b", label: "Option B" },
+            ],
+            prompt: "Should we proceed?",
+          },
+        ],
+      },
+      requester: { display_name: "Codex", id: "agent-1", kind: "agent" },
+      status: "pending",
+      title: "",
+      version: 1,
+    };
+
+    renderTimeline(message);
+    expect(
+      await screen.findByRole("button", { name: "Option A" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Expired Should we proceed\?/ }),
+    ).toBeNull();
+
+    const receipt = await screen.findByRole(
+      "button",
+      {
+        name: /Expired Should we proceed\?/,
+      },
+      { timeout: 3_000 },
+    );
+    expect(receipt).toHaveClass("card-receipt");
+    expect(receipt).toHaveAttribute("data-card-receipt", "collapsed");
+
+    fireEvent.click(receipt);
+    await waitFor(() => expect(screen.getByText("Expired")).toBeVisible());
+    const collapse = screen.getByRole("button", { name: "Collapse" });
+    expect(collapse).toBeVisible();
+
+    fireEvent.click(collapse);
+    expect(
+      await screen.findByRole("button", {
+        name: /Expired Should we proceed\?/,
+      }),
+    ).toHaveAttribute("data-card-receipt", "collapsed");
   });
 
   it("routes View activity from the compact status to the Room sidebar", () => {
@@ -4704,6 +4898,29 @@ describe("Room Message timeline cards", () => {
     expect(screen.queryByRole("button", { name: "Helpful" })).toBeNull();
   });
 
+  it.each(["future_decision", "connector_write"])(
+    "keeps the original message read-only for an unknown or mismatched %s view",
+    (kind) => {
+      const message = roomCreationCardMessage();
+      message.card = { ...message.card!, kind } as TeamHubMessage["card"];
+      renderTimeline(message);
+      expect(screen.getByText(message.raw_message)).toBeVisible();
+      expect(
+        screen.queryByRole("group", { name: "Approval actions" }),
+      ).toBeNull();
+    },
+  );
+
+  it("never offers approval when two different decision views are present", () => {
+    const message = roomCreationCardMessage();
+    message.card = { ...message.card!, connection_auth: { app_key: "notion" } };
+    renderTimeline(message);
+    expect(screen.getByText(message.raw_message)).toBeVisible();
+    expect(
+      screen.queryByRole("group", { name: "Approval actions" }),
+    ).toBeNull();
+  });
+
   it("keeps fallback text for a future card without treating it as a Thread", () => {
     const message = unknownCardMessage();
     const onReply = vi.fn();
@@ -4865,6 +5082,7 @@ function renderTimeline(
     runtimePresentationEventsByRunStatusId?: Readonly<
       Record<string, readonly TeamHubRuntimePresentationEventRecord[]>
     >;
+    onCardDecision?: ComponentProps<typeof MessageTimeline>["onCardDecision"];
     onMentionAuthor?: (actor: TeamHubMessage["author"]) => void;
     onOpenProfile?: (actorId: string) => void;
     onOpenAgentActivity?: ComponentProps<

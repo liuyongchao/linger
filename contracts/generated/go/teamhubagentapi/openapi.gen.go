@@ -3754,8 +3754,11 @@ type TrackingItem struct {
 	DueText   *string          `json:"due_text"`
 	Id        string           `json:"id"`
 	Kind      TrackingItemKind `json:"kind"`
-	Revision  int64            `json:"revision"`
-	Routines  []struct {
+
+	// NotifiedMessageIds Sent message IDs in append order. Empty until a send explicitly names this item. Read messages separately under current permissions.
+	NotifiedMessageIds *[]string `json:"notified_message_ids,omitempty"`
+	Revision           int64     `json:"revision"`
+	Routines           []struct {
 		Purpose   string `json:"purpose"`
 		RoutineId string `json:"routine_id"`
 	} `json:"routines"`

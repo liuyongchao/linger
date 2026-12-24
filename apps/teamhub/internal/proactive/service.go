@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -26,23 +25,8 @@ type GuidelineSource func(context.Context, Owner) (Guideline, error)
 // Memory's nightly dreaming; a Human without one uses the default.
 func StoredGuideline(pool *pgxpool.Pool) GuidelineSource {
 	return func(ctx context.Context, owner Owner) (Guideline, error) {
-		row, err := store.New(pool).GetLatestProactiveGuideline(ctx, store.GetLatestProactiveGuidelineParams{
-			TenantID: owner.TenantID, OwnerActorID: owner.ActorID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultGuideline(), nil
-		}
-		if err != nil {
-			return Guideline{}, err
-		}
-		guideline := Guideline{Version: int(row.Version)}
-		if err := json.Unmarshal(row.Specific, &guideline.Specific); err != nil {
-			return Guideline{}, err
-		}
-		if len(guideline.Specific) > MaxSpecific {
-			guideline.Specific = guideline.Specific[:MaxSpecific]
-		}
-		return guideline, nil
+		version, specific, err := reminder.ReadGuideline(ctx, store.New(pool), owner.TenantID, owner.ActorID)
+		return Guideline{Version: version, Specific: specific}, err
 	}
 }
 
@@ -98,7 +82,8 @@ func record(ctx context.Context, queries *store.Queries, owner Owner, candidate 
 // proactive wake started, its first Message there answers that wake and is
 // recorded, with the wake's source, for the Human's nightly learning. Messages
 // of other Runs, such as a late result of something the Human asked for, are
-// never outputs, however soon after a wake they come.
+// never outputs, however soon after a wake they come. The lookup starts from
+// the Run's input Message IDs to keep Room history scans out of the transaction.
 func RecordWakeAnswer(ctx context.Context, queries *store.Queries, tenantID, roomID, messageID, localRunID string, author store.Actor) error {
 	if author.Kind != "agent" || localRunID == "" {
 		return nil

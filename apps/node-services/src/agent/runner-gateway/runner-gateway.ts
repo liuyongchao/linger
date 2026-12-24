@@ -17,7 +17,9 @@ import {
   type LocalComputerPermissionCommand,
   type LocalComputerPermissionStatus,
   type LocalDownloadSourceCommand,
+  type LocalModelRequestMetricsCommand,
   type LocalModelSourceCommand,
+  type LocalModelsStaticMetricsCommand,
   type LocalPlacementRequirement,
   type LocalReasoningEffort,
   type LocalRuntimeModelDefinition,
@@ -76,6 +78,11 @@ import {
   type LocalModelsKitActionCommand,
 } from "./runner-local-models-kit.js";
 import {
+  RunnerLocalModelsStaticMetrics,
+  type LocalModelRequestMetricsResponse,
+  type LocalModelsStaticMetricsResponse,
+} from "./runner-local-models-static-metrics.js";
+import {
   RunnerLocalSpeech,
   type LocalAsrTranscribeCommand,
   type LocalAsrTranscribeResult,
@@ -121,6 +128,7 @@ import {
   type RunnerModelInvokeRequest,
 } from "./runner-model-invocation.js";
 import { RunnerSessionCompaction } from "./runner-session-compaction.js";
+export { RUNNER_HEARTBEAT_TIMEOUT_CLOSE_CODE } from "./runner-connections.js";
 export type {
   AgentRunnerIdentity,
   AgentRunnerPlacement,
@@ -187,6 +195,7 @@ export class RunnerGateway
   readonly #computerTools: RunnerComputerTools;
   readonly #localModels: RunnerLocalModels;
   readonly #localModelsKit: RunnerLocalModelsKit;
+  readonly #localModelsStaticMetrics: RunnerLocalModelsStaticMetrics;
   readonly #localSpeech: RunnerLocalSpeech;
   readonly #localTts: RunnerLocalTts;
   constructor(options: RunnerGatewayOptions) {
@@ -205,6 +214,7 @@ export class RunnerGateway
       computerTools: () => this.#computerTools,
       localModels: () => this.#localModels,
       localModelsKit: () => this.#localModelsKit,
+      localModelsStaticMetrics: () => this.#localModelsStaticMetrics,
       localSpeech: () => this.#localSpeech,
       localTts: () => this.#localTts,
       contextViewContent: () => this.contextViewContent,
@@ -233,7 +243,7 @@ export class RunnerGateway
           endpoint.model,
         );
       },
-      options.now ?? Date.now,
+      context.now,
       // A background model call is below every Run, so it is swapped out first.
       (endpoint, priority, count) => {
         if (
@@ -267,6 +277,10 @@ export class RunnerGateway
     this.#computerTools = new RunnerComputerTools(context, owners);
     this.#localModels = new RunnerLocalModels(context, owners);
     this.#localModelsKit = new RunnerLocalModelsKit(context, owners);
+    this.#localModelsStaticMetrics = new RunnerLocalModelsStaticMetrics(
+      context,
+      owners,
+    );
     this.#localSpeech = new RunnerLocalSpeech(context, owners);
     this.#localTts = new RunnerLocalTts(context, owners);
     validateRunnerGatewayContext(context);
@@ -441,6 +455,18 @@ export class RunnerGateway
     command: LocalModelsKitActionCommand,
   ): Promise<LocalModelsKitActionAck> {
     return this.#localModelsKit.act(command);
+  }
+
+  async readLocalModelsStaticMetrics(
+    command: LocalModelsStaticMetricsCommand,
+  ): Promise<LocalModelsStaticMetricsResponse> {
+    return this.#localModelsStaticMetrics.readStaticMetrics(command);
+  }
+
+  async readLocalModelRequestMetrics(
+    command: LocalModelRequestMetricsCommand,
+  ): Promise<LocalModelRequestMetricsResponse> {
+    return this.#localModelsStaticMetrics.readRequestMetrics(command);
   }
 
   async ensureLocalModelLoaded(

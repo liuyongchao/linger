@@ -4159,6 +4159,9 @@ type ClaimAgentLocalRunResult struct {
 type ClaimedAgentLocalRun struct {
 	AttemptCount int `json:"attempt_count"`
 
+	// BackgroundOnly Present on reclaimed Runs (attempt_count > 1) reporting whether all inputs on the Run remain exclusively background wakes (routine or proactive); omitted on first claims.
+	BackgroundOnly *bool `json:"background_only,omitempty"`
+
 	// CancellationRequested Current cancellation flag returned atomically with the Run claim. The production authority always returns this field.
 	CancellationRequested *bool `json:"cancellation_requested,omitempty"`
 
@@ -4172,6 +4175,9 @@ type ClaimedAgentLocalRun struct {
 	// RecentMessages Bounded slice of recent product messages preceding a Run's first input, returned only when the Context currently has no persisted Runtime Session and continues earlier work.
 	RecentMessages *AgentLocalRunRecentMessages `json:"recent_messages,omitempty"`
 	RunId          string                       `json:"run_id"`
+
+	// ServesChat Present on reclaimed Runs (attempt_count > 1) reporting whether the Run serves a human chat, including a steer already in the native session; omitted on first claims.
+	ServesChat *bool `json:"serves_chat,omitempty"`
 }
 
 // ClearAgentRuntimeSessionRequest defines model for ClearAgentRuntimeSessionRequest.
@@ -6193,8 +6199,11 @@ type TrackingItem struct {
 	DueText   *string          `json:"due_text"`
 	Id        string           `json:"id"`
 	Kind      TrackingItemKind `json:"kind"`
-	Revision  int64            `json:"revision"`
-	Routines  []struct {
+
+	// NotifiedMessageIds Sent message IDs in append order. Empty until a send explicitly names this item. Read messages separately under current permissions.
+	NotifiedMessageIds *[]string `json:"notified_message_ids,omitempty"`
+	Revision           int64     `json:"revision"`
+	Routines           []struct {
 		Purpose   string `json:"purpose"`
 		RoutineId string `json:"routine_id"`
 	} `json:"routines"`
@@ -6213,10 +6222,14 @@ type TrackingItemStatus string
 
 // TrackingItemChanges defines model for TrackingItemChanges.
 type TrackingItemChanges struct {
-	Create []TrackingItemCreate  `json:"create"`
-	Delete []TrackingItemVersion `json:"delete"`
-	Prune  bool                  `json:"prune"`
-	Update []TrackingItemUpdate  `json:"update"`
+	// CloseIfIdle Idle review only. Skip an item if its revision changed or a Routine is now active.
+	CloseIfIdle *[]TrackingItemVersion `json:"close_if_idle,omitempty"`
+	Create      []TrackingItemCreate   `json:"create"`
+	Delete      []TrackingItemVersion  `json:"delete"`
+
+	// Prune Legacy cleanup request. New callers send false and use X-TeamHub-Prune-Closed for nightly cleanup.
+	Prune  bool                 `json:"prune"`
+	Update []TrackingItemUpdate `json:"update"`
 }
 
 // TrackingItemCreate defines model for TrackingItemCreate.
@@ -6933,6 +6946,12 @@ type HeartbeatTaskExecutionParams struct {
 // TransitionTaskExecutionParams defines parameters for TransitionTaskExecution.
 type TransitionTaskExecutionParams struct {
 	TaskLeaseToken string `json:"Task-Lease-Token"`
+}
+
+// ApplyMemoryTrackingItemsParams defines parameters for ApplyMemoryTrackingItems.
+type ApplyMemoryTrackingItemsParams struct {
+	// XTeamHubPruneClosed Request closed-item retention with body prune=false so older servers safely skip cleanup.
+	XTeamHubPruneClosed *bool `json:"X-TeamHub-Prune-Closed,omitempty"`
 }
 
 // IssueManagedAgentAccessCredentialJSONRequestBody defines body for IssueManagedAgentAccessCredential for application/json ContentType.

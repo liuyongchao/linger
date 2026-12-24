@@ -196,6 +196,7 @@ var agentShapes = map[string]func() wire.Shape{
 	"CapabilityLocalTtsStreamExecute":     func() wire.Shape { return &wire.CapabilityLocalTtsStreamExecute{} },
 	"CapabilityModelSource":               func() wire.Shape { return &wire.CapabilityModelSource{} },
 	"CapabilityDownloadSource":            func() wire.Shape { return &wire.CapabilityDownloadSource{} },
+	"CapabilityLocalModelsStaticMetrics":  func() wire.Shape { return &wire.CapabilityLocalModelsStaticMetrics{} },
 	"CapabilityRuntimeSetup":              func() wire.Shape { return &wire.CapabilityRuntimeSetup{} },
 	"CapabilityCcdt":                      func() wire.Shape { return &wire.CapabilityCcdt{} },
 	"OperationPrepare":                    func() wire.Shape { return &wire.OperationPrepare{} },
@@ -339,7 +340,7 @@ func decodeGatewayCommand(encoded []byte) (protocol.Command, error) {
 		protocol.CommandCapabilityLocalTtsAction, protocol.CommandCapabilityLocalTtsSynthesize,
 		protocol.CommandCapabilityLocalTtsStream,
 		protocol.CommandCapabilityModelSource,
-		protocol.CommandCapabilityDownloadSource, protocol.CommandCapabilityRuntimeSetup,
+		protocol.CommandCapabilityDownloadSource, protocol.CommandCapabilityLocalModelsStaticMetrics, protocol.CommandCapabilityRuntimeSetup,
 		protocol.CommandCapabilityCcdt:
 		// Their handlers decode the generated shape from the frame itself.
 		command.Payload = append(json.RawMessage(nil), encoded...)
@@ -366,6 +367,10 @@ const (
 	credentialScopeViolationReason          = "Runner credential scope violation"          //nolint:gosec // close reason text, not a credential
 	credentialVerificationUnavailableReason = "Runner credential verification unavailable" //nolint:gosec // close reason text, not a credential
 )
+
+// CloseHeartbeatTimeout is the RFC 6455 application close code used by Runner
+// Gateway when closing a session for a heartbeat timeout.
+const CloseHeartbeatTimeout = 4000
 
 // IsGatewayRestart reports whether the Gateway closed the session because the
 // Agent Service is going away (1001) or restarting (1012).
@@ -407,7 +412,8 @@ func ClassifyConnectionFailure(err error) ConnectionFailure {
 			}
 			return FailureOther
 		case websocket.CloseGoingAway, websocket.CloseAbnormalClosure,
-			websocket.CloseServiceRestart, websocket.CloseTryAgainLater:
+			websocket.CloseServiceRestart, websocket.CloseTryAgainLater,
+			CloseHeartbeatTimeout:
 			return FailureUnavailable
 		}
 		return FailureOther
@@ -528,6 +534,7 @@ func (s *gatewayStream) Send(ctx context.Context, event protocol.Event) error {
 		event.Type == protocol.EventCapabilityLocalTtsStreamChunk || event.Type == protocol.EventCapabilityLocalTtsStreamSucceeded || event.Type == protocol.EventCapabilityLocalTtsStreamFailed ||
 		event.Type == protocol.EventCapabilityModelSourceSucceeded || event.Type == protocol.EventCapabilityModelSourceFailed ||
 		event.Type == protocol.EventCapabilityDownloadSourceSucceeded || event.Type == protocol.EventCapabilityDownloadSourceFailed ||
+		event.Type == protocol.EventCapabilityLocalModelsStaticMetricsSucceeded || event.Type == protocol.EventCapabilityLocalModelsStaticMetricsFailed ||
 		event.Type == protocol.EventCapabilityRuntimeSetupSucceeded || event.Type == protocol.EventCapabilityRuntimeSetupFailed ||
 		event.Type == protocol.EventCapabilityCcdtSucceeded || event.Type == protocol.EventCapabilityCcdtFailed ||
 		event.Type == protocol.EventLocalModels || event.Type == protocol.EventLocalModelsKit || event.Type == protocol.EventLocalSpeech || event.Type == protocol.EventLocalTts ||

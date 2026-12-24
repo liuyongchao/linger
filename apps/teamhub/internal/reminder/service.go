@@ -288,6 +288,15 @@ func (s *Service) RunNow(ctx context.Context, caller Caller, routineID, key stri
 		if err := requireTemplateAgentActive(ctx, queries, record); err != nil {
 			return Result{}, err
 		}
+		if record.TrackingItemID.Valid {
+			closed, err := queries.IsTrackingItemClosed(ctx, record.TrackingItemID.String)
+			if err != nil {
+				return Result{}, err
+			}
+			if closed {
+				return Result{}, ErrNotFound
+			}
+		}
 		handled, err := runWeChatNow(ctx, queries, record, authority, caller, s.currentTime())
 		if err != nil {
 			return Result{}, err

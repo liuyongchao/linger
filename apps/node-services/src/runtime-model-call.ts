@@ -23,6 +23,7 @@ import { redactSensitiveText } from "./sensitive-text.js";
 import {
   isBackgroundModelCall,
   modelCallPolicies,
+  shouldReportBackgroundOutcome,
   type ModelCallKind,
 } from "./model-tasks.js";
 import {
@@ -160,6 +161,10 @@ export interface TextModelCallRequest extends ModelTarget, ModelPrompt {
   /** Requires the Daemon's resident session for sessionKey to match this live
    * instance ID; otherwise the call fails fast with `session_stale`. */
   readonly expectedSessionInstanceId?: string;
+  /** Marks a speculative warm-up call so busy single-slot endpoints skip it
+   * and supporting Daemons may retain a verified idle process after
+   * recoverable warm-up output failures. */
+  readonly warmup?: boolean;
 }
 
 export interface ModelCallRequest
@@ -230,6 +235,8 @@ export interface ModelCallResult<T> {
   readonly statefulSession?: boolean;
   /** Opaque identifier of the live retained resident session instance. */
   readonly sessionInstanceId?: string;
+  /** Context length in tokens of the resolved serving model when known. */
+  readonly contextWindow?: number;
 }
 
 export interface ModelCall {
@@ -290,6 +297,8 @@ export type ModelCallErrorKind =
   /** The caller required an active resident session instance that is no longer
    * present on the Computer and must re-seed with full conversation history. */
   | "session_stale"
+  /** Speculative session warm-up skipped because a single-slot endpoint is busy or cooling down. */
+  | "warmup_skipped"
   | "failed";
 
 export type ModelCallRuntimeOutcome =
@@ -395,6 +404,7 @@ export interface RuntimeModelGateway {
       readonly workspaceFiles?: ModelInvoke["workspace_files"];
       readonly sessionKey?: string;
       readonly expectedSessionInstanceId?: string;
+      readonly warmup?: boolean;
       readonly timeoutMs: number;
       readonly maxOutputChars?: number;
       readonly callLease?: ModelLease;
@@ -618,6 +628,7 @@ interface CallRequest {
   readonly files?: readonly ModelInvokeFile[];
   readonly sessionKey?: string;
   readonly expectedSessionInstanceId?: string;
+  readonly warmup?: boolean;
   readonly runOperationId?: string;
   readonly onDelta?: (delta: string) => void;
 }
@@ -728,7 +739,9 @@ function decodeFiles(
  * coalesce or reuse cached answers so each caller receives its own live token
  * stream and session instance state. */
 function canCoalesceCall(call: CallRequest): boolean {
-  if (call.onDelta !== undefined) return false;
+  if (call.onDelta !== undefined || call.kind === "voice_live_summary") {
+    return false;
+  }
   if (
     modelCallPolicies[call.kind].interactive &&
     (call.sessionKey !== undefined ||
@@ -755,6 +768,7 @@ function callId(call: CallRequest): string {
       ...(call.expectedSessionInstanceId
         ? [call.expectedSessionInstanceId]
         : []),
+      ...(call.warmup ? [true] : []),
       (call.files ?? []).map((file) => [
         file.path,
         sha256Hex(file.content_base64),
@@ -1086,6 +1100,7 @@ async function invokeAttempt(
   readonly files: readonly ModelInvokeFile[];
   readonly statefulSession: boolean;
   readonly sessionInstanceId?: string;
+  readonly contextWindow?: number;
 }> {
   const { call } = entry;
   const signal = entry.controller.signal;
@@ -1106,6 +1121,12 @@ async function invokeAttempt(
     runtimeType === resolved.runtimeType
       ? resolved.wireModel
       : targetModel?.runtimeModel;
+  const contextWindow =
+    targetModel?.contextWindow !== undefined &&
+    Number.isSafeInteger(targetModel.contextWindow) &&
+    targetModel.contextWindow > 0
+      ? targetModel.contextWindow
+      : undefined;
   const policy = modelCallPolicies[call.kind];
   const breakerKey = backgroundBreakerKey(placement.computerId, runtimeType);
   const modelsFingerprint = `${wireModel ?? ""}\n${runtimeModelsFingerprint(runtimeModels)}`;
@@ -1168,6 +1189,7 @@ async function invokeAttempt(
       ...(attempt === 1 && call.expectedSessionInstanceId
         ? { expectedSessionInstanceId: call.expectedSessionInstanceId }
         : {}),
+      ...(call.warmup ? { warmup: true } : {}),
       timeoutMs,
       ...(call.maxOutputChars === undefined
         ? {}
@@ -1234,7 +1256,7 @@ async function invokeAttempt(
     (outcome.outcome === "timed_out" || outcome.outcome === "failed") &&
     runtimeType === "pi" &&
     managedPiModelSource(targetModel?.id ?? wireModel) === "local";
-  const failure = outcomeFailure(outcome);
+  const failure = outcomeFailure(outcome, attempt === 1);
   if (outcome.outcome === "completed") {
     state.backgroundBreakers.delete(breakerKey);
   } else if (failure && isAvailabilityRuntimeFailure(failure)) {
@@ -1302,6 +1324,7 @@ async function invokeAttempt(
     files: outcome.workspace_files ?? [],
     statefulSession,
     ...(sessionInstanceId ? { sessionInstanceId } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
   };
 }
 
@@ -1362,16 +1385,28 @@ async function executeCall(
               call.onDelta!(chunk);
             }
           : undefined;
-      const { text, model, files, statefulSession, sessionInstanceId } =
-        await invokeAttempt(state, entry, input, attempt, attemptOnDelta);
+      const {
+        text,
+        model,
+        files,
+        statefulSession,
+        sessionInstanceId,
+        contextWindow,
+      } = await invokeAttempt(state, entry, input, attempt, attemptOnDelta);
       if (call.mode === "text")
         return {
           model,
           output: text,
           ...(statefulSession ? { statefulSession: true } : {}),
           ...(sessionInstanceId ? { sessionInstanceId } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
         };
-      if (call.mode === "workspace") return { model, output: files };
+      if (call.mode === "workspace")
+        return {
+          model,
+          output: files,
+          ...(contextWindow ? { contextWindow } : {}),
+        };
       const answer = unfence(text);
       const { problem, output } = await rejection(call, answer);
       if (problem === undefined)
@@ -1380,6 +1415,7 @@ async function executeCall(
           output: output as Record<string, unknown>,
           ...(statefulSession ? { statefulSession: true } : {}),
           ...(sessionInstanceId ? { sessionInstanceId } : {}),
+          ...(contextWindow ? { contextWindow } : {}),
         };
       if (attempt >= outputAttempts)
         throw new ModelCallError(
@@ -1485,7 +1521,7 @@ function reportBackgroundOutcome(
   if (
     !report ||
     !placement?.agentActorId ||
-    modelCallPolicies[call.kind].interactive
+    !shouldReportBackgroundOutcome(call.kind)
   )
     return;
   let failure: BackgroundFailureReason | undefined;
@@ -1528,6 +1564,7 @@ function backgroundFailureReason(
     case "pending":
     case "yielded":
     case "session_stale":
+    case "warmup_skipped":
       return undefined;
   }
 }
@@ -1558,7 +1595,9 @@ async function requestCall(
     if (
       entry.waiters === 0 &&
       state.entries.get(id) === entry &&
-      (entry.chain || modelCallPolicies[entry.call.kind].interactive)
+      (entry.chain ||
+        !coalesce ||
+        modelCallPolicies[entry.call.kind].interactive)
     )
       entry.controller.abort(
         new ModelCallError("failed", "Nobody waits for the model call"),
@@ -1571,6 +1610,7 @@ function callRequest(
     ModelPrompt & {
       readonly kind: ModelCallKind;
       readonly runOperationId?: string;
+      readonly warmup?: boolean;
       readonly budget?: ModelRunBudget;
     },
   key: string,
@@ -1613,6 +1653,7 @@ function callRequest(
     ...(extra.expectedSessionInstanceId
       ? { expectedSessionInstanceId: extra.expectedSessionInstanceId }
       : {}),
+    ...(request.warmup ? { warmup: true } : {}),
     ...(request.runOperationId
       ? { runOperationId: request.runOperationId }
       : {}),
@@ -1644,6 +1685,7 @@ const answer = {
     ...(settled.sessionInstanceId
       ? { sessionInstanceId: settled.sessionInstanceId }
       : {}),
+    ...(settled.contextWindow ? { contextWindow: settled.contextWindow } : {}),
   }),
   text: (settled: ModelCallAnswer) => ({
     output: settled.output as string,
@@ -1652,10 +1694,12 @@ const answer = {
     ...(settled.sessionInstanceId
       ? { sessionInstanceId: settled.sessionInstanceId }
       : {}),
+    ...(settled.contextWindow ? { contextWindow: settled.contextWindow } : {}),
   }),
   workspace: (settled: ModelCallAnswer) => ({
     output: decodeFiles(settled.output as readonly ModelInvokeFile[]),
     model: settled.model,
+    ...(settled.contextWindow ? { contextWindow: settled.contextWindow } : {}),
   }),
 };
 
@@ -1807,8 +1851,14 @@ function closeModelCall(state: ModelCallState): void {
 function outcomeFailure(
   outcome: Pick<
     ModelInvoked,
-    "outcome" | "reason" | "text" | "session_mismatch"
+    | "outcome"
+    | "reason"
+    | "text"
+    | "session_mismatch"
+    | "stateful_session"
+    | "session_instance_id"
   >,
+  preserveStatefulSession = false,
 ): ModelCallError | undefined {
   const reason = outcome.reason ? `: ${outcome.reason}` : "";
   const streamed = outcome.text ? { output: outcome.text } : {};
@@ -1863,6 +1913,21 @@ function outcomeFailure(
         return new ModelCallError(
           "session_stale",
           `Resident model session is no longer active${reason}`,
+        );
+      }
+      if (preserveStatefulSession && outcome.stateful_session === true) {
+        const sessionInstanceId =
+          typeof outcome.session_instance_id === "string" &&
+          outcome.session_instance_id.length > 0
+            ? outcome.session_instance_id
+            : undefined;
+        return new ModelCallError(
+          "failed",
+          `Model invocation failed${reason}`,
+          {
+            statefulSession: true,
+            ...(sessionInstanceId ? { sessionInstanceId } : {}),
+          },
         );
       }
       return new ModelCallError("failed", `Model invocation failed${reason}`);
@@ -2079,6 +2144,7 @@ function isPlacementItem(item: unknown): item is AnotherMePlacement {
     (item.local_runtime_type === "codex" ||
       item.local_runtime_type === "claude" ||
       item.local_runtime_type === "pi" ||
-      item.local_runtime_type === "antigravity")
+      item.local_runtime_type === "antigravity" ||
+      item.local_runtime_type === "ccdt")
   );
 }

@@ -25,19 +25,175 @@ import (
 // relayMaxMessage matches the Relay's per-message limit.
 const relayMaxMessage = 70000
 
-// wsWire adapts a gorilla WebSocket to wire.
+// tcpNotSentLowatBytes caps unsent bytes queued in the kernel TCP send buffer
+// on Darwin and Linux so control and interactive frames never sit behind
+// megabytes of buffered bulk download data, and backpressure surfaces early.
+const tcpNotSentLowatBytes = 128 * 1024
+
+var errPongClosed = errors.New("wsWire closed before writing pong")
+
+// wsWire adapts a gorilla WebSocket to wire. WebSocket pings are coalesced and
+// answered on a dedicated connection-scoped goroutine so slow Pong writes can
+// never block ReadMessage, control handling, or session shutdown.
 type wsWire struct {
 	conn      *websocket.Conn
 	writeMu   sync.Mutex
 	closeOnce sync.Once
+	closed    chan struct{}
+
+	pongMu      sync.Mutex
+	pongPending bool
+	pongData    []byte
+	pongSignal  chan struct{}
+	pongErr     error
+	pongFailed  bool
+	pongDone    chan struct{}
+}
+
+func unwrapTCPConn(conn net.Conn) *net.TCPConn {
+	for conn != nil {
+		if tcp, ok := conn.(*net.TCPConn); ok {
+			return tcp
+		}
+		unwrapper, ok := conn.(interface{ NetConn() net.Conn })
+		if !ok {
+			return nil
+		}
+		next := unwrapper.NetConn()
+		if next == conn {
+			return nil
+		}
+		conn = next
+	}
+	return nil
 }
 
 func newWSWire(conn *websocket.Conn) *wsWire {
 	conn.SetReadLimit(relayMaxMessage)
-	return &wsWire{conn: conn}
+	if tcp := unwrapTCPConn(conn.NetConn()); tcp != nil {
+		_ = setTCPNotSentLowat(tcp, tcpNotSentLowatBytes)
+	}
+	w := &wsWire{
+		conn:       conn,
+		closed:     make(chan struct{}),
+		pongSignal: make(chan struct{}, 1),
+		pongDone:   make(chan struct{}),
+	}
+	// Replace gorilla's default synchronous 1-second ping writeWait: enqueue
+	// one coalesced Pong without touching the socket on the read goroutine so
+	// TCP backpressure cannot stall reads, resets, or shutdown.
+	conn.SetPingHandler(func(data string) error {
+		w.pongMu.Lock()
+		if w.pongErr != nil {
+			err := w.pongErr
+			w.pongMu.Unlock()
+			return err
+		}
+		w.pongData = append(w.pongData[:0], data...)
+		w.pongPending = true
+		w.pongMu.Unlock()
+		select {
+		case w.pongSignal <- struct{}{}:
+		default:
+		}
+		return nil
+	})
+	go w.pongLoop()
+	return w
+}
+
+func (w *wsWire) pongLoop() {
+	defer close(w.pongDone)
+	for {
+		select {
+		case <-w.closed:
+			return
+		case <-w.pongSignal:
+		}
+		w.pongMu.Lock()
+		if !w.pongPending {
+			w.pongMu.Unlock()
+			continue
+		}
+		data := append([]byte(nil), w.pongData...)
+		w.pongPending = false
+		w.pongMu.Unlock()
+		if err := w.writePong(data); err != nil {
+			if errors.Is(err, errPongClosed) {
+				return
+			}
+			w.pongMu.Lock()
+			w.pongFailed = true
+			select {
+			case <-w.closed:
+				w.pongMu.Unlock()
+				return
+			default:
+			}
+			if w.pongErr == nil {
+				w.pongErr = err
+			}
+			w.pongMu.Unlock()
+			// Surface dead-socket Pong write failures to Read/Write instead of
+			// silently dropping them.
+			_ = w.conn.Close()
+			return
+		}
+	}
+}
+
+func (w *wsWire) writePong(data []byte) error {
+	select {
+	case <-w.closed:
+		return errPongClosed
+	default:
+	}
+	netConn := w.conn.NetConn()
+	var (
+		writeDone chan struct{}
+		afterDone chan struct{}
+	)
+	if netConn != nil {
+		writeDone = make(chan struct{})
+		afterDone = make(chan struct{})
+		go func() {
+			defer close(afterDone)
+			select {
+			case <-writeDone:
+				return
+			case <-w.closed:
+			}
+			_ = netConn.SetWriteDeadline(time.Now())
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-writeDone:
+					return
+				case <-ticker.C:
+					_ = netConn.SetWriteDeadline(time.Now())
+				}
+			}
+		}()
+	}
+	err := w.conn.WriteControl(websocket.PongMessage, data, deadline(sessionWriteTimeout))
+	if writeDone != nil {
+		close(writeDone)
+		<-afterDone
+	}
+	return err
+}
+
+func (w *wsWire) pongError() error {
+	w.pongMu.Lock()
+	defer w.pongMu.Unlock()
+	return w.pongErr
 }
 
 func (w *wsWire) Read(ctx context.Context) ([]byte, error) {
+	if err := w.pongError(); err != nil {
+		return nil, err
+	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = w.conn.SetReadDeadline(d)
 	} else {
@@ -51,6 +207,9 @@ func (w *wsWire) Read(ctx context.Context) ([]byte, error) {
 			if ctx.Err() != nil {
 				return nil, context.Cause(ctx)
 			}
+			if perr := w.pongError(); perr != nil {
+				return nil, perr
+			}
 			return nil, err
 		}
 		if kind == websocket.BinaryMessage {
@@ -62,17 +221,69 @@ func (w *wsWire) Read(ctx context.Context) ([]byte, error) {
 func (w *wsWire) Write(ctx context.Context, message []byte) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
 	if d, ok := ctx.Deadline(); ok {
 		_ = w.conn.SetWriteDeadline(d)
+	} else {
+		_ = w.conn.SetWriteDeadline(time.Time{})
 	}
-	return w.conn.WriteMessage(websocket.BinaryMessage, message)
+	netConn := w.conn.NetConn()
+	var (
+		writeDone chan struct{}
+		afterDone chan struct{}
+		stop      func() bool
+	)
+	if netConn != nil {
+		writeDone = make(chan struct{})
+		afterDone = make(chan struct{})
+		stop = context.AfterFunc(ctx, func() {
+			defer close(afterDone)
+			_ = netConn.SetWriteDeadline(time.Now())
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-writeDone:
+					return
+				case <-ticker.C:
+					_ = netConn.SetWriteDeadline(time.Now())
+				}
+			}
+		})
+	}
+	err := w.conn.WriteMessage(websocket.BinaryMessage, message)
+	if stop != nil {
+		close(writeDone)
+		if !stop() {
+			<-afterDone
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		return err
+	}
+	return nil
+}
+
+func (w *wsWire) pongWriteFailed() bool {
+	w.pongMu.Lock()
+	defer w.pongMu.Unlock()
+	return w.pongFailed
 }
 
 func (w *wsWire) Close(code int, reason string) {
 	w.closeOnce.Do(func() {
-		w.writeMu.Lock()
-		_ = w.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), deadline(time.Second))
-		w.writeMu.Unlock()
+		close(w.closed)
+		<-w.pongDone
+		if !w.pongWriteFailed() {
+			w.writeMu.Lock()
+			_ = w.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), deadline(time.Second))
+			w.writeMu.Unlock()
+		}
 		_ = w.conn.Close()
 	})
 }

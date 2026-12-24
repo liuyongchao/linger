@@ -1419,6 +1419,8 @@ export interface components {
       invocation_id: string;
       inbox_id: string;
       source_message_id?: string;
+      /** @description Distinct open matters this Message actually reports in the owner's AnotherMe direct Room. The send and the append to each item's notified_message_ids commit together. A stale or unavailable item fails the entire send with tracking_item_conflict. */
+      tracking_items?: components["schemas"]["TrackingItemVersion"][];
       /** @description The Agent declares that more work in the same turn follows this message. Recorded on the linked presentation.output_created event and part of the idempotent request identity; omitted means false. */
       continues?: boolean;
       /** @description Presents the Message as a light card with this title (teamhub message card): a finished background Task's result or something the user should notice. One line without surrounding whitespace; part of the idempotent request identity. */
@@ -1538,6 +1540,11 @@ export interface components {
        * @description Present exactly when published is true.
        */
       updated_at?: string;
+    };
+    TrackingItemVersion: {
+      id: string;
+      /** Format: int64 */
+      expected_revision: number;
     };
     AgentMessageCommitMultipart: {
       /** @description Strict AgentMessageCommitMetadata JSON, at most 5 MiB, sent before file parts. Uploads identify immutable file parts by upload_id; file part filename is that ID. Local filesystem paths and binary/base64 data do not belong in metadata. Like every Agent command, it carries no execution fields: the CLI names its Local Run in the X-TeamHub-Run-Id header, which TeamHub records on the Message only for a running Run of the same Tenant and Agent whose status shows in the target's collaboration Room. */
@@ -2111,6 +2118,8 @@ export interface components {
       updated_at: string;
       /** Format: int64 */
       revision: number;
+      /** @description Sent message IDs in append order. Empty until a send explicitly names this item. Read messages separately under current permissions. */
+      notified_message_ids?: string[];
       routines: {
         routine_id: string;
         purpose: string;
@@ -2122,11 +2131,6 @@ export interface components {
     };
     TrackingItemCreate: components["schemas"]["TrackingItemFields"] & {
       idempotency_key: string;
-    };
-    TrackingItemVersion: {
-      id: string;
-      /** Format: int64 */
-      expected_revision: number;
     };
     TrackingItemUpdate: components["schemas"]["TrackingItemFields"] &
       components["schemas"]["TrackingItemVersion"] & {

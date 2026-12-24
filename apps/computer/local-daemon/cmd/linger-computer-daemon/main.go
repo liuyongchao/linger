@@ -263,6 +263,14 @@ func run(args []string) (resultErr error) {
 		activeModelSource.Load().WithPiSettingsSync(fn)
 	}
 	var warmupPrefixFn func(context.Context, localmodels.PrefixWarmupTarget) (bool, error)
+	pinnedMinimalSkills := native.NewPinnedMinimalSkillsCacheWithPath(filepath.Join(computer.StateDirectory, "pinned-minimal-skills.json"))
+	invalidatePinnedMinimalSkills := func(piModel string) {
+		if strings.TrimSpace(piModel) == "" {
+			pinnedMinimalSkills.InvalidateAll()
+			return
+		}
+		pinnedMinimalSkills.Invalidate(piModel)
+	}
 	localModels := localmodels.New(localmodels.Options{
 		ToolHandle: localModelsToolHandle, Environment: baseProviderEnvironment,
 		JobDirectory:        jobDir,
@@ -286,6 +294,7 @@ func run(args []string) (resultErr error) {
 			}
 			return warmupPrefixFn(warmupCtx, target)
 		},
+		OnPrefixWarmupInvalidated: invalidatePinnedMinimalSkills,
 	})
 	defer localModels.Close()
 	localModels.StartSettling()
@@ -560,8 +569,11 @@ func run(args []string) (resultErr error) {
 			}
 			return localDaemon.WindowsGitBashReport()
 		},
-		TempBase:         operationTempBase,
-		WarmupMCPServers: warmupMCPServers,
+		ContextViewsDir:    filepath.Join(computer.StateDirectory, "context-views"),
+		DisableMicroPrefix: !computer.UIFeatures.MicroPrefix,
+		PinnedSkills:       pinnedMinimalSkills,
+		TempBase:           operationTempBase,
+		WarmupMCPServers:   warmupMCPServers,
 	}
 	warmupPrefixFn = prefixWarmupRunner.Warmup
 	localSpeech := localmodels.NewSpeech(localmodels.SpeechOptions{
@@ -737,7 +749,8 @@ func run(args []string) (resultErr error) {
 			}
 			return localmodels.ProbePolyStrataWarmupCapabilities(probeCtx, nil, baseURL, apiKey)
 		},
-		HostRAMBytes: localModels.HostRAMBytes,
+		HostRAMBytes:        localModels.HostRAMBytes,
+		PinnedMinimalSkills: pinnedMinimalSkills,
 		ModelInvoker: provider.ModelInvoker{
 			TempBase:            operationTempBase,
 			StableWorkDir:       filepath.Join(computer.StateDirectory, "model-invoke", "work"),
@@ -1560,7 +1573,7 @@ func (i *runtimeInventory) republish() {
 // runtimeCredentialFiles names the login files that identify each Runtime's
 // account. A Claude login kept in the macOS keychain has no file; its
 // refusals expire by time only.
-func runtimeCredentialFiles(environment map[string]string) map[string]string {
+func runtimeCredentialFiles(environment map[string]string) map[string][]string {
 	home := environment["HOME"]
 	if home == "" {
 		home = environment["USERPROFILE"]
@@ -1573,15 +1586,15 @@ func runtimeCredentialFiles(environment map[string]string) map[string]string {
 	if claudeHome == "" && home != "" {
 		claudeHome = filepath.Join(home, ".claude")
 	}
-	files := map[string]string{}
+	files := map[string][]string{}
 	if codexHome != "" {
-		files["codex"] = filepath.Join(codexHome, "auth.json")
+		files["codex"] = []string{filepath.Join(codexHome, "auth.json")}
 	}
 	if claudeHome != "" {
-		files["claude"] = filepath.Join(claudeHome, ".credentials.json")
+		files["claude"] = []string{filepath.Join(claudeHome, ".credentials.json")}
 	}
-	if home != "" {
-		files["antigravity"] = filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+	if antigravityFiles := localworkspace.AntigravityCredentialFiles(environment); len(antigravityFiles) > 0 {
+		files["antigravity"] = antigravityFiles
 	}
 	return files
 }
