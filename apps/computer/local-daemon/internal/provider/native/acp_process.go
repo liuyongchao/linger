@@ -107,6 +107,9 @@ func startACPProcess(
 		return nil, err
 	}
 	procCtx, cancel := context.WithCancel(context.Background())
+	if providerID == "antigravity" {
+		inv = AntigravityInvocation(inv)
+	}
 	cmd := ownedCommand(procCtx, inv, args...)
 	cmd.Dir = dir
 	hookID := ""

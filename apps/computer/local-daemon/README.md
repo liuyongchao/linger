@@ -1817,6 +1817,11 @@ signed-out runs fail immediately instead of waiting for a browser login, and an
 automatic retry with `--settings '{"modelProvider":"gemini"}'` when Google
 sign-in is absent and `GEMINI_API_KEY` or `GOOGLE_API_KEY` is present).
 
+- The Daemon sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` for discovery,
+  managed installation verification, PTY OAuth sign-in, ACP, and headless
+  `agy` calls unless the caller already set it. This keeps the background
+  updater from opening a console window on Windows or mutating a pinned
+  binary. You can still run `agy update` separately.
 - Discovery runs `agy --version`, then an ACP `initialize`, then an empty
   `session/new` in an isolated temporary directory seeded with the user's
   OAuth token files (`antigravity-oauth-token`,

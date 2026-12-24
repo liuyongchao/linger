@@ -66,10 +66,10 @@ func installSubscriptionRuntime(ctx context.Context, root, kind string, env map[
 		region := artifact.RuntimeRegion(env, filepath.Dir(root), time.Now())
 		urls = artifact.OrderURLsByRegion(region, []string{item.URL, artifact.NPMChinaMirror + "/" + suffix})
 	}
-	return item.install(ctx, client, urls, filepath.Join(root, "tools", kind), version, progress)
+	return item.install(ctx, client, urls, filepath.Join(root, "tools", kind), kind, version, env, progress)
 }
 
-func (a subscriptionArtifact) install(ctx context.Context, client *http.Client, urls []string, parent, version string, progress func(int64, int64)) error {
+func (a subscriptionArtifact) install(ctx context.Context, client *http.Client, urls []string, parent, kind, version string, env map[string]string, progress func(int64, int64)) error {
 	if err := privatefs.EnsureDir(parent); err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func (a subscriptionArtifact) install(ctx context.Context, client *http.Client, 
 		if err := checkRuntimeParents(target, a.Executable); err != nil {
 			return err
 		}
-		if verifySubscriptionVersion(ctx, installed, version) == nil {
+		if verifySubscriptionVersion(ctx, kind, installed, version, env) == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -149,7 +149,7 @@ func (a subscriptionArtifact) install(ctx context.Context, client *http.Client, 
 	if err = os.Chmod(executable, 0700); err != nil { //nolint:gosec // Verified CLI must be executable by its owner.
 		return err
 	}
-	if err = verifySubscriptionVersion(ctx, executable, version); err != nil {
+	if err = verifySubscriptionVersion(ctx, kind, executable, version, env); err != nil {
 		return err
 	}
 	if err = privatefs.WriteFile(filepath.Join(tree, "linger-runtime.digest"), []byte(a.Digest), true); err != nil {
@@ -208,11 +208,18 @@ func (a subscriptionArtifact) owns(target string) bool {
 	return err == nil && len(id) == sha256.Size
 }
 
-func verifySubscriptionVersion(ctx context.Context, executable, version string) error {
+func verifySubscriptionVersion(ctx context.Context, kind, executable, version string, env map[string]string) error {
 	if err := privatefs.CheckPath(executable, "file", false); err != nil {
 		return err
 	}
-	observed, err := native.ProbeVersion(ctx, native.NewInvocation(executable, nil))
+	inv := native.NewInvocation(executable, nil)
+	if env != nil {
+		inv = inv.WithEnvironment(env)
+	}
+	if kind == "antigravity" {
+		inv = native.AntigravityInvocation(inv)
+	}
+	observed, err := native.ProbeVersion(ctx, inv)
 	if err != nil {
 		return err
 	}

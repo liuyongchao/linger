@@ -8,6 +8,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
@@ -140,7 +142,7 @@ func main(){fmt.Println("runtime 1.2.3")}
 				t.Fatal(err)
 			}
 			install := func(version string) error {
-				return item.install(t.Context(), server.Client(), urls, parent, version, nil)
+				return item.install(t.Context(), server.Client(), urls, parent, kind, version, nil, nil)
 			}
 			if err := install("1.2.3"); err == nil {
 				t.Fatal("unowned target accepted")
@@ -158,7 +160,7 @@ func main(){fmt.Println("runtime 1.2.3")}
 				t.Fatal("unexpected target after failed verification")
 			}
 			var got int64
-			if err := item.install(t.Context(), server.Client(), urls, parent, "1.2.3", func(n, _ int64) { got = n }); err != nil {
+			if err := item.install(t.Context(), server.Client(), urls, parent, kind, "1.2.3", nil, func(n, _ int64) { got = n }); err != nil {
 				t.Fatal(err)
 			}
 			if got != int64(len(data)) {
@@ -177,7 +179,7 @@ func main(){fmt.Println("runtime 1.2.3")}
 			if err := os.WriteFile(exe, []byte("broken"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := item.install(t.Context(), server.Client(), urls[:1], parent, "1.2.3", nil); err == nil {
+			if err := item.install(t.Context(), server.Client(), urls[:1], parent, kind, "1.2.3", nil, nil); err == nil {
 				t.Fatal("unexpected repair from unavailable source")
 			}
 			if previous, err := os.ReadFile(exe); err != nil || string(previous) != "broken" {
@@ -196,7 +198,7 @@ func main(){fmt.Println("runtime 1.2.3")}
 			if err := os.WriteFile(filepath.Join(target, "localmodels-runtime.json"), []byte(marker), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := item.install(t.Context(), server.Client(), urls[:1], parent, "1.2.3", nil); err != nil {
+			if err := item.install(t.Context(), server.Client(), urls[:1], parent, kind, "1.2.3", nil, nil); err != nil {
 				t.Fatalf("reuse Kit runtime offline: %v", err)
 			}
 			if err := os.Remove(exe); err != nil {
@@ -214,4 +216,146 @@ func main(){fmt.Println("runtime 1.2.3")}
 			}
 		})
 	}
+}
+
+func TestVerifySubscriptionVersionDisablesAntigravityAutoUpdate(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "check_env.go")
+	binName := "check_env"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	privateDir := filepath.Join(dir, "private")
+	if err := privatefs.EnsureDir(privateDir); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(privateDir, binName)
+	if err := os.WriteFile(src, []byte(`package main
+import (
+	"fmt"
+	"os"
+	"runtime"
+)
+func main() {
+	wantKey := os.Getenv("WANT_AUTO_UPDATE_KEY")
+	if wantKey == "" {
+		wantKey = "AGY_CLI_DISABLE_AUTO_UPDATE"
+	}
+	if got, want := os.Getenv(wantKey), os.Getenv("WANT_AUTO_UPDATE"); got != want {
+		fmt.Fprintf(os.Stderr, "%s=%q want %q\n", wantKey, got, want)
+		os.Exit(3)
+	}
+	if runtime.GOOS != "windows" && wantKey != "AGY_CLI_DISABLE_AUTO_UPDATE" {
+		if _, exists := os.LookupEnv("AGY_CLI_DISABLE_AUTO_UPDATE"); exists {
+			fmt.Fprintf(os.Stderr, "unexpected uppercase AGY_CLI_DISABLE_AUTO_UPDATE alongside %s\n", wantKey)
+			os.Exit(5)
+		}
+	}
+	if wantMarker := os.Getenv("WANT_MARKER"); wantMarker != "" && os.Getenv("LINGER_TEST_SUB_MARKER") != wantMarker {
+		fmt.Fprintf(os.Stderr, "LINGER_TEST_SUB_MARKER=%q want %q\n", os.Getenv("LINGER_TEST_SUB_MARKER"), wantMarker)
+		os.Exit(4)
+	}
+	fmt.Println("runtime 1.2.3")
+}
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("build env-check fixture: %s %v", out, err)
+	}
+
+	t.Run("antigravity-nil-env-inherits-and-sets-true", func(t *testing.T) {
+		t.Setenv("LINGER_TEST_SUB_MARKER", "inherited-ok")
+		t.Setenv("WANT_MARKER", "inherited-ok")
+		t.Setenv("WANT_AUTO_UPDATE", "true")
+		t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", "")
+		if err := os.Unsetenv("AGY_CLI_DISABLE_AUTO_UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifySubscriptionVersion(t.Context(), "antigravity", bin, "1.2.3", nil); err != nil {
+			t.Fatalf("antigravity nil-env verify failed: %v", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		override map[string]string
+		wantKey  string
+		want     string
+	}{
+		{"antigravity-default", "antigravity", nil, "AGY_CLI_DISABLE_AUTO_UPDATE", "true"},
+		{"antigravity-override-false", "antigravity", map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "false"}, "AGY_CLI_DISABLE_AUTO_UPDATE", "false"},
+		{"antigravity-override-zero", "antigravity", map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "0"}, "AGY_CLI_DISABLE_AUTO_UPDATE", "0"},
+		{"antigravity-override-mixed-case", "antigravity", map[string]string{"agy_cli_disable_auto_update": "false"}, "agy_cli_disable_auto_update", "false"},
+		{"codex-unaffected", "codex", nil, "AGY_CLI_DISABLE_AUTO_UPDATE", ""},
+		{"claude-unaffected", "claude", nil, "AGY_CLI_DISABLE_AUTO_UPDATE", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{
+				"LINGER_TEST_SUB_MARKER": "caller-ok",
+				"WANT_MARKER":            "caller-ok",
+				"WANT_AUTO_UPDATE_KEY":   tc.wantKey,
+				"WANT_AUTO_UPDATE":       tc.want,
+			}
+			for k, v := range tc.override {
+				env[k] = v
+			}
+			original := maps.Clone(env)
+			if err := verifySubscriptionVersion(t.Context(), tc.kind, bin, "1.2.3", env); err != nil {
+				t.Fatalf("%s verify failed: %v", tc.name, err)
+			}
+			if !maps.Equal(env, original) {
+				t.Fatal("verifySubscriptionVersion mutated caller env")
+			}
+		})
+	}
+
+	t.Run("non-antigravity-nil-env-unaffected", func(t *testing.T) {
+		t.Setenv("LINGER_TEST_SUB_MARKER", "inherited-ok")
+		t.Setenv("WANT_MARKER", "inherited-ok")
+		t.Setenv("WANT_AUTO_UPDATE", "")
+		t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", "")
+		if err := os.Unsetenv("AGY_CLI_DISABLE_AUTO_UPDATE"); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifySubscriptionVersion(t.Context(), "codex", bin, "1.2.3", nil); err != nil {
+			t.Fatalf("codex nil-env verify failed: %v", err)
+		}
+	})
+
+	t.Run("install-passes-antigravity-env-to-verify", func(t *testing.T) {
+		data, err := os.ReadFile(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(data)
+		}))
+		defer server.Close()
+		item := subscriptionArtifact{
+			Algorithm:  "sha256",
+			Digest:     fmt.Sprintf("%x", sha256.Sum256(data)),
+			Format:     "binary",
+			Executable: binName,
+			MaxBytes:   int64(len(data)) + 1024,
+		}
+		parent := filepath.Join(t.TempDir(), "tools", "antigravity")
+		env := map[string]string{
+			"LINGER_TEST_SUB_MARKER": "install-ok",
+			"WANT_MARKER":            "install-ok",
+			"WANT_AUTO_UPDATE":       "true",
+		}
+		original := maps.Clone(env)
+		if err := item.install(t.Context(), server.Client(), []string{server.URL}, parent, "antigravity", "1.2.3", env, nil); err != nil {
+			t.Fatalf("install failed: %v", err)
+		}
+		// Second call hits the already-installed verification path.
+		if err := item.install(t.Context(), server.Client(), []string{server.URL}, parent, "antigravity", "1.2.3", env, nil); err != nil {
+			t.Fatalf("re-verify existing install failed: %v", err)
+		}
+		if !maps.Equal(env, original) {
+			t.Fatal("install mutated caller env")
+		}
+	})
 }

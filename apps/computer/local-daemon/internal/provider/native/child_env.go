@@ -32,13 +32,7 @@ func ClaudeEnvironment(env map[string]string) map[string]string {
 }
 
 func claudeEnvironmentForOS(env map[string]string, goos string) map[string]string {
-	cloned := maps.Clone(env)
-	if cloned == nil {
-		cloned = make(map[string]string, 1)
-	}
-	if !hasEnvKey(cloned, claudeDisableNonessentialTrafficKey) {
-		cloned[claudeDisableNonessentialTrafficKey] = "1"
-	}
+	cloned := withEnvDefault(env, claudeDisableNonessentialTrafficKey, "1")
 	if goos == "windows" &&
 		!hasEnvKey(cloned, gitConfigNoSystemKey) &&
 		!hasEnvKey(cloned, gitConfigSystemKey) {
@@ -50,13 +44,18 @@ func claudeEnvironmentForOS(env map[string]string, goos string) map[string]strin
 	return cloned
 }
 
-// claudeInvocation returns a copy of inv whose child environment applies
-// ClaudeEnvironment's defaults without mutating inv.Env.
-func claudeInvocation(inv Invocation) Invocation {
-	return claudeInvocationForOS(inv, runtime.GOOS)
+func withEnvDefault(env map[string]string, key, value string) map[string]string {
+	cloned := maps.Clone(env)
+	if cloned == nil {
+		cloned = make(map[string]string, 1)
+	}
+	if !hasEnvKey(cloned, key) {
+		cloned[key] = value
+	}
+	return cloned
 }
 
-func claudeInvocationForOS(inv Invocation, goos string) Invocation {
+func invocationWithEnvDefault(inv Invocation, key, value string) Invocation {
 	out := inv
 	out.Leading = slices.Clone(inv.Leading)
 	var base []string
@@ -65,19 +64,52 @@ func claudeInvocationForOS(inv Invocation, goos string) Invocation {
 	} else {
 		base = slices.Clone(inv.Env)
 	}
-	if !hasEnvEntry(base, claudeDisableNonessentialTrafficKey) {
-		base = append(base, claudeDisableNonessentialTrafficKey+"=1")
-	}
-	if goos == "windows" &&
-		!hasEnvEntry(base, gitConfigNoSystemKey) &&
-		!hasEnvEntry(base, gitConfigSystemKey) {
-		if gitBashPath := lookupEnvEntryFold(base, claudeGitBashPathKey); gitBashPath != "" &&
-			localworkspace.GitInstallUsesCredentialHelperSelector(gitBashPath) {
-			base = append(base, gitConfigNoSystemKey+"=1")
-		}
+	if !hasEnvEntry(base, key) {
+		base = append(base, key+"="+value)
 	}
 	out.Env = base
 	return out
+}
+
+// claudeInvocation returns a copy of inv whose child environment applies
+// ClaudeEnvironment's defaults without mutating inv.Env.
+func claudeInvocation(inv Invocation) Invocation {
+	return claudeInvocationForOS(inv, runtime.GOOS)
+}
+
+func claudeInvocationForOS(inv Invocation, goos string) Invocation {
+	out := invocationWithEnvDefault(inv, claudeDisableNonessentialTrafficKey, "1")
+	if goos == "windows" &&
+		!hasEnvEntry(out.Env, gitConfigNoSystemKey) &&
+		!hasEnvEntry(out.Env, gitConfigSystemKey) {
+		if gitBashPath := lookupEnvEntryFold(out.Env, claudeGitBashPathKey); gitBashPath != "" &&
+			localworkspace.GitInstallUsesCredentialHelperSelector(gitBashPath) {
+			out.Env = append(out.Env, gitConfigNoSystemKey+"=1")
+		}
+	}
+	return out
+}
+
+// On Windows, agy's detached updater opens a console when it runs agy --version.
+// agy < 1.6.2 (including Linger's pinned 1.5.20) only honors the exact string "true",
+// which 1.6.2+ also accepts.
+const (
+	antigravityDisableAutoUpdateKey   = "AGY_CLI_DISABLE_AUTO_UPDATE"
+	antigravityDisableAutoUpdateValue = "true"
+)
+
+// AntigravityEnvironment returns a copy of env with
+// AGY_CLI_DISABLE_AUTO_UPDATE=true set unless the caller already configured it,
+// without mutating env.
+func AntigravityEnvironment(env map[string]string) map[string]string {
+	return withEnvDefault(env, antigravityDisableAutoUpdateKey, antigravityDisableAutoUpdateValue)
+}
+
+// AntigravityInvocation returns a copy of inv whose child environment sets
+// AGY_CLI_DISABLE_AUTO_UPDATE=true unless the caller already configured it,
+// without mutating inv.Env.
+func AntigravityInvocation(inv Invocation) Invocation {
+	return invocationWithEnvDefault(inv, antigravityDisableAutoUpdateKey, antigravityDisableAutoUpdateValue)
 }
 
 func hasEnvKey(env map[string]string, name string) bool {

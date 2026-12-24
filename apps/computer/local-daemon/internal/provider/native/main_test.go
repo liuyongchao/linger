@@ -60,6 +60,11 @@ func runFixture(name string, args []string) int {
 		}
 		time.Sleep(time.Minute)
 		return 0
+	case "agy-auto-update":
+		if os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") != os.Getenv("FIXTURE_WANT_AUTO_UPDATE_DISABLED") {
+			return 3
+		}
+		return 0
 	case "claude-catalog":
 		return claudeCatalogFixture(args)
 	case "claude-model-session":

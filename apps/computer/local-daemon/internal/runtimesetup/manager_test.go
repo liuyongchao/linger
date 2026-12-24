@@ -563,6 +563,118 @@ func TestStartAntigravityPTYOAuthCapturesOpenerAndAcceptsCode(t *testing.T) {
 	}
 }
 
+func TestAntigravityPTYOAuthEnvDisablesAutoUpdateAndPreservesHookEnv(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		override map[string]string
+		wantKey  string
+		wantVal  string
+	}{
+		{"default", nil, "AGY_CLI_DISABLE_AUTO_UPDATE", "true"},
+		{"override-false", map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "false"}, "AGY_CLI_DISABLE_AUTO_UPDATE", "false"},
+		{"override-zero", map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "0"}, "AGY_CLI_DISABLE_AUTO_UPDATE", "0"},
+		{"override-mixed-case", map[string]string{"agy_cli_disable_auto_update": "false"}, "agy_cli_disable_auto_update", "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callerEnv := map[string]string{
+				"HOME":           t.TempDir(),
+				"PATH":           "/usr/bin:/bin",
+				"CUSTOM_SESSION": "preserved",
+			}
+			for k, v := range tc.override {
+				callerEnv[k] = v
+			}
+			before := make(map[string]string, len(callerEnv))
+			for k, v := range callerEnv {
+				before[k] = v
+			}
+			hook, err := prepareOAuthHook(callerEnv, true)
+			if err != nil {
+				t.Fatalf("prepareOAuthHook failed: %v", err)
+			}
+			defer hook.cleanup()
+
+			runEnv := antigravityPTYOAuthEnv(hook.runEnv)
+			if got := runEnv[tc.wantKey]; got != tc.wantVal {
+				t.Fatalf("%s = %q, want %q", tc.wantKey, got, tc.wantVal)
+			}
+			if runEnv["TERM"] != "xterm-256color" {
+				t.Fatalf("TERM = %q, want xterm-256color", runEnv["TERM"])
+			}
+			if runEnv["BROWSER"] == "" || runEnv["BROWSER"] != hook.runEnv["BROWSER"] {
+				t.Fatalf("BROWSER = %q, want hook BROWSER %q", runEnv["BROWSER"], hook.runEnv["BROWSER"])
+			}
+			if runEnv["CUSTOM_SESSION"] != "preserved" {
+				t.Fatalf("CUSTOM_SESSION = %q, want preserved", runEnv["CUSTOM_SESSION"])
+			}
+			if len(callerEnv) != len(before) {
+				t.Fatalf("caller env length changed: got %d want %d", len(callerEnv), len(before))
+			}
+			for k, v := range before {
+				if callerEnv[k] != v {
+					t.Fatalf("caller env[%q] mutated to %q", k, callerEnv[k])
+				}
+			}
+		})
+	}
+}
+
+func TestStartAntigravityPTYOAuthDisablesAutoUpdateUnlessOverridden(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("PTY OAuth test runs on unix platforms")
+	}
+	for _, tc := range []struct{ name, override, want string }{
+		{"default", "", "true"},
+		{"override-false", "false", "false"},
+		{"override-zero", "0", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			codeFile := filepath.Join(dir, "submitted-code.txt")
+			fakeAgy := filepath.Join(dir, "agy")
+			script := "#!/bin/sh\n" +
+				"if [ \"$AGY_CLI_DISABLE_AUTO_UPDATE\" != \"" + tc.want + "\" ]; then\n" +
+				"  echo \"unexpected AGY_CLI_DISABLE_AUTO_UPDATE=$AGY_CLI_DISABLE_AUTO_UPDATE\" >&2\n" +
+				"  exit 3\n" +
+				"fi\n" +
+				"printf 'menu\\n'\n" +
+				"IFS= read -r _choice\n" +
+				"open 'https://accounts.google.com/o/oauth2/auth?client_id=test&state=abc'\n" +
+				"IFS= read -r code\n" +
+				"printf '%s' \"$code\" > " + shellSingleQuote(codeFile) + "\n" +
+				"exit 0\n"
+			if err := os.WriteFile(fakeAgy, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{
+				"HOME": dir,
+				"PATH": "/usr/bin:/bin",
+			}
+			if tc.override != "" {
+				env["AGY_CLI_DISABLE_AUTO_UPDATE"] = tc.override
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := startAntigravityOAuth(ctx, fakeAgy, env)
+			if err != nil {
+				t.Fatalf("startAntigravityOAuth failed: %v", err)
+			}
+			defer session.Stop()
+			if err := session.SubmitCode("4/0A_FAKE_CODE_123"); err != nil {
+				t.Fatalf("SubmitCode failed: %v", err)
+			}
+			if err := session.Wait(); err != nil {
+				t.Fatalf("Wait failed: %v", err)
+			}
+			if tc.override == "" {
+				if _, mutated := env["AGY_CLI_DISABLE_AUTO_UPDATE"]; mutated {
+					t.Fatal("startAntigravityOAuth mutated caller env")
+				}
+			}
+		})
+	}
+}
+
 func TestPosixBrowserCaptureHookSingleQuotesSpecialChars(t *testing.T) {
 	capturePath := "/tmp/dir with $HOME `id` 'quote'/url.txt"
 	name, content := unixBrowserCaptureHookContent(capturePath)

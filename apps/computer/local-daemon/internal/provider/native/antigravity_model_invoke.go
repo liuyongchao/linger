@@ -364,7 +364,7 @@ func startAntigravityPrintProcess(
 			onAuth()
 		}
 	})
-	cmd := ownedCommand(procCtx, inv, args...)
+	cmd := ownedCommand(procCtx, AntigravityInvocation(inv), args...)
 	cmd.Dir = dir
 	cmd.WaitDelay = antigravityPipeDrain
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinRead, stdoutWrite, stderr

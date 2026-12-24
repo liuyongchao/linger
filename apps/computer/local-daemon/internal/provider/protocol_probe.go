@@ -118,6 +118,7 @@ func probeRuntimeProtocol(ctx context.Context, runtimeType, executable string, e
 		}
 		defer releaseProbe()
 		args = append([]string{"acp"}, probeArgs...)
+		environment = native.AntigravityEnvironment(environment)
 		payload = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` + "\n"
 	case "claude":
 		args = []string{

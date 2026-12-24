@@ -20,6 +20,7 @@ import (
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 const (
@@ -647,6 +648,12 @@ func startAntigravityOAuth(ctx context.Context, executable string, env map[strin
 	return session, err
 }
 
+func antigravityPTYOAuthEnv(hookEnv map[string]string) map[string]string {
+	runEnv := native.AntigravityEnvironment(hookEnv)
+	runEnv["TERM"] = "xterm-256color"
+	return runEnv
+}
+
 // startAntigravityPTYOAuth drives agy's interactive TUI login inside a PTY:
 // agy requires a controlling terminal to show its login method selector,
 // launches open/xdg-open to open Google OAuth, and reads a pasted
@@ -663,16 +670,16 @@ func startAntigravityPTYOAuth(ctx context.Context, executable string, env map[st
 		_ = slave.Close()
 		return nil, err
 	}
-	hook.runEnv["TERM"] = "xterm-256color"
+	runEnv := antigravityPTYOAuthEnv(hook.runEnv)
 
 	cmd := exec.CommandContext(ctx, executable)
-	cmd.Env = envList(hook.runEnv)
+	cmd.Env = envList(runEnv)
 	cmd.Cancel = func() error {
 		signalPTYProcessGroup(cmd, syscall.SIGTERM)
 		return nil
 	}
 	cmd.WaitDelay = 3 * time.Second
-	if home := resolveHomeDir(hook.runEnv); home != "" {
+	if home := resolveHomeDir(runEnv); home != "" {
 		cmd.Dir = home
 	}
 
