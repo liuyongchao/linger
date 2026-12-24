@@ -201,8 +201,9 @@
     },
     "voice-workers": {
       "owner": "runtime",
-      "description": "The local launcher selects idle-only job prewarming. The voice supervisor assigns the private port, local ASR relay URL and token, NODE_PATH and random per-process Bridge token. These are internal settings.",
+      "description": "The local launcher selects idle-only job prewarming. The voice supervisor assigns the private port, local ASR relay URL and token, NODE_PATH and random per-process Bridge token. LINGER_DISABLE_NATIVE_INFERENCE disables the native voice activity and end-of-turn detectors. These are internal settings.",
       "names": [
+        "LINGER_DISABLE_NATIVE_INFERENCE",
         "NODE_PATH",
         "NODE_SERVICES_INTERNAL_TOKEN",
         "NODE_SERVICES_INTERNAL_URL",

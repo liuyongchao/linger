@@ -1482,6 +1482,25 @@ describe("DictationBargeInGate", () => {
     expect(flushedMarkers[flushedMarkers.length - 1]).toBe(330);
   });
 
+  it("mutes the mic during playback instead of allowing barge-in when no detector is available", async () => {
+    let playing = false;
+    const onPause = vi.fn();
+    const onBargeIn = vi.fn();
+    const gate = new DictationBargeInGate({
+      isPlaybackActive: () => playing,
+      onPause,
+      onBargeIn,
+    });
+    const loud = new Int16Array(512).fill(10_000);
+
+    expect(await gate.processFrame(loud)).toEqual([loud]);
+    playing = true;
+    for (let i = 0; i < 16; i += 1)
+      expect(await gate.processFrame(loud)).toEqual([new Int16Array(512)]);
+    expect(onPause).not.toHaveBeenCalled();
+    expect(onBargeIn).not.toHaveBeenCalled();
+  });
+
   it("rejects quiet echo when playback starts before the user has calibrated the mic", async () => {
     let bargeInCount = 0;
     let sampleCursor = 0;

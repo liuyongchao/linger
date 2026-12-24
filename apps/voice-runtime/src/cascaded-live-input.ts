@@ -19,7 +19,8 @@ import {
 } from "./turn-controller.js";
 import {
   createDetectorResampler,
-  SileroSpeechActivityDetector,
+  openSegmentationVad,
+  RmsSpeechActivityDetector,
   type SpeechActivity,
   type SpeechActivityDetector,
 } from "./voice-activity.js";
@@ -217,7 +218,12 @@ export class CascadedInputPipeline {
       ) {
         return;
       }
-      this.#handleTurnEvents(turnEvents, meta?.vadActivities !== undefined);
+      // Energy alone may be noise or echo, so only recognized text confirms it.
+      this.#handleTurnEvents(
+        turnEvents,
+        meta?.vadActivities !== undefined ||
+          this.#vad instanceof RmsSpeechActivityDetector,
+      );
     }
   }
 
@@ -347,7 +353,7 @@ export class CascadedInputPipeline {
 
   async #ensureFallbackVad(): Promise<SpeechActivityDetector> {
     if (this.#vad) return this.#vad;
-    this.#vadOpening ??= SileroSpeechActivityDetector.openPrewarmed();
+    this.#vadOpening ??= openSegmentationVad();
     const vad = await this.#vadOpening;
     this.#vadOpening = undefined;
     if (this.#vadClosed || this.#callbacks.isClosed()) {

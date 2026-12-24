@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { log } from "@livekit/agents";
+import { loadNativeInference } from "./native-inference.js";
 import { weightedSpeechLength } from "./tts-text.js";
 import type { SpeechActivity } from "./voice-activity.js";
 
@@ -11,7 +11,6 @@ function safeLogWarn(fields: Record<string, unknown>, message: string): void {
   }
 }
 
-const requireNative = createRequire(import.meta.url);
 const SAMPLE_RATE_16K = 16_000;
 const SAMPLES_PER_MS_16K = SAMPLE_RATE_16K / 1_000;
 const LOCAL_INFERENCE_MAX_SAMPLES = 19_200; // 1.2 s @ 16 kHz (38.4 KB)
@@ -35,19 +34,14 @@ export interface EndOfTurnDetector {
 export class LocalInferenceEotDetector implements EndOfTurnDetector {
   static prewarm(): void {
     try {
-      const native = requireNative(
-        "@livekit/local-inference",
-      ) as typeof import("@livekit/local-inference");
-      native.initEot();
+      loadNativeInference("local_eot").initEot();
     } catch {
-      // Fall back gracefully if native binding is unavailable in a test env.
+      return;
     }
   }
 
   static open(): LocalInferenceEotDetector {
-    const native = requireNative(
-      "@livekit/local-inference",
-    ) as typeof import("@livekit/local-inference");
+    const native = loadNativeInference("local_eot");
     return new LocalInferenceEotDetector(native.predict);
   }
 

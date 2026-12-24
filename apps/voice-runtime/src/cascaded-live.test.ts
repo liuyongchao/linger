@@ -6706,6 +6706,50 @@ describe("CascadedLiveSession", () => {
     await session.close();
   });
 
+  it.each([false, true])(
+    "segments local speech without Silero when externalVad is %s and the worker has no VAD observations",
+    async (externalVad) => {
+      const unavailable = vi
+        .spyOn(SileroSpeechActivityDetector, "openPrewarmed")
+        .mockRejectedValue(new Error("Silero unavailable"));
+      onTestFinished(() => unavailable.mockRestore());
+      const asr = createFakeAsr();
+      const stream = await asr.provider.open(new AbortController().signal);
+      const send = vi.spyOn(stream, "sendPCM");
+      const session = await CascadedLiveSession.open({
+        asr: { open: async () => stream },
+        externalVad,
+        eotDetector: { predict: async () => 0.9 },
+        setup: {
+          instructions: "Speak briefly.",
+          tools: [],
+          history: [],
+          tenantId: "tenant_1",
+        },
+        llmStream: async function* () {
+          yield { type: "done", effort: "none" };
+        },
+        tts: {
+          synthesize: async () => ({
+            pcm: syntheticSpeechPcm(0.1),
+            sampleRate: 24_000,
+          }),
+        },
+      });
+      onTestFinished(() => session.close());
+      for (const level of [0, 10_000, 0]) {
+        await session.appendAudio(new Int16Array(768).fill(level), {
+          pcm16k: new Int16Array(512).fill(level),
+        });
+      }
+      expect(send.mock.calls.map(([, vad]) => vad?.[0])).toMatchObject([
+        { throughSample: 512, speech: false },
+        { throughSample: 1_024, speech: true },
+        { throughSample: 1_536, speech: false },
+      ]);
+    },
+  );
+
   it("accepts forwarded 16 kHz PCM and VAD observations when externalVad is true without loading a duplicate Silero VAD", async () => {
     const openSpy = vi.spyOn(SileroSpeechActivityDetector, "openPrewarmed");
     const asr = createFakeAsr();

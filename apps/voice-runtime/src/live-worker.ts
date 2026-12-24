@@ -1223,7 +1223,6 @@ export class LiveVoiceWorker {
         this.heardSince ??= Date.now();
         if (
           event.source === "shared_vad" &&
-          this.detector &&
           (this.activePlayback() ||
             this.pendingSpeech ||
             this.reply ||

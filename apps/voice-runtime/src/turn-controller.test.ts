@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getNativeInferenceSupport } from "./native-inference.js";
 import {
   AcousticTurnController,
   LocalInferenceEotDetector,
@@ -498,8 +499,13 @@ describe("AcousticTurnController", () => {
     expect(seenWindow!.at(-1)).toBe(7);
   });
 
-  it("runs real native @livekit/local-inference EOT prediction cleanly", async () => {
+  it("runs real native @livekit/local-inference EOT prediction only on supported hosts", async () => {
     LocalInferenceEotDetector.prewarm();
+    const support = getNativeInferenceSupport();
+    if (!support.supported) {
+      expect(() => LocalInferenceEotDetector.open()).toThrow(support.reason);
+      return;
+    }
     const detector = LocalInferenceEotDetector.open();
     const pcm = new Int16Array(16_000 * 2);
     // Prime the native ONNX session once before measuring a steady-state call.

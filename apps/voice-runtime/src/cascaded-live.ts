@@ -46,7 +46,7 @@ import {
 } from "./turn-controller.js";
 import { joinSpeechSegments } from "./tts-text.js";
 import {
-  SileroSpeechActivityDetector,
+  openSegmentationVad,
   type SpeechActivityDetector,
 } from "./voice-activity.js";
 
@@ -280,9 +280,7 @@ export class CascadedLiveSession implements LiveSession {
     options: CascadedLiveSessionOptions,
   ): Promise<CascadedLiveSession> {
     const ownedVadPromise =
-      options.vad || options.externalVad
-        ? undefined
-        : SileroSpeechActivityDetector.openPrewarmed();
+      options.vad || options.externalVad ? undefined : openSegmentationVad();
     let ownedVad: SpeechActivityDetector | undefined;
     try {
       const [setup, vad] = await Promise.all([

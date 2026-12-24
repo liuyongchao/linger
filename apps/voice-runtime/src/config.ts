@@ -45,6 +45,13 @@ export const sonioxRealtimeModel = "stt-rt-v6";
 // greeting vs. "Hallo") without excluding other languages.
 export const sonioxLanguageHints = ["zh", "en"];
 
+export function nativeInferenceDisabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const value = env.LINGER_DISABLE_NATIVE_INFERENCE?.trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
+
 export const loadConfig = (
   env: NodeJS.ProcessEnv = process.env,
 ): VoiceRuntimeConfig => {
