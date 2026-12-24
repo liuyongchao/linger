@@ -9,7 +9,10 @@ import type { ASREvent, ASRProvider, ASRStream } from "./asr.js";
 import { CascadedLiveSession } from "./cascaded-live.js";
 import type { CascadedLlmTurnInput } from "./cascaded-llm.js";
 import { TeamHubVoiceRuntimeError } from "./live-client.js";
-import type { SpeechActivityDetector } from "./voice-activity.js";
+import {
+  SileroSpeechActivityDetector,
+  type SpeechActivityDetector,
+} from "./voice-activity.js";
 
 const rtc = vi.hoisted(() => {
   class Track {
@@ -3008,6 +3011,172 @@ describe("LiveVoiceWorker", () => {
       await test.shutdown();
     },
   );
+
+  it("lets cloud VAD hear soft speech when Silero is unavailable", async () => {
+    vi.spyOn(SileroSpeechActivityDetector, "open").mockRejectedValue(
+      new Error("Silero unavailable"),
+    );
+    const test = await harness({
+      openDetector: SileroSpeechActivityDetector.openPrewarmed,
+    });
+    try {
+      for (let i = 0; i < 12; i++) test.track.rawFrame(pcm(768, 180));
+      await vi.waitFor(() => expect(test.session().audio).toHaveLength(12));
+      expect(test.session().audio.at(-1)?.[0]).toBe(180);
+    } finally {
+      await test.shutdown();
+    }
+  });
+
+  describe("when Cascaded Live segments speech by energy alone", () => {
+    const reply = "Your build passed and the release is ready.";
+
+    async function energyHarness(replyReady: Promise<void>) {
+      vi.spyOn(SileroSpeechActivityDetector, "open").mockRejectedValue(
+        new Error("Silero unavailable"),
+      );
+      let asrEvents!: ReadableStreamDefaultController<ASREvent>;
+      const transcripts = new ReadableStream<ASREvent>({
+        start: (controller) => {
+          asrEvents = controller;
+        },
+      });
+      let heardMs = 0;
+      const events: LiveEvent[] = [];
+      const replySignals: AbortSignal[] = [];
+      const test = await harness({
+        openDetector: SileroSpeechActivityDetector.openPrewarmed,
+        openSession: async (setup) => {
+          const session = await CascadedLiveSession.open({
+            voiceSessionId: sessionId,
+            asr: {
+              open: async () => ({
+                sendPCM: async () => undefined,
+                finalize: async () =>
+                  asrEvents.enqueue({
+                    kind: "finalization_ack",
+                    startOffsetMs: 0,
+                    endOffsetMs: heardMs,
+                  }),
+                discardPending: () => undefined,
+                finish: async () => undefined,
+                close: async () => asrEvents.close(),
+                events: () => transcripts.values(),
+              }),
+            },
+            externalVad: true,
+            eotDetector: { predict: async () => 0.95 },
+            turnControllerOptions: {
+              requireFinalForCommit: false,
+              preemptSilenceMs: 120,
+              fastCommitSilenceMs: 160,
+              shortUtteranceSilenceMs: 160,
+            },
+            setup: { ...setup, history: [] },
+            llmStream: async function* ({ signal }) {
+              replySignals.push(signal);
+              if (replySignals.length === 1) await replyReady;
+              yield {
+                type: "delta",
+                text: replySignals.length === 1 ? reply : "It is noon.",
+              };
+              yield { type: "done", effort: "none", statefulSession: false };
+            },
+            tts: {
+              synthesize: async () => ({
+                pcm: pcm(24_000, 8_000),
+                sampleRate: 24_000,
+              }),
+            },
+          });
+          const sessionEvents = session.events.bind(session);
+          vi.spyOn(session, "events").mockImplementation(async function* () {
+            for await (const event of sessionEvents()) {
+              events.push(event);
+              yield event;
+            }
+          });
+          return session;
+        },
+      });
+      test.source().queueFrames = true;
+      const hear = (level: number, count: number) => {
+        for (let index = 0; index < count; index++)
+          test.track.rawFrame(pcm(768, level));
+        heardMs += count * 32;
+      };
+      const recognize = (text: string) =>
+        asrEvents.enqueue({
+          kind: "final",
+          text,
+          startOffsetMs: heardMs - 256,
+          endOffsetMs: heardMs,
+        });
+      const onsets = () =>
+        events.filter((event) => event.type === "speech_started").length;
+      hear(1_000, 8);
+      await vi.waitFor(() => expect(onsets()).toBe(1));
+      recognize("What is the build status?");
+      hear(0, 10);
+      await vi.waitFor(() => expect(replySignals).toHaveLength(1));
+      return { ...test, events, replySignals, hear, recognize, onsets };
+    }
+
+    it.each(["playing", "thinking"])(
+      "keeps a %s reply through noise that is never recognized",
+      async (stage) => {
+        let ready!: () => void;
+        const test = await energyHarness(
+          new Promise<void>((resolve) => {
+            ready = resolve;
+          }),
+        );
+        if (stage === "playing") {
+          ready();
+          await vi.waitFor(() =>
+            expect(test.source().frames.length).toBeGreaterThan(0),
+          );
+        }
+        test.hear(1_000, 8);
+        await vi.waitFor(() => expect(test.onsets()).toBe(2));
+        test.hear(0, 20);
+        ready();
+        await vi.waitFor(() =>
+          expect(test.events).toContainEqual(
+            expect.objectContaining({
+              type: "response_finished",
+              canceled: false,
+            }),
+          ),
+        );
+        test.source().queued = 0;
+        await vi.waitFor(() =>
+          expect(test.ofType("reply_done")).toMatchObject([{ text: reply }]),
+        );
+        expect(test.ofType("reply_interrupted")).toEqual([]);
+        expect(test.replySignals).toHaveLength(1);
+        expect(test.replySignals[0]!.aborted).toBe(false);
+        await test.shutdown();
+      },
+    );
+
+    it("interrupts a playing reply once speech is recognized", async () => {
+      const test = await energyHarness(Promise.resolve());
+      await vi.waitFor(() =>
+        expect(test.source().frames.length).toBeGreaterThan(0),
+      );
+      test.hear(1_000, 8);
+      await vi.waitFor(() => expect(test.onsets()).toBe(2));
+      expect(test.ofType("reply_interrupted")).toEqual([]);
+      test.recognize("Stop, what time is it?");
+      test.hear(0, 10);
+      await vi.waitFor(() =>
+        expect(test.ofType("reply_interrupted")).toHaveLength(1),
+      );
+      await vi.waitFor(() => expect(test.replySignals).toHaveLength(2));
+      await test.shutdown();
+    });
+  });
 
   it("sends silence after a moment of local quiet and the held onset when speech resumes", async () => {
     const test = await harness();
