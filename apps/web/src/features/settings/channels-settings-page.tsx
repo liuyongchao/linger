@@ -761,7 +761,7 @@ export function ChannelsSettingsPage() {
         ) : null}
 
         {data && !data.available ? (
-          <p className="rounded-2xl bg-card px-4 py-3 text-xs text-muted-foreground shadow-outline">
+          <p className="rounded-2xl bg-app-raised px-4 py-3 text-xs text-muted-foreground">
             {t(channelsMessages.unavailable)}
           </p>
         ) : null}

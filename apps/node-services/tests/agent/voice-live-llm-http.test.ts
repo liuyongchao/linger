@@ -821,7 +821,7 @@ describe("voice-live-llm-http", () => {
   });
 
   it("renders tool signatures structurally while preserving descriptions verbatim without English stripping", () => {
-    const instructions = buildLiveToolInstructions("Base voice prompt.", [
+    const tools = [
       {
         name: "custom_action",
         description: "Run a custom action.",
@@ -841,8 +841,12 @@ describe("voice-live-llm-http", () => {
           },
         },
       },
-    ]);
-    expect(instructions).toContain("Base voice prompt.");
+    ];
+    const instructions = buildLiveToolInstructions("Base voice prompt.", tools);
+    expect(instructions.endsWith("\n\nBase voice prompt.")).toBe(true);
+    expect(buildLiveToolInstructions("Another room.", tools)).toBe(
+      instructions.replace("Base voice prompt.", "Another room."),
+    );
     expect(instructions).toContain("## Structured Turn Response");
     expect(instructions).toContain("## Available Tools");
     expect(instructions).toContain(

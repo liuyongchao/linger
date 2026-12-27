@@ -176,3 +176,20 @@ func TestComputerProgressScreenshotAllowsRoomAndTaskWithWorkRoom(t *testing.T) {
 		}
 	}
 }
+
+func TestMeetingSummaryActionsAreKnowledgeActions(t *testing.T) {
+	for _, action := range []string{"list_meetings", "regenerate_meeting_summary"} {
+		if !businessAction(action) || !knowledgeAction(action) {
+			t.Fatalf("%s must be an authorized knowledge action", action)
+		}
+		for _, agentType := range []string{"general", "anotherme"} {
+			p := &agentcredential.Principal{AgentType: agentType, UserArtifactOwnerActorID: "actor_human"}
+			if !businessCapability(Authorization{Principal: p}, action) {
+				t.Fatalf("%s meta must allow %s", agentType, action)
+			}
+			if businessCapability(Authorization{Principal: p, Target: Target{Kind: "document", ID: "doc_1"}}, action) {
+				t.Fatalf("%s document target must deny %s", agentType, action)
+			}
+		}
+	}
+}

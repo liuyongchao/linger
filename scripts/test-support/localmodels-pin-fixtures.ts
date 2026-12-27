@@ -318,16 +318,21 @@ export function buildSyntheticRelease(
     .map(([k, v]) => `${k}=${v}`)
     .join(" ");
 
+  const legacyAgentPins = opts.cliContract !== "5.0";
   const shPinBlock = [
     "# >>> release pin",
     `STACK_VERSION='${version}'`,
     `STACK_SOURCE_COMMIT='${sourceCommit}'`,
     `STACK_NPM_VERSION='${npmVersion}'`,
     `STACK_CAPABILITIES='{"library":"2.1","speech":"1.1","tts":"1.0"}'`,
-    "# shellcheck disable=SC2034",
-    `STACK_RUNTIMES='${runtimesPair}'`,
-    "# shellcheck disable=SC2034",
-    `STACK_RUNTIME_BASELINES='${baselinesPair}'`,
+    ...(legacyAgentPins
+      ? [
+          "# shellcheck disable=SC2034",
+          `STACK_RUNTIMES='${runtimesPair}'`,
+          "# shellcheck disable=SC2034",
+          `STACK_RUNTIME_BASELINES='${baselinesPair}'`,
+        ]
+      : []),
     ...stackShKitLines,
     ...(opts.injectLineInStackShPinBlock
       ? [opts.injectLineInStackShPinBlock]
@@ -423,8 +428,7 @@ export function buildSyntheticRelease(
       minLingerVersion: opts.minLingerVersion ?? "0.2.4",
     },
     rollout: { percent: 100, salt: version },
-    runtimeVersions,
-    runtimeBaselines,
+    ...(legacyAgentPins ? { runtimeVersions, runtimeBaselines } : {}),
     kits: manifestKits,
   };
   if (opts.mutateManifest) opts.mutateManifest(manifestObj);
@@ -451,8 +455,7 @@ export function buildSyntheticRelease(
     version,
     npmVersion,
     sourceCommit,
-    runtimeVersions,
-    runtimeBaselines,
+    ...(legacyAgentPins ? { runtimeVersions, runtimeBaselines } : {}),
     kits: releaseKits,
     runtimes: releaseRuntimes,
     ...(opts.omitLaunchers

@@ -2270,10 +2270,26 @@ describe("setup page installing", () => {
     const filled = Number($("installing-bar").getAttribute("aria-valuenow"));
     expect(filled).toBeGreaterThanOrEqual(Math.floor((26 / 62 / steps) * 98));
     expect(filled).toBeLessThan(Math.ceil(100 / steps));
-    // The local model downloads while the services start.
+    // Completing the engine download must leave room for the model.
     push(
       withLocal("installing", {
         source: "local",
+        step: "services",
+        progress: 0.25,
+        transfer: {
+          label: "Engine",
+          completed: 100,
+          total: 100,
+          subject: "engine",
+        },
+      }),
+    );
+    const engine = Number($("installing-bar").getAttribute("aria-valuenow"));
+    push(
+      withLocal("installing", {
+        source: "local",
+        step: "services",
+        progress: 0.25,
         transfer: {
           label: "Downloading the local model files…",
           completed: 12 * GB,
@@ -2284,8 +2300,11 @@ describe("setup page installing", () => {
       }),
     );
     expect($("installing-step").textContent).toBe(
-      "Downloading the local model",
+      "Downloading the local model · 38%",
     );
+    expect(
+      Number($("installing-bar").getAttribute("aria-valuenow")),
+    ).toBeGreaterThan(engine);
     push(
       withLocal("installing", {
         source: "local",

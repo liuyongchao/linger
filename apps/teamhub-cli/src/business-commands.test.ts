@@ -103,7 +103,10 @@ describe("business command recovery options", () => {
   );
   it.each(
     businessCommandDefinitions.filter(
-      (item) => item.command[0] === "tracking-items" && !item.readOnly,
+      (item) =>
+        (item.command[0] === "tracking-items" ||
+          item.command[0] === "meetings") &&
+        !item.readOnly,
     ),
   )(
     "does not offer an Operation ID TeamHub ignores for $command",
@@ -117,7 +120,8 @@ describe("business command recovery options", () => {
       (item) =>
         !item.readOnly &&
         !item.fileRoute &&
-        item.command[0] !== "tracking-items",
+        item.command[0] !== "tracking-items" &&
+        item.command[0] !== "meetings",
     ),
   )("retains operation identity for writing $command", async (definition) => {
     expect(definition.operationId).toBe(true);
@@ -1073,6 +1077,48 @@ describe("profile command text output", () => {
     ).toBe(
       "Tracking Item ti_1 (open, revision 1)\nKind: todo\nContent: Reply to the lab\nDue: next week",
     );
+  });
+  it("renders personal meetings list and regeneration status", () => {
+    const listText = renderBusinessResult("meetings list", {
+      items: [
+        {
+          capture_id: "capture_1",
+          date: "2026-12-23",
+          summary_status: "unavailable",
+          can_regenerate: true,
+          title: "Founder interview",
+        },
+        {
+          capture_id: "capture_2",
+          date: "2026-12-24",
+          summary_status: "ready",
+          can_regenerate: false,
+          title: "Launch review",
+        },
+      ],
+      next_cursor: "20",
+    });
+    expect(listText).toContain(
+      "capture_1  2026-12-23  unavailable  yes  Founder interview",
+    );
+    expect(listText).toContain(
+      "capture_2  2026-12-24  ready  no  Launch review",
+    );
+    expect(listText).toContain("Next cursor: 20");
+    expect(
+      renderBusinessResult("meetings regenerate", {
+        capture_id: "capture_1",
+        summary_status: "pending",
+      }),
+    ).toBe(
+      "Queued summary regeneration for meeting capture_1 (status: pending).",
+    );
+    expect(
+      renderBusinessResult("meetings regenerate", {
+        capture_id: "capture_2",
+        summary_status: "ready",
+      }),
+    ).toBe("Meeting capture_2 summary is already ready.");
   });
   it("fails loudly for a command without a text renderer", () => {
     expect(() => renderBusinessResult("unknown command", {})).toThrow(

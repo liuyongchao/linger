@@ -192,8 +192,14 @@ export function parseManifestStructure(raw) {
     compatibility,
     ...parseOptionalMetadata(raw),
     rollout: { percent: r.percent, salt: r.salt },
-    runtimeVersions: parseStringMap(raw.runtimeVersions, "runtimeVersions"),
-    runtimeBaselines: parseStringMap(raw.runtimeBaselines, "runtimeBaselines"),
+    runtimeVersions:
+      raw.runtimeVersions === undefined
+        ? {}
+        : parseStringMap(raw.runtimeVersions, "runtimeVersions"),
+    runtimeBaselines:
+      raw.runtimeBaselines === undefined
+        ? {}
+        : parseStringMap(raw.runtimeBaselines, "runtimeBaselines"),
     kits,
   };
 }

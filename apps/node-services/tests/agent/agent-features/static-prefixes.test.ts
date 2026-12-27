@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import {
+  cascadedInstructions,
+  liveCallTools,
+} from "@linger/service-kit/live-voice-prompt";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,6 +12,7 @@ import {
 } from "../../../src/agent/agent-features/builtin.js";
 import type { BuiltinFeatureHost } from "../../../src/agent/agent-features/host-ports.js";
 import { createUserMemoryTracker } from "../../../src/agent/agent-features/user-memory/index.js";
+import { buildLiveToolInstructions } from "../../../src/agent/executor/http/voice-live-llm-http.js";
 import type { AgentLogger } from "../../../src/agent/observability/agent-log.js";
 import {
   COMPACT_INSTRUCTIONS_MAX_CONTEXT_WINDOW,
@@ -520,4 +525,45 @@ describe("renderStaticPrefixBundle", () => {
       }
     },
   );
+});
+
+describe("live voice prefix", () => {
+  const options = { connectedApps: true, permissionReview: false };
+  const anchor = "## Call Context";
+  const tools = [
+    {
+      name: "start_task",
+      description: "Start work.",
+      parameters: { type: "object", properties: {} },
+    },
+  ];
+
+  it("starts with exactly what a browser call sends before its call context", () => {
+    const { voice } = renderStaticPrefixBundle({
+      ...options,
+      voicePrefix: {
+        instructions: `Rules.\n\n${anchor}\n- Room: ""`,
+        anchor,
+        tools,
+      },
+    });
+    // Voice Runtime sends these tools and instructions; Agent Service then
+    // formats them for the model.
+    const callTools = liveCallTools(tools, "web", "cascaded");
+    const call = buildLiveToolInstructions(
+      cascadedInstructions(
+        `Rules.\n\n${anchor}\n- Room: "Planning"`,
+        callTools,
+      ),
+      callTools,
+    );
+    const shared = voice!.instructions.split(anchor)[0]!;
+    expect(shared).toContain("page_action");
+    expect(call.startsWith(shared + anchor)).toBe(true);
+    expect(voice).toMatchObject({ anchor, effort: "none" });
+  });
+
+  it("is absent while TeamHub sends none", () => {
+    expect(renderStaticPrefixBundle(options)).not.toHaveProperty("voice");
+  });
 });

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,16 @@ type ccdtRuntime struct {
 	// client is injected by package-local tests in place of a process.
 	client *ccdtACPClient
 }
+
+// ccdtUnloaded holds the conversations whose saved session did not load and
+// whose next new session has to say that the earlier context is gone.
+var ccdtUnloaded sync.Map
+
+type ccdtConversation struct{ agentID, contextKey string }
+
+const ccdtLostContextNote = "<system-notice>\nThe previous session did not load in time, so this is a new session. " +
+	"Only the messages included with this request carry over from earlier. " +
+	"Begin your reply by telling the user this, in their language.\n</system-notice>"
 
 // ccdtLaunch resolves the bundled ccdt and the environment it runs in.
 func ccdtLaunch(env map[string]string) (Invocation, error) {
@@ -88,9 +99,13 @@ func (r *ccdtRuntime) Start(ctx context.Context, prompt string, spec RunSpec) (*
 		}
 		return reviewer.Review(ctx, toolReview("ccdt", tool, isCommand, input, spec.Dir)).Decision == permission.Allow
 	}
+	conversation := ccdtConversation{agentID: r.profile.AgentID, contextKey: r.profile.ContextKey}
 	checkpoint, err := client.open(ctx, spec.Dir, saved, servers)
 	if err != nil {
 		stop()
+		if errors.Is(err, ErrSessionNotFound) {
+			ccdtUnloaded.Store(conversation, true)
+		}
 		return nil, err
 	}
 	if err := client.choose(ctx, spec.Model, spec.Effort); err != nil {
@@ -117,6 +132,11 @@ func (r *ccdtRuntime) Start(ctx context.Context, prompt string, spec RunSpec) (*
 		}
 		if note != "" {
 			prompt = note + "\n\n" + prompt
+		}
+	}
+	if saved == nil {
+		if _, lost := ccdtUnloaded.LoadAndDelete(conversation); lost {
+			prompt = ccdtLostContextNote + "\n\n" + prompt
 		}
 	}
 	events := make(chan Event, 16)

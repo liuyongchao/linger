@@ -87,7 +87,7 @@ export function MeetingAudioPlayer({
       ) : null}
       <button
         aria-label={t(playing ? m.pauseRecording : m.playRecording)}
-        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-app-ink text-app-surface transition-[transform,opacity] duration-150 active:scale-95 disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-focus focus-visible:ring-offset-2"
+        className="flex size-9 shrink-0 items-center justify-center rounded-full bg-app-button text-app-ink transition-[transform,opacity] duration-150 active:scale-95 disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-focus focus-visible:ring-offset-2"
         disabled={!ready}
         onClick={toggle}
         type="button"

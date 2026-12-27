@@ -22,21 +22,16 @@ import {
   withInstanceLock,
   type Instance,
 } from "./instance.js";
+import { resolveDaemonExecutable } from "./daemon-executable.js";
 import { runProcess, type ProcessOptions } from "./process.js";
 import {
   validatePublishedServiceSource,
   type PublishedServiceSource,
 } from "./published-source.js";
 import { excerptLine, redact } from "./redaction.js";
-import type { InstallerEvent, ProgressSubject } from "./events.js";
+import type { InstallerEvent } from "./events.js";
 import { renameRetrying } from "./fs-retry.js";
 import { preserveKitBytecode } from "./kit-bytecode.js";
-import {
-  ensureStableBundledPi,
-  resolveBundledPi,
-  withBundledPiPath,
-  type BundledPi,
-} from "./bundled-pi.js";
 import { runBounded, sha256File } from "./verified-stamps.js";
 import { retireLegacyFoundationsController } from "./model-gateway.js";
 import {
@@ -44,7 +39,11 @@ import {
   type WindowsProcess,
 } from "./native-process-identity.js";
 import {
+  compareKitVersion,
+  ENV_LOCALMODELS_UPDATE_CHANNEL,
+  localmodelsToolsRoot,
   resolveEffectiveToolSource,
+  type ResolveEffectiveToolSourceOptions,
   verifySharedRuntimeContainer,
 } from "./localmodels-active.js";
 const TOOL_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
@@ -63,9 +62,6 @@ export type LocalmodelsToolSource = PublishedServiceSource & {
   sourceCommit: string;
   manifestSha256: string;
   pythonRuntime?: LocalmodelsPythonRuntimeSource;
-  runtimeBaselines?: Partial<
-    Record<"codex" | "claude" | "pi" | "antigravity", string>
-  >;
 };
 interface ToolManifestPythonRuntime {
   package: string;
@@ -96,10 +92,6 @@ interface RuntimeManifest {
 }
 type Options = ProcessOptions & {
   onEvent?: (event: InstallerEvent) => void;
-  bundledPi?: BundledPi | null;
-  // Names what a `harness apply` download installs (codex, claude or pi),
-  // carried on its byte progress.
-  progressName?: string;
   // Passed only to legacy `stack down` during upgrade stops so a pre-direct-Pi
   // kit locates its per-home Bifrost directory.
   legacyBifrostDir?: string;
@@ -168,33 +160,12 @@ export function validateToolSource(value: unknown): LocalmodelsToolSource {
     extra.pythonRuntime !== undefined
       ? validatePythonRuntimeSource(extra.pythonRuntime)
       : undefined;
-  const rawBaselines = extra.runtimeBaselines;
-  let runtimeBaselines:
-    | Partial<Record<"codex" | "claude" | "pi" | "antigravity", string>>
-    | undefined;
-  if (
-    rawBaselines &&
-    typeof rawBaselines === "object" &&
-    !Array.isArray(rawBaselines)
-  ) {
-    const parsed: Partial<
-      Record<"codex" | "claude" | "pi" | "antigravity", string>
-    > = {};
-    for (const key of ["codex", "claude", "pi", "antigravity"] as const) {
-      const candidate = (rawBaselines as Record<string, unknown>)[key];
-      if (typeof candidate === "string" && candidate.trim()) {
-        parsed[key] = candidate.trim();
-      }
-    }
-    if (Object.keys(parsed).length > 0) runtimeBaselines = parsed;
-  }
   return {
     ...source,
     ...(version ? { version } : {}),
     sourceCommit: extra.sourceCommit,
     manifestSha256: extra.manifestSha256,
     ...(pythonRuntime ? { pythonRuntime } : {}),
-    ...(runtimeBaselines ? { runtimeBaselines } : {}),
   };
 }
 function safeRelative(name: string): boolean {
@@ -810,6 +781,105 @@ async function verifyBundledArchive(
   return true;
 }
 
+// First complete Kit after 0.2.9, the last release without the HTTP runtime. Keep in sync with the Daemon.
+export const MINIMUM_INFERENCE_KIT_VERSION = "0.2.10rc1";
+
+export function supportsInferenceKit(version: string | undefined): boolean {
+  if (!version) return false;
+  try {
+    return compareKitVersion(version, MINIMUM_INFERENCE_KIT_VERSION) >= 0;
+  } catch {
+    return false;
+  }
+}
+
+// Check the installed package itself, including offline paths from a prior Desktop.
+// The Daemon validates the complete policy before starting services.
+export async function hasNativeInferenceKit(
+  moduleDir: string,
+): Promise<boolean> {
+  const root = path.join(moduleDir, "localmodels");
+  const init = path.join(root, "__init__.py");
+  try {
+    const [metadata, adapter, updates] = await Promise.all([
+      lstat(init),
+      lstat(path.join(root, "inference.py")),
+      lstat(path.join(root, "engine-update-policy.json")),
+    ]);
+    if (
+      !metadata.isFile() ||
+      metadata.size > 65536 ||
+      !adapter.isFile() ||
+      !adapter.size ||
+      !updates.isFile() ||
+      !updates.size
+    )
+      return false;
+    const version = /^__version__\s*=\s*["']([^"']+)["']/m.exec(
+      await readFile(init, "utf8"),
+    )?.[1];
+    return supportsInferenceKit(version);
+  } catch {
+    return false;
+  }
+}
+
+// A Desktop whose bundled pin predates the floor can bootstrap from the same
+// signed feed as a standalone Computer. Never infer a release URL or a digest.
+export async function resolveInferenceToolSource(
+  home: string,
+  baseline: LocalmodelsToolSource,
+  signal: AbortSignal,
+  options: ResolveEffectiveToolSourceOptions = {},
+  daemonExecutable?: string,
+) {
+  const current = await resolveEffectiveToolSource(home, baseline, options);
+  if (supportsInferenceKit(current.source?.version)) return current;
+  const daemon = resolveDaemonExecutable(process.env, daemonExecutable);
+  const required = `LocalModels Kit ${MINIMUM_INFERENCE_KIT_VERSION} or later is required.`;
+  if (!daemon) throw new Error(required);
+  const state = localmodelsStateDirectory(home);
+  const base = localmodelsBaseDirectory(home);
+  const toolsRoot = localmodelsToolsRoot(home);
+  signal.throwIfAborted();
+  for (const directory of [state, base, toolsRoot])
+    await privateDirectory(directory);
+  const result = await runProcess(
+    daemon,
+    [
+      "localmodels",
+      "update",
+      "--offline",
+      "--apply",
+      "--json",
+      "--tools-root",
+      toolsRoot,
+      "--state-dir",
+      state,
+      "--base-dir",
+      base,
+    ],
+    {
+      signal,
+      timeoutMs: 15 * 60_000,
+      env: {
+        ...process.env,
+        ...(options.lingerVersion
+          ? { LINGER_APP_VERSION: options.lingerVersion }
+          : {}),
+        ...(options.updateChannel
+          ? { [ENV_LOCALMODELS_UPDATE_CHANNEL]: options.updateChannel }
+          : {}),
+      },
+    },
+  );
+  signal.throwIfAborted();
+  if (result.code !== 0) throw new Error(required);
+  const updated = await resolveEffectiveToolSource(home, baseline, options);
+  if (!supportsInferenceKit(updated.source?.version)) throw new Error(required);
+  return updated;
+}
+
 export interface ToolPrepareDependencies {
   source?: LocalmodelsToolSource;
   origin?: "active" | "bundled";
@@ -1205,16 +1275,14 @@ async function prepareLocalmodelsTool(
         dependencies,
       ),
       bundledLabel: "Bundled localmodels kit archive",
-      bundledStageMessage:
-        "Using verified bundled model and Harness installation tool…",
+      bundledStageMessage: "Using verified bundled model installation tool…",
       bundledLogMessage:
         "Using verified bundled localmodels kit archive; skipping network download.\n",
-      preparingMessage: "Preparing the model and Harness installation tool…",
-      repairingMessage: "Repairing the model and Harness installation tool…",
-      downloadingMessage:
-        "Downloading the model and Harness installation tool…",
+      preparingMessage: "Preparing the model installation tool…",
+      repairingMessage: "Repairing the model installation tool…",
+      downloadingMessage: "Downloading the model installation tool…",
       waitingStageMessage:
-        "Waiting for the model and Harness installation tool download already in progress…",
+        "Waiting for the model installation tool download already in progress…",
       waitingLogMessage:
         "Waiting for another process preparing the localmodels kit…\n",
       preparedBundledPrefix: "localmodels kit prepared from bundled archive",
@@ -1333,10 +1401,6 @@ export async function ensureLocalmodelsTool(
   }
 }
 const MAX_OWNED_MANIFEST_BYTES = 1024 * 1024;
-
-interface RunCommandControl {
-  resolveBundledPi?: typeof resolveBundledPi;
-}
 
 const STRIPPED_LOCALMODELS_ENVIRONMENT = new Set([
   "PYTHONHOME",
@@ -1610,18 +1674,12 @@ function stripInheritedEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   return cleaned;
 }
-function formatDownloadedBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${bytes} B`;
-}
 export async function runLocalmodels(
   home: string,
   args: string[],
   options: Options = {},
   dependencies: {
     run?: typeof runProcess;
-    resolveBundledPi?: typeof resolveBundledPi;
   } = {},
 ) {
   return runLocalmodelsCommand(
@@ -1630,39 +1688,8 @@ export async function runLocalmodels(
     options,
     () => ensureLocalmodelsTool(home, options),
     dependencies.run,
-    {
-      resolveBundledPi: dependencies.resolveBundledPi,
-    },
   );
 }
-// Hosts come from the kit's mirror list; anything else is not shown.
-function displayHost(value: unknown): string | undefined {
-  return typeof value === "string" &&
-    value.length <= 253 &&
-    /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(value)
-    ? value
-    : undefined;
-}
-function downloadStageMessage(
-  value: Record<string, unknown>,
-  label: string,
-  harnessApply: boolean,
-): string | undefined {
-  if (value.state === "connecting") {
-    const host = displayHost(value.host);
-    return host ? `${label}: connecting to ${host}…` : `${label}: connecting…`;
-  }
-  if (value.state === "switching") {
-    const host = displayHost(value.to);
-    return host ? `${label}: switching to ${host}…` : `${label}: switching…`;
-  }
-  if (value.state === "retrying")
-    return harnessApply
-      ? "Retrying the Harness download…"
-      : `${label}: retrying…`;
-  return undefined;
-}
-
 // LOCALMODELS_TOOLS_DIR for one call. A legacy home keeps its shared tools
 // directory recorded before per-home isolation.
 async function localmodelsIsolation(home: string): Promise<NodeJS.ProcessEnv> {
@@ -1718,162 +1745,14 @@ async function runLocalmodelsCommand(
   options: Options,
   loadTool: () => Promise<ToolLocation | undefined>,
   run: typeof runProcess = runProcess,
-  control: RunCommandControl = {},
 ) {
   const startedAt = Date.now();
   const tool = await loadTool();
   if (!tool) throw new Error("The installed localmodels tool kit is missing.");
   const checkedAt = Date.now();
   const env = await localmodelsEnvironment(home, tool, options);
-  const isSetupInspect = args[0] === "setup" && args[1] === "inspect";
-  const resolvedBundledPi =
-    options.bundledPi !== undefined
-      ? (options.bundledPi ?? undefined)
-      : isSetupInspect
-        ? undefined
-        : await (control.resolveBundledPi ?? resolveBundledPi)();
-  const bundledPi = resolvedBundledPi
-    ? await ensureStableBundledPi(home, resolvedBundledPi)
-    : undefined;
-  const effectiveEnv = bundledPi
-    ? await withBundledPiPath(env, { home, bundledPi })
-    : env;
-  const harnessApply = args[0] === "harness" && args[1] === "apply";
-  const label = "Downloading the selected Harness";
-  const subject: ProgressSubject = "harness";
-  const named = options.progressName ? { name: options.progressName } : {};
-  type LocalmodelsPhase = "download" | "extract" | "verify" | "install";
-  const phaseMs: Partial<Record<LocalmodelsPhase, number>> = {};
-  let activePhase: LocalmodelsPhase | undefined;
-  let phaseStartedAt: number | undefined;
-  let downloadRetries = 0;
-  let downloadSwitches = 0;
-  const closePhase = (at: number) => {
-    if (!activePhase || phaseStartedAt === undefined) return;
-    phaseMs[activePhase] =
-      (phaseMs[activePhase] ?? 0) + Math.max(0, at - phaseStartedAt);
-    activePhase = undefined;
-    phaseStartedAt = undefined;
-  };
-  const enterPhase = (phase: LocalmodelsPhase, at: number) => {
-    if (activePhase === phase) return;
-    closePhase(at);
-    activePhase = phase;
-    phaseStartedAt = at;
-    phaseMs[phase] ??= 0;
-  };
-  let pending = "";
-  const onOutput = (chunk: string) => {
-    options.onOutput?.(chunk);
-    pending += chunk;
-    if (pending.length > 65536) pending = pending.slice(-65536);
-    const lines = pending.split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) {
-      let value: Record<string, unknown>;
-      try {
-        value = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      if (value?.kind === "stage" && value.stage === "download") {
-        const now = Date.now();
-        if (value.state === "retrying") downloadRetries += 1;
-        else if (value.state === "switching") downloadSwitches += 1;
-        enterPhase("download", now);
-        const message = downloadStageMessage(value, label, harnessApply);
-        if (message)
-          options.onEvent?.({
-            kind: "stage",
-            stage: "runtime",
-            state: "running",
-            message,
-          });
-        continue;
-      }
-      if (harnessApply && value?.kind === "stage") {
-        const now = Date.now();
-        const key = `${String(value.stage)}:${String(value.state)}`;
-        if (key === "extract:running") enterPhase("extract", now);
-        else if (key === "verify:running") enterPhase("verify", now);
-        else if (key === "install:running") enterPhase("install", now);
-        else if (key === "install:succeeded" || key === "reuse:succeeded")
-          closePhase(now);
-        const messages: Record<string, string> = {
-          "extract:running":
-            "Extracting Harness files and applying private permissions…",
-          "verify:running": "Verifying the installed Harness executable…",
-          "install:running": "Installing the selected Harness…",
-          "install:succeeded":
-            "Harness files installed; checking runtime status…",
-          "reuse:succeeded":
-            "Reusing the existing Harness; checking runtime status…",
-        };
-        const message = messages[key];
-        if (message)
-          options.onEvent?.({
-            kind: "stage",
-            stage: "runtime",
-            state: "running",
-            message,
-          });
-        continue;
-      }
-      if (
-        !value ||
-        value.kind !== "progress" ||
-        value.unit !== "bytes" ||
-        typeof value.completed !== "number" ||
-        !Number.isSafeInteger(value.completed) ||
-        value.completed < 0
-      )
-        continue;
-      const hasTotal = value.total !== null && value.total !== undefined;
-      if (
-        hasTotal &&
-        (typeof value.total !== "number" ||
-          !Number.isSafeInteger(value.total) ||
-          value.total <= 0 ||
-          value.completed > value.total)
-      )
-        continue;
-      const now = Date.now();
-      enterPhase("download", now);
-      options.onEvent?.({
-        kind: "stage",
-        stage: "runtime",
-        state: "running",
-        message: hasTotal
-          ? `${label}…`
-          : `${label} (${formatDownloadedBytes(value.completed)})…`,
-        progress: hasTotal
-          ? {
-              completed: value.completed,
-              total: value.total as number,
-              unit: "bytes",
-              subject,
-              ...named,
-            }
-          : { completed: value.completed, unit: "bytes", subject, ...named },
-      });
-    }
-  };
   const commandLabel = `localmodels ${args.slice(0, 2).join(" ")}`.trim();
   const seconds = (ms: number) => (ms / 1000).toFixed(1);
-  const phaseSummary = (): string[] => {
-    const parts: string[] = [];
-    if (phaseMs.download !== undefined)
-      parts.push(`download ${seconds(phaseMs.download)}s`);
-    if (downloadRetries > 0) parts.push(`retries ${downloadRetries}`);
-    if (downloadSwitches > 0) parts.push(`switches ${downloadSwitches}`);
-    if (phaseMs.extract !== undefined)
-      parts.push(`extract ${seconds(phaseMs.extract)}s`);
-    if (phaseMs.verify !== undefined)
-      parts.push(`verify ${seconds(phaseMs.verify)}s`);
-    if (phaseMs.install !== undefined)
-      parts.push(`install ${seconds(phaseMs.install)}s`);
-    return parts;
-  };
   let result: Awaited<ReturnType<typeof runProcess>>;
   try {
     result = await run(
@@ -1882,22 +1761,12 @@ async function runLocalmodelsCommand(
       {
         ...options,
         cwd: tool.moduleDir,
-        env: effectiveEnv,
-        onOutput,
+        env,
       },
     );
   } catch (error) {
     const endedAt = Date.now();
-    closePhase(endedAt);
     if (!options.signal?.aborted) {
-      const parts = phaseSummary();
-      if (parts.length > 0) {
-        options.onEvent?.({
-          kind: "log",
-          stage: "runtime",
-          message: `${commandLabel} phases: ${parts.join(", ")}.\n`,
-        });
-      }
       const detail = excerptLine(
         redact(error instanceof Error ? error.message : String(error)),
       );
@@ -1910,15 +1779,6 @@ async function runLocalmodelsCommand(
     throw error;
   }
   const endedAt = Date.now();
-  closePhase(endedAt);
-  const parts = phaseSummary();
-  if (parts.length > 0) {
-    options.onEvent?.({
-      kind: "log",
-      stage: "runtime",
-      message: `${commandLabel} phases: ${parts.join(", ")}.\n`,
-    });
-  }
   options.onEvent?.({
     kind: "log",
     message: `${commandLabel}: tool checked in ${seconds(checkedAt - startedAt)}s, ran in ${seconds(endedAt - checkedAt)}s.\n`,
@@ -2104,6 +1964,7 @@ export async function stopLocalmodels(
   dependencies: {
     run?: typeof runLocalmodels;
     runProcess?: typeof runProcess;
+    verifiedTool?: ToolLocation;
     installed?: (home: string) => Promise<boolean>;
     hasState?: (home: string) => boolean;
     listWindowsProcesses?: () => Promise<WindowsProcess[]>;
@@ -2112,9 +1973,14 @@ export async function stopLocalmodels(
     cancelWaitMs?: number;
   } = {},
 ): Promise<void> {
+  let tool = dependencies.verifiedTool;
   let installed: boolean;
   try {
-    installed = await (dependencies.installed ?? hasPinnedTool)(home);
+    if (dependencies.installed) installed = await dependencies.installed(home);
+    else {
+      tool ??= await installedPinnedTool(home);
+      installed = tool !== undefined;
+    }
   } catch (error) {
     throw Object.assign(
       new Error(error instanceof Error ? error.message : String(error), {
@@ -2149,6 +2015,42 @@ export async function stopLocalmodels(
     );
     return;
   }
+  const deadlineAt =
+    options.deadlineAt ?? Date.now() + DEFAULT_STOP_DEADLINE_MS;
+  const base = localmodelsBaseDirectory(home);
+  const stateDir = localmodelsStateDirectory(home);
+  if (
+    tool &&
+    existsSync(path.join(tool.moduleDir, "localmodels", "model_lifecycle.py"))
+  ) {
+    const schema = "localmodels.model-lifecycle/v1";
+    const reply = await (dependencies.runProcess ?? runProcess)(
+      tool.python,
+      ["-P", "-s", "-S", "-m", "localmodels.model_lifecycle"],
+      {
+        env: await localmodelsEnvironment(home, tool, options),
+        signal: options.signal,
+        timeoutMs: Math.max(1, deadlineAt - Date.now()),
+        input: JSON.stringify({
+          schema,
+          action: "stop",
+          base_dir: base,
+          foundations_root: modelServicesRoot(home),
+          keep_controller: options.keepController,
+        }),
+      },
+    );
+    const doc = reply.code === 0 ? JSON.parse(reply.stdout) : undefined;
+    if (doc?.schema !== schema || doc.result?.ok !== true)
+      throw new Error("LocalModels Kit shutdown failed.");
+    await retireLegacyBifrostProcess(
+      home,
+      legacyBifrost,
+      options,
+      dependencies,
+    );
+    return;
+  }
   const run =
     dependencies.run ??
     ((home, args, options = {}) =>
@@ -2159,10 +2061,6 @@ export async function stopLocalmodels(
         () => installedPinnedTool(home),
         dependencies.runProcess,
       ));
-  const deadlineAt =
-    options.deadlineAt ?? Date.now() + DEFAULT_STOP_DEADLINE_MS;
-  const base = localmodelsBaseDirectory(home);
-  const stateDir = localmodelsStateDirectory(home);
   // If an earlier stack-managed or Bifrost release left run records or gateway
   // state behind, reserve budget for a best-effort `stack down` at the end.
   const legacyRunEntries = await Promise.all(
@@ -2588,9 +2486,6 @@ function stopFailure(result: { code: number; stdout: string }): string {
     // No report: the exit status is all there is.
   }
   return `exit ${result.code}`;
-}
-async function hasPinnedTool(home: string): Promise<boolean> {
-  return (await installedPinnedTool(home)) !== undefined;
 }
 async function verifyInstalledWithRepairLock<T>(
   directory: string,

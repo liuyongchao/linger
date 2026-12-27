@@ -308,18 +308,49 @@ func (l *Library) StopAll(ctx context.Context, opts StopOptions) (StopResult, er
 
 	l.cancelAllProbes()
 	l.cancelAllPrefixWarmups()
+	var owner *KitClient
+	select {
+	case l.kitGate <- struct{}{}:
+		if child := l.kitProcess; child != nil && child.client != nil && child.client.management != "" && child.generation == l.toolHandle.Generation() {
+			// Detach while fenced. Stop sidecars and models through the live
+			// server before closing its parent pipe.
+			l.kitProcess = nil
+			defer child.stop()
+			select {
+			case <-child.done:
+			default:
+				owner = child.client
+			}
+		} else {
+			l.stopKitProcess()
+		}
+		<-l.kitGate
+	case <-lockCtx.Done():
+		return StopResult{}, lockCtx.Err()
+	}
 
 	tempDir := opts.TempDir
 	if tempDir == "" {
 		tempDir = l.jobDirectory
 	}
-	return stopAll(lockCtx, tool, l.environment, tempDir, l, opts)
+	return stopAll(lockCtx, tool, l.environment, tempDir, l, owner, opts)
 }
 
 // StopAllOffline runs the unified localmodels stop sequence outside a resident
 // Daemon (for pre-enrollment Desktop quit or standalone CLI teardown).
 func StopAllOffline(ctx context.Context, tool *Tool, environment map[string]string, opts StopOptions) (StopResult, error) {
-	return stopAll(ctx, tool, environment, opts.TempDir, nil, opts)
+	return stopAll(ctx, tool, environment, opts.TempDir, nil, nil, opts)
+}
+
+// A source switch can leave a separate managed workload running in this
+// home. Independent connections live in the remote map, never piInstances.
+func (l *Library) hasManagedWorkload() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.piInstances) > 0 || len(l.jobs) > 0 || l.activeKitCalls > 0
 }
 
 func stopAll(
@@ -328,6 +359,7 @@ func stopAll(
 	environment map[string]string,
 	tempDir string,
 	lib *Library,
+	owner *KitClient,
 	opts StopOptions,
 ) (StopResult, error) {
 	timeout := opts.Timeout
@@ -355,6 +387,10 @@ func stopAll(
 		foundationsRoot = FoundationsRoot(stateDir)
 	}
 
+	if source := ReadOverlay(stateDir); source.usesIndependentKit() && !lib.hasManagedWorkload() &&
+		(source.RemoteAudio || !hasLocalAudioWorkload(stateDir)) {
+		return StopResult{OK: true}, nil
+	}
 	untouchedHome := stateDir != "" && !dirExists(filepath.Dir(filepath.Clean(stateDir)))
 	stopSidecarInFlightLoads(stopCtx, opts.Speech, opts.Tts)
 	if tool == nil || !tool.installed() || untouchedHome {
@@ -383,6 +419,23 @@ func stopAll(
 		tempDir = os.TempDir()
 	}
 
+	if tool.ownsLifecycle() {
+		req := lifecycleRequest{Action: "stop", FoundationsRoot: foundationsRoot, KeepController: opts.KeepController}
+		var reply struct {
+			StopResult
+			Timings *struct{ Library, Sidecars int64 } `json:"timings_ms"`
+		}
+		if err := tool.runLifecycle(stopCtx, owner, environment, tempDir, req, &reply); err != nil {
+			return StopResult{}, err
+		}
+		if reply.Timings != nil {
+			slog.Info("local_models.kit_stop", "library_ms", reply.Timings.Library, "sidecars_ms", reply.Timings.Sidecars)
+		}
+		resetInMemoryAfterStop(lib, opts.Speech, opts.Tts, stateDir)
+		return reply.StopResult, nil
+	}
+
+	// Compatibility for installed Kits predating managed lifecycle support.
 	// Step 1: Capture active/resumable LLM models from disk records, job files,
 	// and live snapshot before unloading so a quit or mid-stop crash preserves
 	// what to restore on next launch.
@@ -473,13 +526,7 @@ func collectPreStopResumableModels(stateDir string, lib *Library) (resumable []s
 		resumable = append(resumable, id)
 	}
 	if stateDir != "" {
-		scan := readDiskModelRecords(stateDir)
-		records := scan.records
-		if scan.fromRuntimeIndex {
-			fallback := scanLibraryModelFiles(stateDir)
-			records = mergeDiskRecords(records, fallback.records)
-		}
-		for _, rec := range records {
+		for _, rec := range readLifecycleModelRecords(stateDir).records {
 			hasAny = true
 			if rec.State == "loaded" || rec.State == "starting" || rec.State == "loading" {
 				add(rec.ID)
@@ -1445,8 +1492,8 @@ func (l *Library) resetStateAfterStop(stateDir string) {
 	l.specs = nil
 	l.healthURLs = make(map[string]cachedHealthEndpoint)
 	clear(l.piInstances)
-	l.diskEngines = make(map[string]string)
-	l.thinkingControls = make(map[string]string)
+	l.syncKitProcessLocked()
+	l.diskEngines = make(map[string]piServingHints)
 	l.lastRefreshAt = time.Time{}
 	if l.progressTimer != nil {
 		l.progressTimer.Stop()
@@ -1462,7 +1509,6 @@ func (l *Library) resetStateAfterStop(stateDir string) {
 				row.State = "idle"
 				row.Download = nil
 				row.Endpoint = nil
-				row.ConcurrencyProbing = nil
 			}
 		}
 		if l.current.Available {

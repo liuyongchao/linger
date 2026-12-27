@@ -313,13 +313,14 @@ func TestLocalSpeechViewRedactsHostStoragePathsForNonOwners(t *testing.T) {
 				LastSeenAt:  tc.lastSeenAt,
 				Owner:       agentruntimestate.LocalComputerOwner{TenantID: "tenant_1", OwnerActorID: "actor_owner"},
 				Host:        json.RawMessage(hostJSON),
+				Snapshot:    json.RawMessage(`{"remote":true}`),
 			}
 
 			ownerView, err := localSpeechView(record, "actor_owner", now)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !ownerView.ViewerIsOwner || ownerView.Computer.Status != tc.wantStatus ||
+			if ownerView.Remote == nil || !*ownerView.Remote || !ownerView.ViewerIsOwner || ownerView.Computer.Status != tc.wantStatus ||
 				ownerView.Computer.Host == nil || ownerView.Computer.Host.ModelsDir == nil ||
 				*ownerView.Computer.Host.ModelsDir != modelsDir ||
 				ownerView.Computer.Host.ModelsDirExists == nil || !*ownerView.Computer.Host.ModelsDirExists {

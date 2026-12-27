@@ -495,13 +495,34 @@ func TestInstructionsScopeCallbacksToCurrentCallAndSearchMessagesAllowsRecentRea
 	}
 }
 
+func TestCascadedInstructionsKeepCallDataAfterSharedRules(t *testing.T) {
+	const boundary = CallContextHeading + "\n"
+	first, data, ok := strings.Cut(CascadedInstructions("Aster", "Planning", UserMemory{}), boundary)
+	if !ok || !strings.Contains(first, "## Guardrails & Escalation") || !strings.Contains(first, "## Tool Routing & Confirmation") {
+		t.Fatal("shared rules must precede the call context")
+	}
+	if !strings.Contains(data, `"Aster"`) || !strings.Contains(data, `"Planning"`) || strings.Contains(data, "## About the User") {
+		t.Fatalf("unexpected call context without memory: %q", data)
+	}
+	memory := UserMemory{Name: "Sam", Markdown: "Prefers mornings.", OwnAddresses: []string{"sam@example.com"}}
+	second, data, ok := strings.Cut(CascadedInstructions("Robin", "Shipping", memory), boundary)
+	if !ok || first != second {
+		t.Fatal("renaming the assistant, switching rooms or updating memory changed the shared prefix")
+	}
+	for _, want := range []string{`"Robin"`, `"Shipping"`, "Name: Sam", memory.Markdown, "sam@example.com", "not part of any request"} {
+		if !strings.Contains(data, want) {
+			t.Fatalf("call context missing %q", want)
+		}
+	}
+}
+
 func TestCascadedInstructionsPreferDirectLookupsOverStartTask(t *testing.T) {
 	text := CascadedInstructions("Linger", "Private", UserMemory{Name: "Bo"})
 	for _, want := range []string{
 		"Cascaded Speech Pipeline Constraints",
 		"calm, steady, and understated",
 		"Avoid exclamation marks",
-		"personal lookups (memory, Wiki, reminders, follow-ups, meetings, notes, mail, calendar, Slack, documents) directly using the matching read tools",
+		"personal lookups directly with the matching read tools",
 		"reserve start_task for long external web research",
 		"## Tool Routing & Confirmation",
 		"recall_memory",

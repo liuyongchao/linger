@@ -454,7 +454,7 @@ export function UpdateDriverDialog({
                   className={cn(
                     "inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     distro === id
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-transparent bg-(--app-choice-selected) text-foreground"
                       : "border-border bg-card text-secondary-foreground hover:bg-accent",
                   )}
                   key={id}

@@ -298,11 +298,25 @@ export async function stopDesktopInstallation(
   }
 }
 
-function defaultWindowsAppDir(): string | undefined {
-  if (process.platform !== "win32") return undefined;
-  return path.basename(process.execPath).toLowerCase() === "linger.exe"
-    ? path.dirname(process.execPath)
-    : undefined;
+const BUNDLED_INSTALLER_SUFFIX = "/resources/app/dist/installer/installer.js";
+
+export function defaultWindowsAppDir(
+  execPath = process.execPath,
+  scriptPath = process.argv[1],
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  if (path.win32.basename(execPath).toLowerCase() === "linger.exe") {
+    return path.win32.dirname(execPath);
+  }
+  if (!scriptPath) return undefined;
+  const normalized = scriptPath.replaceAll("\\", "/").toLowerCase();
+  if (!normalized.endsWith(BUNDLED_INSTALLER_SUFFIX)) return undefined;
+  const derived = scriptPath.slice(
+    0,
+    scriptPath.length - BUNDLED_INSTALLER_SUFFIX.length,
+  );
+  return derived || undefined;
 }
 
 function matchesWindowsExecutable(command: string, target: string): boolean {

@@ -108,6 +108,12 @@ export interface ResolveColdStartDaemonLaunchOptions {
    * falls back to the newer Shell-bundled daemon.
    */
   readonly shellVersion?: string;
+  /**
+   * Whether the desktop app is operating in local server mode. When explicitly
+   * `false` (remote server / Thin Client mode), cold start ignores any stale
+   * local `<home>/state/current.json` and always boots the Shell binaries.
+   */
+  readonly isLocalMode?: boolean;
   readonly resourcesPath?: string;
   readonly isPackaged?: boolean;
   readonly platform?: NodeJS.Platform;
@@ -152,6 +158,9 @@ export async function resolveColdStartDaemonLaunch(
     teamhubCliDirectory: options.shellTeamhubCliDirectory,
     source: "shell",
   };
+  if (options.isLocalMode === false) {
+    return shellFallback;
+  }
 
   const platform = options.platform ?? process.platform;
   const exists = options.exists ?? existsSync;
@@ -176,7 +185,7 @@ export async function resolveColdStartDaemonLaunch(
     if (release.modules.backend.source === "shell") return shellFallback;
     if (
       options.shellVersion &&
-      compareVersions(release.appVersion, options.shellVersion) < 0
+      !(compareVersions(release.appVersion, options.shellVersion) >= 0)
     ) {
       return shellFallback;
     }
@@ -213,6 +222,87 @@ export async function resolveColdStartDaemonLaunch(
   } catch {
     return shellFallback;
   }
+}
+
+/**
+ * Returns the committed local V2 bundle release only when running in local
+ * server mode and the release is at least as new as `shellVersion`.
+ * In remote server mode or when a stale `state/current.json` lags behind an
+ * upgraded Shell, returns `undefined` so callers fall back cleanly to the
+ * Shell's own version, channel, and binaries.
+ */
+export async function resolveEffectiveBundleRelease(options: {
+  readonly isLocalMode: () => Promise<boolean> | boolean;
+  readonly shellVersion: string;
+  readonly readRelease: () => Promise<LocalReleaseDescriptor | undefined>;
+}): Promise<LocalReleaseDescriptor | undefined> {
+  if (!(await options.isLocalMode())) return undefined;
+  const release = await options.readRelease().catch(() => undefined);
+  if (!release) return undefined;
+  try {
+    const cmp = compareVersions(release.appVersion, options.shellVersion);
+    if (!Number.isFinite(cmp) || cmp < 0) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return release;
+}
+
+/**
+ * Resolves the effective user-visible app version. In remote server mode, or
+ * when `state/current.json` is missing or older than `shellVersion`, returns
+ * `shellVersion`.
+ */
+export async function resolveEffectiveAppVersion(options: {
+  readonly isLocalMode: () => Promise<boolean> | boolean;
+  readonly shellVersion: string;
+  readonly readCurrentVersion: () => Promise<string | undefined>;
+}): Promise<string> {
+  if (!(await options.isLocalMode())) return options.shellVersion;
+  const candidate = await options.readCurrentVersion().catch(() => undefined);
+  if (!candidate) return options.shellVersion;
+  try {
+    const cmp = compareVersions(candidate, options.shellVersion);
+    if (!Number.isFinite(cmp) || cmp < 0) {
+      return options.shellVersion;
+    }
+  } catch {
+    return options.shellVersion;
+  }
+  return candidate;
+}
+
+/**
+ * Resolves the active `linger-computer-daemon` binary path. Honors the
+ * `LINGER_COMPUTER_DAEMON` override first; otherwise only selects a local V2
+ * store daemon when running in local server mode with a release `>= shellVersion`.
+ */
+export async function resolveActiveDaemonExecutable(options: {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly isLocalMode: () => Promise<boolean> | boolean;
+  readonly shellVersion: string;
+  readonly shellDaemonPath: string;
+  readonly readRelease: () => Promise<LocalReleaseDescriptor | undefined>;
+  readonly readBundledDaemonExecutable: () => Promise<string | undefined>;
+}): Promise<string> {
+  const envOverride = (
+    options.env ?? process.env
+  ).LINGER_COMPUTER_DAEMON?.trim();
+  if (envOverride) {
+    return path.resolve(envOverride);
+  }
+  const release = await resolveEffectiveBundleRelease({
+    isLocalMode: options.isLocalMode,
+    shellVersion: options.shellVersion,
+    readRelease: options.readRelease,
+  });
+  if (!release) return options.shellDaemonPath;
+  const bundled = await options
+    .readBundledDaemonExecutable()
+    .catch(() => undefined);
+  return bundled ?? options.shellDaemonPath;
 }
 
 export interface BuildV2HealthProbesOptions {

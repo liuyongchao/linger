@@ -602,6 +602,20 @@ func TestSpeechAndTtsPollAdoptedWatchDiskDownloadWithZeroPythonForks(t *testing.
 	})
 }
 
+func TestLegacyProbeFlagDoesNotBlockDownloadProgress(t *testing.T) {
+	row := model(testModel, "loading")
+	row["concurrency_probing"] = true
+	snapshot, err := mapStatus(mustRaw(t, status(row)), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := applyDiskLibraryJob(&snapshot, diskLibraryJob{Model: testModel, Kind: "download", Done: 500, Total: 1000})
+	got := modelState(snapshot, testModel)
+	if !changed || got == nil || got.ConcurrencyProbing != nil || got.Download == nil || got.Download.DoneBytes != 500 {
+		t.Fatalf("legacy probe flag interfered with progress: %+v", snapshot.Models)
+	}
+}
+
 func TestApplyDiskAdoptedJobsIgnoresTerminalAndSupervisedModels(t *testing.T) {
 	now := time.Now()
 
@@ -621,15 +635,6 @@ func TestApplyDiskAdoptedJobsIgnoresTerminalAndSupervisedModels(t *testing.T) {
 	})
 	if changed || libSnap.Models[0].State != "loaded" || libSnap.Models[0].Endpoint == nil {
 		t.Fatalf("applyDiskLibraryJob mutated terminal loaded model: changed=%v model=%+v", changed, libSnap.Models[0])
-	}
-
-	// A disk record can arrive after a generation probe finishes but before
-	// its refresh replaces the probing overlay.
-	probing := true
-	libSnap.Models[0] = wire.LocalModel{ID: testModel, State: "loading", ConcurrencyProbing: &probing}
-	changed, _ = applyDiskLibraryJob(libSnap, diskLibraryJob{Model: testModel, Kind: "load"})
-	if changed || libSnap.Models[0].ConcurrencyProbing == nil {
-		t.Fatalf("applyDiskLibraryJob replaced the probe overlay: changed=%v model=%+v", changed, libSnap.Models[0])
 	}
 
 	// Speech: idle model and supervised downloading model must both be skipped.

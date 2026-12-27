@@ -73,7 +73,7 @@ export function ComputerRow({
   );
   const trailingChevron = (
     <Icon
-      className="shrink-0 text-muted-foreground/45 transition-transform duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-muted-foreground motion-reduce:transition-none"
+      className="shrink-0 text-muted-foreground transition-transform duration-150 group-hover/row:translate-x-0.5 motion-reduce:transition-none"
       icon={ArrowRight01Icon}
       size={15}
     />

@@ -27,6 +27,11 @@
       "linger-production": "./dist/channel-bridge.js",
       "default": "./src/channel-bridge.ts"
     },
+    "./document-preview-url": {
+      "types": "./src/document-preview-url.ts",
+      "linger-production": "./dist/document-preview-url.js",
+      "default": "./src/document-preview-url.ts"
+    },
     "./executable-artifact": {
       "types": "./src/executable-artifact.ts",
       "linger-production": "./dist/executable-artifact.js",
@@ -36,6 +41,11 @@
       "types": "./src/featured-models.ts",
       "linger-production": "./dist/featured-models.js",
       "default": "./src/featured-models.ts"
+    },
+    "./live-voice-prompt": {
+      "types": "./src/live-voice-prompt.ts",
+      "linger-production": "./dist/live-voice-prompt.js",
+      "default": "./src/live-voice-prompt.ts"
     },
     "./local-model-id": {
       "types": "./src/local-model-id.ts",

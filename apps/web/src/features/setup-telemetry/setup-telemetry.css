@@ -15,13 +15,12 @@
   padding: 0;
   overflow: hidden;
   border-radius: 16px;
-  background: #ffffff;
-  color: #2b2926;
+  background: hsl(var(--town-popover));
+  color: hsl(var(--town-foreground));
   letter-spacing: 0;
   box-shadow:
-    0 0 0 1px rgba(23, 23, 21, 0.065),
-    0 24px 50px -14px rgba(23, 23, 21, 0.14),
-    0 6px 16px -6px rgba(23, 23, 21, 0.06);
+    0 0 0 1px hsl(var(--town-foreground) / 0.1),
+    0 24px 50px -14px rgb(0 0 0 / 0.25);
   outline: none;
   -webkit-app-region: no-drag;
   animation: linger-telemetry-dialog-in 100ms cubic-bezier(0, 0, 0.2, 1) both;
@@ -33,9 +32,6 @@
 }
 
 .app-dialog.linger-telemetry-dialog::backdrop {
-  background: rgba(250, 250, 247, 0.72);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   animation: linger-telemetry-backdrop-in 100ms cubic-bezier(0, 0, 0.2, 1) both;
 }
 
@@ -66,7 +62,7 @@
   border: none;
   border-radius: 999px;
   background: transparent;
-  color: #a09b91;
+  color: hsl(var(--town-muted-foreground));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -85,12 +81,12 @@
 }
 
 .linger-telemetry-close:hover {
-  background: rgba(23, 23, 21, 0.055);
-  color: #171715;
+  background: hsl(var(--town-foreground) / 0.06);
+  color: hsl(var(--town-foreground));
 }
 
 .linger-telemetry-close:focus-visible {
-  outline: 2px solid rgba(23, 23, 21, 0.34);
+  outline: 2px solid hsl(var(--town-foreground) / 0.36);
   outline-offset: 2px;
 }
 
@@ -133,7 +129,7 @@
   font-size: 15px;
   line-height: 21px;
   font-weight: 580;
-  color: #171715;
+  color: hsl(var(--town-foreground));
   letter-spacing: -0.018em;
 }
 
@@ -142,7 +138,7 @@
   font-size: 13.5px;
   line-height: 21px;
   font-weight: 400;
-  color: #57534c;
+  color: hsl(var(--town-muted-foreground));
 }
 
 .linger-telemetry-privacy {
@@ -153,11 +149,11 @@
   gap: 7px;
   font-size: 12px;
   line-height: 17.5px;
-  color: #7c776e;
+  color: hsl(var(--town-muted-foreground));
 }
 
 .linger-telemetry-shield {
-  color: #365c3a;
+  color: hsl(var(--town-success));
   flex-shrink: 0;
   margin-top: 2px;
   display: inline-flex;
@@ -166,13 +162,12 @@
 }
 
 .linger-telemetry-privacy strong {
-  color: #2b2926;
+  color: hsl(var(--town-foreground));
   font-weight: 580;
 }
 
 .linger-telemetry-footer {
-  background: #faf9f6;
-  border-top: 1px solid rgba(23, 23, 21, 0.065);
+  border-top: 1px solid hsl(var(--town-border));
   padding: 11px 16px 12px;
   display: flex;
   align-items: center;
@@ -182,70 +177,35 @@
 
 .linger-telemetry-btn {
   height: 32px;
+  padding: 0 16px;
   border: none;
   border-radius: 999px;
+  background: var(--app-button);
+  color: hsl(var(--town-foreground));
   font-family: inherit;
   font-size: 13px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-}
-
-.linger-telemetry-btn-secondary {
-  padding: 0 14px;
-  background: #ffffff;
-  color: #46433e;
-  font-weight: 470;
-  box-shadow:
-    0 1px 2px rgba(23, 23, 21, 0.05),
-    0 0 0 1px rgba(23, 23, 21, 0.1);
   transition:
     background 140ms cubic-bezier(0.23, 1, 0.32, 1),
-    color 140ms cubic-bezier(0.23, 1, 0.32, 1),
     transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-.linger-telemetry-btn-secondary:hover {
-  background: #f5f4f0;
-  color: #171715;
+.linger-telemetry-btn:hover {
+  background: var(--app-button-hover);
 }
 
-.linger-telemetry-btn-secondary:active {
+.linger-telemetry-btn:active {
   transform: scale(0.97);
 }
 
-.linger-telemetry-btn-secondary:focus-visible {
-  outline: 2px solid rgba(23, 23, 21, 0.36);
-  outline-offset: 2px;
-}
-
-.linger-telemetry-btn-primary {
-  padding: 0 18px;
-  background: linear-gradient(180deg, #2b2b28 0%, #161614 100%);
-  color: #ffffff;
-  font-weight: 580;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.2),
-    0 0 0 1px rgba(0, 0, 0, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  transition:
-    filter 140ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.linger-telemetry-btn-primary:hover {
-  filter: brightness(1.08);
-}
-
-.linger-telemetry-btn-primary:active {
-  transform: scale(0.97);
-}
-
-.linger-telemetry-btn-primary:focus-visible {
-  outline: 2px solid rgba(23, 23, 21, 0.48);
+.linger-telemetry-btn:focus-visible {
+  outline: 2px solid hsl(var(--town-foreground) / 0.36);
   outline-offset: 2px;
 }
 
@@ -260,8 +220,8 @@
   gap: 7px;
   padding: 7px 14px;
   border-radius: 999px;
-  background: #ffffff;
-  color: #171715;
+  background: hsl(var(--town-popover));
+  color: hsl(var(--town-foreground));
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.3;
@@ -269,8 +229,8 @@
   pointer-events: none;
   -webkit-app-region: no-drag;
   box-shadow:
-    0 0 0 1px rgba(23, 23, 21, 0.08),
-    0 10px 26px rgba(23, 23, 21, 0.12);
+    0 0 0 1px hsl(var(--town-foreground) / 0.1),
+    0 10px 26px rgb(0 0 0 / 0.16);
   animation: linger-telemetry-toast-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
 }
 
@@ -278,95 +238,8 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #365c3a;
+  background: hsl(var(--town-success));
   flex-shrink: 0;
-}
-
-/* Dark theme adaptation */
-:root[data-theme="dark"] .app-dialog.linger-telemetry-dialog::backdrop {
-  background: rgba(12, 12, 13, 0.68);
-}
-
-:root[data-theme="dark"] .app-dialog.linger-telemetry-dialog {
-  background: #171718;
-  color: #e6e6e3;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 24px 50px -14px rgba(0, 0, 0, 0.55),
-    0 6px 16px -6px rgba(0, 0, 0, 0.35);
-}
-
-:root[data-theme="dark"] .linger-telemetry-close {
-  color: #8e8e93;
-}
-
-:root[data-theme="dark"] .linger-telemetry-close:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f4f4f2;
-}
-
-:root[data-theme="dark"] .linger-telemetry-close:focus-visible,
-:root[data-theme="dark"] .linger-telemetry-btn-secondary:focus-visible,
-:root[data-theme="dark"] .linger-telemetry-btn-primary:focus-visible {
-  outline-color: rgba(255, 255, 255, 0.45);
-}
-
-:root[data-theme="dark"] .linger-telemetry-title {
-  color: #f4f4f2;
-}
-
-:root[data-theme="dark"] .linger-telemetry-body {
-  color: #b4b4b8;
-}
-
-:root[data-theme="dark"] .linger-telemetry-privacy {
-  color: #8e8e93;
-}
-
-:root[data-theme="dark"] .linger-telemetry-privacy strong {
-  color: #e6e6e3;
-}
-
-:root[data-theme="dark"] .linger-telemetry-shield {
-  color: #7cc986;
-}
-
-:root[data-theme="dark"] .linger-telemetry-footer {
-  background: #121213;
-  border-top-color: rgba(255, 255, 255, 0.08);
-}
-
-:root[data-theme="dark"] .linger-telemetry-btn-secondary {
-  background: #222225;
-  color: #dcdce0;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.28),
-    0 0 0 1px rgba(255, 255, 255, 0.12);
-}
-
-:root[data-theme="dark"] .linger-telemetry-btn-secondary:hover {
-  background: #2b2b2f;
-  color: #ffffff;
-}
-
-:root[data-theme="dark"] .linger-telemetry-btn-primary {
-  background: linear-gradient(180deg, #ffffff 0%, #eaeae6 100%);
-  color: #141414;
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.35),
-    0 0 0 1px rgba(255, 255, 255, 0.16);
-}
-
-:root[data-theme="dark"] .linger-telemetry-toast {
-  background: #1e1e20;
-  color: #f4f4f2;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 10px 26px rgba(0, 0, 0, 0.45);
-}
-
-:root[data-theme="dark"] .linger-telemetry-toast-dot {
-  background: #7cc986;
 }
 
 @keyframes linger-telemetry-backdrop-in {
@@ -430,8 +303,7 @@
     animation-name: linger-telemetry-backdrop-out;
   }
 
-  .linger-telemetry-btn-secondary:active,
-  .linger-telemetry-btn-primary:active {
+  .linger-telemetry-btn:active {
     transform: none;
   }
 }

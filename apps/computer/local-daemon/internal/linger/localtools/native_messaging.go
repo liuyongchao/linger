@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -236,6 +237,139 @@ func ResolveNativeHostExecutable(daemonExecutable string) string {
 		}
 	}
 	return daemonExecutable
+}
+
+const (
+	nativeHostBinDirName        = "bin"
+	nativeHostStagedPrefix      = "linger-native-host-"
+	nativeHostStagedSuffix      = ".exe"
+	nativeHostTempPrefix        = ".linger-native-host-"
+	nativeHostTempStaleAge      = 5 * time.Minute
+	nativeHostDigestPrefixChars = 12
+)
+
+// stageWindowsNativeHostExecutable copies sourceExecutable into a content-
+// addressed file under <hostDir>/bin/ so Chrome/Edge Native Messaging host
+// processes never hold handles inside the application install directory during
+// Windows self-updates. Existing matching binaries are reused without copying,
+// and older unlocked copies are removed best-effort.
+func stageWindowsNativeHostExecutable(hostDir, sourceExecutable string) (string, error) {
+	if strings.TrimSpace(hostDir) == "" {
+		return "", errors.New("native messaging host directory is required")
+	}
+	if strings.TrimSpace(sourceExecutable) == "" {
+		return "", errors.New("native messaging source executable is required")
+	}
+	srcInfo, err := os.Stat(sourceExecutable)
+	if err != nil {
+		return "", fmt.Errorf("stat native messaging host executable: %w", err)
+	}
+	if !srcInfo.Mode().IsRegular() || srcInfo.Size() == 0 {
+		return "", fmt.Errorf("native messaging host executable %q is not a non-empty regular file", sourceExecutable)
+	}
+	srcDigest, err := sha256RegularFile(sourceExecutable)
+	if err != nil {
+		return "", fmt.Errorf("hash native messaging host executable: %w", err)
+	}
+	binDir := filepath.Join(hostDir, nativeHostBinDirName)
+	if err := privatefs.EnsureDir(binDir); err != nil {
+		return "", fmt.Errorf("prepare native messaging bin directory: %w", err)
+	}
+	targetName := nativeHostStagedPrefix + srcDigest[:nativeHostDigestPrefixChars] + nativeHostStagedSuffix
+	targetPath := filepath.Join(binDir, targetName)
+
+	needCopy := true
+	if existingInfo, statErr := os.Lstat(targetPath); statErr == nil && existingInfo.Mode().IsRegular() {
+		if existingDigest, hashErr := sha256RegularFile(targetPath); hashErr == nil && existingDigest == srcDigest {
+			needCopy = false
+		}
+	}
+	if needCopy {
+		if err := copyNativeHostExecutableAtomically(sourceExecutable, binDir, targetPath, srcDigest); err != nil {
+			return "", err
+		}
+	}
+	pruneStaleNativeHostExecutables(binDir, targetName, time.Now())
+	return targetPath, nil
+}
+
+func sha256RegularFile(filePath string) (string, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func copyNativeHostExecutableAtomically(sourceExecutable, binDir, targetPath, expectedDigest string) error {
+	var nonce [6]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("generate native messaging temp name: %w", err)
+	}
+	tmpPath := filepath.Join(binDir, fmt.Sprintf("%s%s-%s.tmp", nativeHostTempPrefix, expectedDigest[:nativeHostDigestPrefixChars], hex.EncodeToString(nonce[:])))
+	src, err := os.Open(sourceExecutable)
+	if err != nil {
+		return fmt.Errorf("open native messaging host executable: %w", err)
+	}
+	defer src.Close()
+
+	dst, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+	if err != nil {
+		return fmt.Errorf("create staged native messaging host executable: %w", err)
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(dst, hash), src)
+	closeErr := dst.Close()
+	if copyErr != nil || closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("copy staged native messaging host executable: %w", errors.Join(copyErr, closeErr))
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != expectedDigest {
+		_ = os.Remove(tmpPath)
+		return errors.New("staged native messaging host executable checksum mismatch")
+	}
+	if renameErr := os.Rename(tmpPath, targetPath); renameErr != nil {
+		_ = os.Remove(tmpPath)
+		// Another Daemon instance may have concurrently staged the identical
+		// content-addressed executable, or Chrome may already hold targetPath open.
+		if existingDigest, hashErr := sha256RegularFile(targetPath); hashErr == nil && existingDigest == expectedDigest {
+			return nil
+		}
+		return fmt.Errorf("publish staged native messaging host executable: %w", renameErr)
+	}
+	return nil
+}
+
+func pruneStaleNativeHostExecutables(binDir, keepName string, now time.Time) {
+	entries, err := os.ReadDir(binDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.EqualFold(name, keepName) {
+			continue
+		}
+		lower := strings.ToLower(name)
+		switch {
+		case strings.HasPrefix(lower, nativeHostStagedPrefix) && strings.HasSuffix(lower, nativeHostStagedSuffix):
+			// Locked binaries held by a running browser are skipped cleanly and
+			// swept on a subsequent startup once the browser releases them.
+			_ = os.Remove(filepath.Join(binDir, name))
+		case strings.HasPrefix(lower, nativeHostTempPrefix) && strings.HasSuffix(lower, ".tmp"):
+			if info, infoErr := entry.Info(); infoErr == nil && now.Sub(info.ModTime()) >= nativeHostTempStaleAge {
+				_ = os.Remove(filepath.Join(binDir, name))
+			}
+		}
+	}
 }
 
 const maxNativeMessageBytes = 1024 * 1024

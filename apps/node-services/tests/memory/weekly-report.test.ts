@@ -117,6 +117,25 @@ None observed.
     ).toThrow("source_ref");
   });
 
+  it("allows full prose during generation and rejects a collapsed Weekly locally", () => {
+    const provider = weeklyReportSchema().properties;
+    expect(provider.description).not.toHaveProperty("pattern");
+    expect(provider.closed_works.items).not.toHaveProperty("pattern");
+    expect(provider.work_intensity).not.toHaveProperty("pattern");
+    const collapsed = report({
+      description: "1",
+      closed_works: ["1"],
+      work_intensity: "1",
+    });
+    expect(() =>
+      parseReportOutput(
+        JSON.stringify(collapsed),
+        weeklyReportSchema(catalog.map((s) => s.sourceRef)),
+        "Weekly",
+      ),
+    ).toThrow("description");
+  });
+
   it("validates the saved answer against the strict schema", () => {
     const schema = weeklyReportSchema(catalog.map((s) => s.sourceRef));
     expect(

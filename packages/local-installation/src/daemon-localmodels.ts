@@ -165,7 +165,7 @@ export async function stopLocalmodelsWithDaemon(
   }
   options.signal.throwIfAborted();
 
-  if (!daemon) {
+  const stopOffline = async () => {
     if (!tool) {
       if (!options.keepController) {
         await (
@@ -175,14 +175,19 @@ export async function stopLocalmodelsWithDaemon(
       await retireBifrost();
       return undefined;
     }
-    await (dependencies.fallbackStop ?? stopLocalmodels)(home, {
-      signal: options.signal,
-      log: options.log,
-      keepController: options.keepController,
-      deadlineAt: options.deadlineAt,
-    });
+    await (dependencies.fallbackStop ?? stopLocalmodels)(
+      home,
+      {
+        signal: options.signal,
+        log: options.log,
+        keepController: options.keepController,
+        deadlineAt: options.deadlineAt,
+      },
+      { verifiedTool: tool, runProcess: dependencies.run },
+    );
     return undefined;
-  }
+  };
+  if (!daemon) return stopOffline();
 
   const timeoutMs = resolveStopTimeoutMs(options);
   const stateDir = localmodelsStateDirectory(home);
@@ -224,25 +229,10 @@ export async function stopLocalmodelsWithDaemon(
     !result.stdout.trim() &&
     UNSUPPORTED_LOCALMODELS_SUBCOMMAND.test(result.stderr)
   ) {
-    if (!tool) {
-      if (!options.keepController) {
-        await (
-          dependencies.retireController ?? retireLegacyFoundationsController
-        )(home, options.signal);
-      }
-      await retireBifrost();
-      return undefined;
-    }
     options.log?.(
-      "Computer daemon does not support localmodels stop; falling back to localmodels CLI stop.",
+      "Computer daemon does not support localmodels stop; using offline shutdown.",
     );
-    await (dependencies.fallbackStop ?? stopLocalmodels)(home, {
-      signal: options.signal,
-      log: options.log,
-      keepController: options.keepController,
-      deadlineAt: options.deadlineAt,
-    });
-    return undefined;
+    return stopOffline();
   }
 
   const parsed = parseStopJson(result.stdout);

@@ -3,11 +3,8 @@ name: Claude Code canary
 # Runs the Computer Daemon's native Claude Code compatibility test against the
 # newest Claude Code on Anthropic's stable channel (or the version given to a
 # manual run). The Daemon sets only a minimum Claude version, so a user's own
-# newer Claude Code reaches it before any localmodels kit locks that release;
-# a protocol change shows up here first. It is its own workflow so a run's
-# conclusion speaks for one Runtime: the Codex canary gates the kit's Codex
-# lock updates. A failed scheduled run opens one issue, and later failures
-# comment on it.
+# newer Claude Code may reach it before the next daemon pin.
+# A failed scheduled run opens one issue, and later failures comment on it.
 on:
   schedule:
     - cron: "0 1 * * *"

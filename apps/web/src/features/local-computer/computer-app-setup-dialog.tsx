@@ -331,7 +331,7 @@ export function AppSetupDialog({
             {useManagedSetup ? (
               <MiniWindow>
                 <AppBrandIcon active={ready} app={app} size={14} />
-                <span className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-0.5 text-[12px] font-medium text-primary-foreground">
+                <span className="inline-flex items-center gap-1 rounded-full bg-app-button px-2.5 py-0.5 text-[12px] font-medium text-foreground">
                   {t(computersMessages.signIn)}
                 </span>
               </MiniWindow>
@@ -340,7 +340,7 @@ export function AppSetupDialog({
                 <MiniTerminal command={login} />
                 <MiniWindow>
                   <AppBrandIcon active={ready} app={app} size={14} />
-                  <span className="rounded-md bg-primary px-2.5 py-0.5 text-[12px] font-medium text-primary-foreground">
+                  <span className="rounded-full bg-app-button px-2.5 py-0.5 text-[12px] font-medium text-foreground">
                     {t(computersMessages.signIn)}
                   </span>
                 </MiniWindow>

@@ -14,7 +14,6 @@ import (
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/computerconfig"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/linger/localtools"
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/localmodels"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/redact"
@@ -121,7 +120,7 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 		if !filepath.IsAbs(trimmedHarness) {
 			return errors.New("probe-runtimes: --harness-root must be absolute")
 		}
-		managedPaths = localmodels.ResolveHarnessPaths(trimmedHarness, bundledPiVersion)
+		managedPaths = provider.ResolveHarnessPaths(trimmedHarness, bundledPiVersion)
 	}
 
 	options, err := computerconfig.RuntimeDiscoveryOptions(computerconfig.RuntimeDiscoveryRequest{
@@ -160,7 +159,7 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 		entry := runtimeProbeEntry{
 			Type:            diagnostic.Type,
 			Status:          diagnostic.Status,
-			Installed:       diagnostic.Status != "not_installed",
+			Installed:       diagnostic.Status != "not_installed" && diagnostic.Status != "error",
 			Authenticated:   diagnostic.Status == "ready",
 			Version:         sanitizeProbeVersion(diagnostic.Version),
 			RequiredVersion: native.MinimumVersions[diagnostic.Type],

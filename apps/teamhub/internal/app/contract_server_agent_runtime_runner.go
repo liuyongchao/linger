@@ -83,12 +83,17 @@ func (a *App) connectAgentRuntimeLocalComputerResult(
 ) teamhubinternal.ConnectAgentRuntimeLocalComputerResult {
 	connectedApps := a.connectionProvidersConfigured()
 	permissionReview := a.permissionReviewEnabled()
-	return teamhubinternal.ConnectAgentRuntimeLocalComputerResult{
+	result := teamhubinternal.ConnectAgentRuntimeLocalComputerResult{
 		Computer:         computer,
 		Placements:       placements,
 		ConnectedApps:    &connectedApps,
 		PermissionReview: &permissionReview,
 	}
+	if a.voice != nil {
+		prefix := a.voice.LivePrefix(connectedApps)
+		result.VoicePrefix = &prefix
+	}
+	return result
 }
 
 func (a *App) touchAgentRuntimeLocalComputer(c *gin.Context) {

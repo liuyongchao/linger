@@ -117,6 +117,47 @@ func (a *App) hideMeeting(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// regenerateMeetingSummary asks Memory to queue a fresh summary generation for
+// one unavailable meeting belonging to the authenticated Human.
+func (a *App) regenerateMeetingSummary(c *gin.Context) {
+	captureSessionID := c.Param("captureSessionId")
+	wiki, err := a.currentPersonalWiki(c)
+	if a.writePersonalWikiError(c, "authorize meeting summary regeneration", err) {
+		return
+	}
+	if !agentMeetingCaptureIDPattern.MatchString(captureSessionID) {
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "Meeting capture ID is invalid")
+		return
+	}
+	if a.memory == nil {
+		a.writeError(c, http.StatusServiceUnavailable, "MEMORY_UNAVAILABLE", "Personal Memory is unavailable")
+		return
+	}
+	result, err := a.memory.RegenerateMeetingSummary(c.Request.Context(), wiki.TenantID, wiki.OwnerActorID, captureSessionID)
+	switch {
+	case errors.Is(err, memoryclient.ErrInvalidMeetingRequest):
+		a.writeError(c, http.StatusBadRequest, "INVALID_REQUEST", "Meeting capture ID is invalid")
+		return
+	case errors.Is(err, memoryclient.ErrMemoryEntryNotFound):
+		a.writeError(c, http.StatusNotFound, "MEETING_NOT_FOUND", "Meeting was not found")
+		return
+	case errors.Is(err, memoryclient.ErrMeetingRegenerationUnavailable):
+		a.writeError(c, http.StatusConflict, "MEETING_SUMMARY_REGENERATION_UNAVAILABLE", "Meeting summary cannot be regenerated for this recording")
+		return
+	case err != nil:
+		requestID, _ := c.Get("request_id")
+		if a.logger != nil {
+			a.logger.Error("regenerate meeting summary", "request_id", requestID, "error", err)
+		}
+		a.writeError(c, http.StatusServiceUnavailable, "MEMORY_UNAVAILABLE", "Personal Memory is unavailable")
+		return
+	}
+	c.JSON(http.StatusOK, httpapi.MeetingSummaryRegenerateResult{
+		CaptureId:     result.CaptureId,
+		SummaryStatus: httpapi.MeetingSummaryStatus(result.SummaryStatus),
+	})
+}
+
 func (a *App) getPersonalMemoryEntry(c *gin.Context) {
 	wiki, err := a.currentPersonalWiki(c)
 	if a.writePersonalWikiError(c, "authorize Personal Memory", err) {
@@ -163,6 +204,11 @@ func personalMemoryEntryModel(entry memoryclient.MemoryEntry) httpapi.MemoryEntr
 		UpdatedAt: entry.UpdatedAt,
 	}
 	if entry.Meeting != nil {
+		var summaryStatus *httpapi.MeetingSummaryStatus
+		if entry.Meeting.SummaryStatus != nil {
+			status := httpapi.MeetingSummaryStatus(*entry.Meeting.SummaryStatus)
+			summaryStatus = &status
+		}
 		model.Meeting = &httpapi.MeetingFiles{
 			CaptureId:            entry.Meeting.CaptureId,
 			StartedAt:            entry.Meeting.StartedAt,
@@ -172,6 +218,8 @@ func personalMemoryEntryModel(entry memoryclient.MemoryEntry) httpapi.MemoryEntr
 			TranscriptDocumentId: entry.Meeting.TranscriptDocumentId,
 			TranscriptVersionId:  entry.Meeting.TranscriptVersionId,
 			SummaryReady:         entry.Meeting.SummaryReady,
+			SummaryStatus:        summaryStatus,
+			CanRegenerate:        entry.Meeting.CanRegenerate,
 			SummaryPath:          entry.Meeting.SummaryPath,
 			Title:                entry.Meeting.Title,
 		}

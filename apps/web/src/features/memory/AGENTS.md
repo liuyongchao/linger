@@ -9,8 +9,10 @@
   Memory types; do not handwrite URLs or wire DTOs in components.
 - The account-scoped `meetings` SSE hint refreshes the Meetings collection
   and any open reader through the same query key prefix. Chat cards use the
-  collection. Keep stream resync and timer recovery for missed hints or older
-  servers. The hint carries no recording ID or content.
+  collection. Keep stream resync and timer recovery only while
+  `summary_status` is `pending` (or omitted with `summary_ready: false` on
+  older servers); stop polling and render an unavailable notice when
+  `summary_status` is `unavailable`. The hint carries no recording ID or content.
 - Read canonical headings and action fields from the stored Session Markdown.
   Prefer the personal summary title on new Sessions. Keep the shared Quick Notes title for untagged legacy Sessions when available.
   Keep the generated wording in the reader and downloaded summary when the
@@ -19,8 +21,12 @@
 - Meetings, reports and graph entries are read-only derived reading state, not
   source evidence. Deleting a meeting only hides it from the caller's own
   Meetings through TeamHub's
-  `DELETE /v0/tenants/{tenantId}/me/meetings/{captureSessionId}`. Web observes Memory generation state; it does not call the
-  Memory service directly or orchestrate generation.
+  `DELETE /v0/tenants/{tenantId}/me/meetings/{captureSessionId}`. When an
+  unavailable meeting reports `can_regenerate: true`, Web may request a fresh
+  summary run through TeamHub's
+  `POST /v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate`;
+  Memory still owns scheduling, execution, and state, and Web never calls the
+  Memory service directly.
 - Timeline is the display label for the existing `graph` entry; keep its route
   and data key. Keep/Delete stay browser-local display decisions through
   `features/wiki/wiki-display-state.ts`: filter displayed graph nodes and edges

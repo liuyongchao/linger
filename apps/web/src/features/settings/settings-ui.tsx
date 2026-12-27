@@ -132,7 +132,7 @@ export function SettingsSection({
               placement="top"
               text={hint}
             >
-              <span className="inline-flex text-muted-foreground/55 transition-colors hover:text-muted-foreground">
+              <span className="inline-flex text-muted-foreground">
                 <Icon icon={InformationCircleIcon} size={13} />
               </span>
             </Hint>
@@ -151,7 +151,7 @@ export function SettingsSection({
 }
 
 /** The one Settings card surface, for an element that is not a `div`. */
-export const settingsSurfaceClassName = "rounded-2xl bg-card shadow-outline";
+export const settingsSurfaceClassName = "rounded-2xl bg-app-raised";
 
 /** The card surface whose direct children are split by hairlines. */
 export const settingsCardClassName = `divide-inset ${settingsSurfaceClassName}`;

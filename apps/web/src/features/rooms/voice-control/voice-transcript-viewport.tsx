@@ -105,8 +105,9 @@ export function VoiceTranscriptViewport({ children }: { children: ReactNode }) {
       </div>
       {!following ? (
         <Button
-          className="absolute bottom-2 left-1/2 -translate-x-1/2 shadow-sm"
+          className="absolute bottom-2 left-1/2 -translate-x-1/2"
           size="compact"
+          tone="surface"
           onClick={() => {
             followingRef.current = true;
             setFollowing(true);

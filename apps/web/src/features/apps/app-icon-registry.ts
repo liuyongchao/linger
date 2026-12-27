@@ -79,7 +79,7 @@ const APP_FALLBACK_ICONS: Record<string, IconSvgElement> = {
 };
 
 /** Brand SVGs drawn in dark ink that need a light backing plate in dark mode. */
-const DARK_INK_BRAND_KEYS = new Set(["github", "notion"]);
+const DARK_INK_BRAND_KEYS = new Set(["github", "notion", "openai", "xai"]);
 
 /**
  * Resolves the single canonical brand logo URL for an external app or provider.

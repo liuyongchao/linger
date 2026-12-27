@@ -125,7 +125,7 @@ export function SetupTelemetryModal({
 
         <div className="linger-telemetry-footer">
           <button
-            className="linger-telemetry-btn linger-telemetry-btn-secondary"
+            className="linger-telemetry-btn"
             data-voice-close=""
             onClick={onDismiss}
             type="button"
@@ -133,7 +133,7 @@ export function SetupTelemetryModal({
             {t(m.dismiss)}
           </button>
           <button
-            className="linger-telemetry-btn linger-telemetry-btn-primary"
+            className="linger-telemetry-btn"
             data-voice-risk="confirm"
             onClick={onShare}
             type="button"

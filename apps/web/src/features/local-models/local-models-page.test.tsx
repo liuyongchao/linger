@@ -1312,7 +1312,12 @@ describe("LocalModelsPage", () => {
     [
       "TOOL_NOT_INSTALLED",
       "Local models aren't set up on lab-118",
-      "Run Quick Install",
+      "set up local models here",
+    ],
+    [
+      "TOOL_INACTIVE",
+      "Local models are off on lab-118",
+      "The Kit is installed",
     ],
     [
       "TOOL_FAILED",
@@ -1327,19 +1332,32 @@ describe("LocalModelsPage", () => {
   ] as const)(
     "explains a Computer without a model library (%s)",
     async (code, title, body) => {
-      await renderPage(
-        setup([
-          labView({
-            available: false,
-            models: [],
-            pools: [],
-            reason: { code, detail: "raw tool output" },
-          }),
-        ]),
-      );
+      const fixture = setup([
+        labView({
+          available: false,
+          models: [],
+          pools: [],
+          reason: { code, detail: "raw tool output" },
+        }),
+      ]);
+      await renderPage(fixture);
 
       const empty = await screen.findByRole("region", { name: title });
       expect(empty).toHaveTextContent(body);
+      if (code === "TOOL_NOT_INSTALLED" || code === "TOOL_INACTIVE") {
+        expect(fixture.refreshes).toEqual([]);
+        fireEvent.click(
+          within(empty).getByRole("button", {
+            name:
+              code === "TOOL_INACTIVE"
+                ? "Enable local models"
+                : "Set up local models",
+          }),
+        );
+        await waitFor(() =>
+          expect(fixture.refreshes).toEqual(["computer-lab"]),
+        );
+      }
       expect(empty).not.toHaveTextContent("raw tool output");
       expect(
         screen.queryByRole("region", { name: "Models" }),
@@ -1352,6 +1370,30 @@ describe("LocalModelsPage", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it("keeps setup pending until the Computer reports the result", async () => {
+    const unavailable = labView({
+      available: false,
+      models: [],
+      pools: [],
+      reason: { code: "TOOL_NOT_INSTALLED" },
+    });
+    const fixture = setup([unavailable]);
+    await renderPage(fixture);
+    const button = await screen.findByRole("button", {
+      name: "Set up local models",
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(fixture.refreshes).toEqual(["computer-lab"]));
+    publishSnapshot(fixture, unavailable);
+    await waitFor(() => expect(button).toBeDisabled());
+    publishSnapshot(
+      fixture,
+      labView({ observed_at: "2026-11-13T10:00:05.000Z" }),
+    );
+    await findModels();
+    expect(button).not.toBeInTheDocument();
+  });
 
   it("sends a Tenant without Computers to Computers", async () => {
     await renderPage(setup([], []));
@@ -1606,7 +1648,7 @@ describe("LocalModelsPage", () => {
       within(recommendedCard).getByRole("button", {
         name: "Download GPT-OSS 20B",
       }),
-    ).toHaveClass("bg-primary");
+    ).toBeVisible();
     expect(
       within(recommendedCard).queryByText("Tool use"),
     ).not.toBeInTheDocument();
@@ -2106,6 +2148,30 @@ describe("Model source", () => {
       });
     return { listings, switches, tests };
   }
+
+  it("distinguishes an independent model from an empty on-device library", async () => {
+    const fixture = setup([
+      labView({
+        available: false,
+        models: [],
+        pools: [],
+        reason: { code: "TOOL_NOT_INSTALLED" },
+      }),
+    ]);
+    withSource(fixture, {
+      mode: "local",
+      runtime: "pi",
+      runtime_model: "localmodels-lib-remote.abc123/qwen-4b",
+    });
+    await renderPage(fixture);
+    expect(
+      await screen.findByText(/qwen-4b · Independent Kit/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Models on lab-118" }),
+    ).toBeInTheDocument();
+    expect(fixture.refreshes).toEqual([]);
+  });
 
   it("opens on the source in use, shows a clean saved BYOK card, and explains BYOK on hover", async () => {
     const fixture = setup([labView()]);
@@ -5086,7 +5152,7 @@ describe("Featured Inkling 2 Mini spotlight", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("reads Starting while a loading model runs its one-time concurrency probe", async () => {
+  it("distinguishes a loaded model checking capacity from one still starting", async () => {
     const probingModel = localModel({
       concurrency_probing: true,
       engine: "llama.cpp",
@@ -5118,9 +5184,7 @@ describe("Featured Inkling 2 Mini spotlight", () => {
     const probingCard = card("Qwen3 Coder 30B");
     const plainCard = card("Qwen3 4B");
 
-    // The one-time concurrency probe is part of loading to the user.
-    expect(probingCard).toHaveTextContent("Starting");
-    expect(probingCard).not.toHaveTextContent("Probing");
+    expect(probingCard).toHaveTextContent("Loaded · checking capacity");
     expect(plainCard).toHaveTextContent("Starting");
   });
 
@@ -6819,22 +6883,21 @@ describe("Featured Inkling 2 Mini spotlight", () => {
       "Llama 3.3 70B: Not enough disk space",
     ]);
 
-    // 1. Ready model: the recommended one gets the primary Download.
+    // 1. Ready model: Download is offered.
     const readyCard = card("Gemma 3 4B");
     expect(readyCard).toHaveAttribute("data-availability", "ready");
     expect(readyCard).toHaveAttribute("data-status", "available");
     expect(
       within(readyCard).getByRole("button", { name: "Download Gemma 3 4B" }),
-    ).toHaveClass("bg-primary");
+    ).toBeVisible();
 
-    // 2. Memory busy right now: an ordinary, subtle Download.
+    // 2. Memory busy right now: Download is still offered.
     const busyCard = card("Qwen3 8B");
     expect(busyCard).toHaveAttribute("data-availability", "ready");
     const busyDownload = within(busyCard).getByRole("button", {
       name: "Download Qwen3 8B",
     });
     expect(busyDownload).toHaveTextContent("Download");
-    expect(busyDownload).not.toHaveClass("bg-primary");
     fireEvent.click(busyDownload);
     await waitFor(() =>
       expect(fixture.actions).toContainEqual({

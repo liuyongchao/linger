@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/kitpolicy"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
 
@@ -15,15 +16,14 @@ import (
 // rows. A value outside these sets is dropped rather than forwarded, so a
 // newer catalog never fails the snapshot downstream.
 var (
-	quantMethods          = []string{"gsq_rco", "unsloth_dynamic", "qat", "mlx", "standard"}
-	quantFidelities       = []string{"near_lossless", "high_fidelity_compact", "balanced", "compact", "ultra_compact"}
-	engineDisplayNames    = []string{"llama.cpp", "PolyStrata", "Strata", "MLX"}
-	offloadModes          = []string{"gpu_resident", "hybrid_gpu_ram", "unified", "cpu"}
 	recommendationReasons = []string{
 		"polystrata_engine", "high_fidelity_compact_quant", "near_lossless_quant", "hybrid_gpu_ram_offload",
 		"fits_low_vram", "smaller_footprint", "long_context", "best_quality_for_hardware", "prefix_cache",
 	}
-	groupIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+	quantMethods    = []string{"gsq_rco", "unsloth_dynamic", "qat", "mlx", "standard"}
+	quantFidelities = []string{"near_lossless", "high_fidelity_compact", "balanced", "compact", "ultra_compact"}
+	offloadModes    = []string{"gpu_resident", "hybrid_gpu_ram", "unified", "cpu"}
+	groupIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 )
 
 // maxRecommendationReasons bounds the reasons kept per row, matching the wire maxItems.
@@ -31,7 +31,7 @@ const maxRecommendationReasons = 16
 
 // applyCatalogMeta copies the optional presentation metadata of one decoded
 // library row onto model, keeping only values the wire contract accepts.
-func applyCatalogMeta(model *wire.LocalModel, entry libraryModel) {
+func applyCatalogMeta(model *wire.LocalModel, entry libraryModel, catalog kitpolicy.Catalog) {
 	model.FitsNow = rawBool(entry.FitsNow)
 	model.BestForHost = rawBool(entry.BestForHost)
 	model.BestForTier = rawBool(entry.BestForTier)
@@ -48,7 +48,7 @@ func applyCatalogMeta(model *wire.LocalModel, entry libraryModel) {
 		model.BitsPerWeight = &bits
 	}
 	model.QuantFidelity = rawEnum(entry.QuantFidelity, quantFidelities)
-	model.EngineDisplayName = rawEnum(entry.EngineDisplayName, engineDisplayNames)
+	model.EngineDisplayName = catalog.DisplayName(rawString(entry.EngineDisplayName))
 	model.OffloadMode = rawEnum(entry.OffloadMode, offloadModes)
 	model.RecommendationReasons = rawReasons(entry.RecommendationReasons)
 	model.BaselineComparison = rawBaselineComparison(entry.BaselineComparison)

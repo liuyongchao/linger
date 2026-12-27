@@ -62,6 +62,7 @@ var localSpeechErrorStatuses = map[httpapi.LocalSpeechErrorCode]int{
 }
 
 type storedLocalSpeechSnapshot struct {
+	Remote      *bool                                     `json:"remote"`
 	Available   bool                                      `json:"available"`
 	Reason      *httpapi.LocalSpeechViewUnavailableReason `json:"reason"`
 	ObservedAt  *time.Time                                `json:"observed_at"`
@@ -139,6 +140,7 @@ func localSpeechView(record agentruntimestate.LocalSpeechRecord, viewerID string
 		return httpapi.LocalSpeechView{}, err
 	}
 	view.Available = snapshot.Available
+	view.Remote = snapshot.Remote
 	view.Reason = snapshot.Reason
 	view.ObservedAt = snapshot.ObservedAt
 	view.ToolVersion = snapshot.ToolVersion

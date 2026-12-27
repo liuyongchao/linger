@@ -30,7 +30,6 @@ import { setLanguage, translate } from "@/i18n/language";
 import zhCN from "@/i18n/locales/zh-CN.json";
 import { TeamHubTestServer } from "@/test/teamhub-test-server";
 
-import * as avatarImages from "./members/actor-avatar-image";
 import { agentOpeningMessages } from "./cards/agent-opening.messages";
 import { cardPromptsMessages } from "./cards/card-prompts.messages";
 import { roomQueryKey, tenantRoomsQueryKey } from "./room-queries";
@@ -576,46 +575,7 @@ describe("Room navigation working indicator", () => {
 });
 
 describe("Another Me card", () => {
-  it.each([
-    ["FFFFFF", "#1a1a16", "0.82"],
-    ["8DA488", "#1a1a16", "1"],
-    ["010101", "#fff", "0.82"],
-    ["777777", "#1a1a16", "1"],
-    ["6E3CED", "#fff", "1"],
-  ])("keeps text readable on avatar background %s", (color, text, opacity) => {
-    const record = vi
-      .spyOn(avatarImages, "useAgentAvatarRecord")
-      .mockReturnValue({ avatarKey: `figure:beat_03:${color}` });
-    try {
-      const anotherMe = { ...deletedDirectRoom(), direct_peer_active: true };
-      render(
-        <MemoryRouter>
-          <RoomSecondaryNavigation
-            activeRoomId={anotherMe.id}
-            anotherMeRoomId={anotherMe.id}
-            onCloseMobile={() => undefined}
-            onCreateRoom={() => undefined}
-            rooms={[anotherMe]}
-            tenant={{
-              id: "tenant-a",
-              name: "Northstar",
-              created_at: anotherMe.created_at,
-            }}
-          />
-        </MemoryRouter>,
-      );
-      const card = screen.getByRole("link", {
-        name: "Another Me Chat",
-      }).parentElement!;
-      expect(card.style.getPropertyValue("--am-brand")).toBe(`#${color}`);
-      expect(card.style.getPropertyValue("--am-text")).toBe(text);
-      expect(card.style.getPropertyValue("--am-sub-opacity")).toBe(opacity);
-    } finally {
-      record.mockRestore();
-    }
-  });
-
-  it("fills the current card with the Agent's colour and keeps the working and failed icons", () => {
+  it("marks the current card and keeps the working and failed icons", () => {
     const anotherMe = {
       ...deletedDirectRoom(),
       direct_peer: {
@@ -654,7 +614,7 @@ describe("Another Me card", () => {
 
     const { rerender } = render(renderCard({ running: [anotherMe.id] }));
     expect(card().parentElement).not.toHaveAttribute("data-active");
-    // The card glows and fills with the Agent's avatar background colour.
+    // The card glows with the Agent's avatar background colour.
     expect(card().parentElement!.style.getPropertyValue("--am-brand")).toMatch(
       /^#[0-9A-F]{6}$/,
     );

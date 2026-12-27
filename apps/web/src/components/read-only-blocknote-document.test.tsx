@@ -652,6 +652,24 @@ describe("ReadOnlyBlockNoteDocument", () => {
     expect(screen.getByText("Escape")).toBeVisible();
   });
 
+  it("resolves relative Markdown assets in the entry's parent folder when the preview capability URL uses a percent-encoded slash filename", () => {
+    render(
+      <ReadOnlyBlockNoteDocument
+        ariaLabel="Nested Room document"
+        assetBaseUrl="https://preview.example.test/v0/document-previews/token/site%2Freadme.md"
+        markdown={
+          "![Sibling chart](./images/chart.png)\n\n![Escape](../../healthz)"
+        }
+      />,
+    );
+
+    expect(screen.getByRole("img", { name: "Sibling chart" })).toHaveAttribute(
+      "src",
+      "https://preview.example.test/v0/document-previews/token/images/chart.png",
+    );
+    expect(screen.queryByRole("img", { name: "Escape" })).toBeNull();
+  });
+
   it("keeps single-tilde ranges literal while rendering double-tilde strikethrough", () => {
     const view = render(
       <ReadOnlyBlockNoteDocument

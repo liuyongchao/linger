@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 )
 
 type auditedOutboundRequest struct {
@@ -32,7 +34,7 @@ type auditedOutboundRequest struct {
 
 func newPrivacyAuditedTLSClient(ts *httptest.Server) *http.Client {
 	routed := newRoutedTLSClient(ts)
-	prod := newKitHTTPClient(nil)
+	prod := artifact.NewHTTPClient(nil)
 	routed.Jar = prod.Jar
 	routed.CheckRedirect = prod.CheckRedirect
 	return routed
@@ -40,7 +42,7 @@ func newPrivacyAuditedTLSClient(ts *httptest.Server) *http.Client {
 
 func TestKitUpdaterPrivacyZeroUploadAudit(t *testing.T) {
 	// Verify default HTTP client sets no cookie jar and strips sensitive headers on redirects.
-	prodClient := newKitHTTPClient(nil)
+	prodClient := artifact.NewHTTPClient(nil)
 	if prodClient.Jar != nil {
 		t.Fatal("expected nil CookieJar on kit HTTP client")
 	}
@@ -61,8 +63,8 @@ func TestKitUpdaterPrivacyZeroUploadAudit(t *testing.T) {
 			t.Fatalf("CheckRedirect failed to strip %s: got %q", forbidden, got)
 		}
 	}
-	if got := redirReq.Header.Get("User-Agent"); got != kitHTTPUserAgent {
-		t.Fatalf("CheckRedirect User-Agent = %q, want %q", got, kitHTTPUserAgent)
+	if got := redirReq.Header.Get("User-Agent"); got != artifact.UserAgent {
+		t.Fatalf("CheckRedirect User-Agent = %q, want %q", got, artifact.UserAgent)
 	}
 
 	// End-to-end silent auto-update audit across manifest, signature, 302 redirect,
@@ -150,8 +152,8 @@ func TestKitUpdaterPrivacyZeroUploadAudit(t *testing.T) {
 		if req.RawQuery != "" || req.Fragment != "" {
 			t.Fatalf("req[%d] %s carried query=%q fragment=%q", i, req.Path, req.RawQuery, req.Fragment)
 		}
-		if gotUA := req.Headers.Get("User-Agent"); gotUA != kitHTTPUserAgent {
-			t.Fatalf("req[%d] %s User-Agent = %q, want %q", i, req.Path, gotUA, kitHTTPUserAgent)
+		if gotUA := req.Headers.Get("User-Agent"); gotUA != artifact.UserAgent {
+			t.Fatalf("req[%d] %s User-Agent = %q, want %q", i, req.Path, gotUA, artifact.UserAgent)
 		}
 		for _, forbidden := range []string{"Cookie", "Authorization", "Referer", "X-Forwarded-For"} {
 			if val := req.Headers.Get(forbidden); val != "" {

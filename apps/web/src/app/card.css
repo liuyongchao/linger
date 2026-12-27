@@ -27,12 +27,7 @@
   --chat-card-button-height: 34px;
   --chat-card-button-gap: 8px;
   --chat-card-button-radius: var(--app-pill-radius);
-  --chat-card-primary-bg: linear-gradient(180deg, #292926 0%, #161614 100%);
-  --chat-card-primary-shadow:
-    0 1px 2px rgba(23, 23, 21, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --chat-card-button: light-dark(#ffffff, #ffffff14);
-  --chat-card-button-shadow:
-    0 0 0 1px rgba(23, 23, 21, 0.1), 0 1px 2px rgba(23, 23, 21, 0.04);
+  --chat-card-button: var(--app-button);
 
   --chat-card-tile-brand-bg: light-dark(#ffffff, rgba(255, 255, 255, 0.94));
   --chat-card-tile-brand-shadow:
@@ -57,10 +52,6 @@
 :root[data-theme="dark"] {
   --chat-card-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.1), 0 4px 16px rgba(0, 0, 0, 0.36);
-  --chat-card-primary-bg: linear-gradient(180deg, #242422 0%, #111110 100%);
-  --chat-card-primary-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
-  --chat-card-button-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.25);
   --chat-card-tile-brand-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.12), 0 2px 6px rgba(0, 0, 0, 0.28);
   --chat-card-receipt-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09);
@@ -76,8 +67,6 @@
   --app-field-surface: var(--chat-card-row);
   --app-field-border: var(--chat-card-line);
   --app-field-quiet-border: var(--chat-card-line);
-  --app-muted: light-dark(#7c776e, hsl(var(--town-foreground) / 0.67));
-  --color-app-muted: var(--app-muted);
   --app-border: var(--chat-card-line);
   --app-success: light-dark(#2f7d3c, #81d7ad);
   --color-app-success: var(--app-success);
@@ -127,7 +116,6 @@
 .ui-button-icon.card-icon-action {
   margin: 0;
   border-radius: 50%;
-  box-shadow: var(--chat-card-button-shadow);
   background: var(--chat-card-button);
 }
 
@@ -400,15 +388,15 @@
   outline-offset: -2px;
 }
 
-.card-surface .card-secondary {
+.card-surface :is(.card-primary, .card-secondary) {
   color: var(--app-ink);
-  box-shadow: var(--chat-card-button-shadow);
   background: var(--chat-card-button);
 }
 
+.card-surface .card-primary:hover:not(:disabled),
 .card-surface .card-secondary:hover,
 .folder-fan-trigger:hover .folder-fan-expand-cue {
-  background: light-dark(#faf9f6, #ffffff1f);
+  background: var(--app-button-hover);
 }
 
 .card-actions > .card-action-row {
@@ -424,7 +412,6 @@
   align-items: stretch;
   border-radius: var(--chat-card-button-radius);
   background: var(--chat-card-button);
-  box-shadow: var(--chat-card-button-shadow);
 }
 
 .card-deny-action {
@@ -446,25 +433,6 @@
   margin-block: 7px;
   background: light-dark(rgba(23, 23, 21, 0.09), rgba(255, 255, 255, 0.14));
   flex: none;
-}
-
-/* Keep the primary action satin ink-black in both themes. */
-.card-surface .card-primary {
-  padding-inline: 18px;
-  background: var(--chat-card-primary-bg);
-  color: var(--color-white);
-  box-shadow: var(--chat-card-primary-shadow);
-}
-
-.card-surface .card-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #353531 0%, #1f1f1d 100%);
-}
-
-.card-surface .card-primary:disabled:not([aria-busy]) {
-  background: light-dark(rgba(23, 23, 21, 0.075), rgba(255, 255, 255, 0.1));
-  color: light-dark(#9a958c, var(--app-muted));
-  box-shadow: none;
-  opacity: 1;
 }
 
 .card-link {
@@ -638,8 +606,8 @@ button.question-choice:focus-visible {
 }
 
 .question-choice-selected .question-choice-indicator {
-  border-color: var(--app-ink);
-  background: var(--app-ink);
+  border-color: var(--app-active);
+  background: var(--app-active);
   color: var(--app-surface);
 }
 

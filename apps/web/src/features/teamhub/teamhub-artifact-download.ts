@@ -1,7 +1,5 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
-
 import { translate } from "@/i18n/language";
+import { loadSha256 } from "./sha256-digest";
 import { type TeamHubAuthenticationReason } from "./teamhub-authentication";
 import { readTeamHubError } from "./teamhub-error";
 import { fileTransferMessages } from "./teamhub-file-transfer.messages";
@@ -224,6 +222,7 @@ export async function readBoundedArtifactContent(
   },
 ): Promise<TeamHubArtifactContent> {
   let totalBytes = expectedSizeBytes;
+  let sha256Tools: Awaited<ReturnType<typeof loadSha256>>;
   try {
     validateExpectedSize(expectedSizeBytes);
     // Fetch decodes compressed bodies, but Content-Length still describes the
@@ -245,6 +244,8 @@ export async function readBoundedArtifactContent(
       totalBytes = contentLength;
     }
     throwIfAborted(signal);
+    sha256Tools = await loadSha256();
+    throwIfAborted(signal);
   } catch (error) {
     await response.body?.cancel(error).catch(() => undefined);
     throw error;
@@ -256,7 +257,7 @@ export async function readBoundedArtifactContent(
   }
 
   const chunks: BlobPart[] = [];
-  const digest = sha256.create();
+  const digest = sha256Tools.sha256.create();
   let receivedBytes = 0;
   const emitProgress = () => {
     onProgress?.({
@@ -324,7 +325,7 @@ export async function readBoundedArtifactContent(
   return {
     blob: new Blob(chunks, { type: mediaType }),
     mediaType,
-    sha256: bytesToHex(digest.digest()),
+    sha256: sha256Tools.bytesToHex(digest.digest()),
   };
 }
 

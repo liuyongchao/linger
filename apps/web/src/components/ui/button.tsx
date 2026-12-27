@@ -13,9 +13,9 @@ type ButtonTone =
   | "surface";
 
 const sizeClassName: Record<ButtonSize, string> = {
-  compact: "ui-button-compact gap-1.5 px-2.5 text-xs",
+  compact: "ui-button-compact gap-1.5 px-3 text-xs",
   compactIcon: "ui-button-icon-compact",
-  default: "ui-button-default gap-2 px-3 text-xs",
+  default: "ui-button-default gap-1.5 px-3 text-xs",
   icon: "ui-button-icon",
   large: "ui-button-large gap-2 text-sm",
 };
@@ -28,18 +28,16 @@ const spinnerSize: Record<ButtonSize, number> = {
   large: 16,
 };
 
+const grey = "bg-app-button text-foreground hover:bg-app-button-hover";
+
 const toneClassName: Record<ButtonTone, string> = {
-  danger:
-    "border border-destructive/40 bg-transparent text-destructive hover:border-foreground/15",
+  danger: "bg-app-button text-destructive hover:bg-app-button-hover",
   ghost:
     "border border-transparent bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
   info: "bg-app-info text-primary-foreground hover:bg-app-info-hover",
-  primary:
-    "bg-primary text-primary-foreground shadow-button hover:bg-primary/90",
-  secondary:
-    "border border-border bg-transparent text-foreground hover:border-foreground/15 hover:bg-accent",
-  // Town Secondary pill: soft fill, dark text, primary/9 on hover.
-  subtle: "bg-secondary text-secondary-foreground hover:bg-primary/[0.09]",
+  primary: grey,
+  secondary: grey,
+  subtle: grey,
   surface:
     "bg-app-surface text-app-ink shadow-sm ring-1 ring-app-border/70 hover:bg-app-surface-soft hover:shadow-md",
 };

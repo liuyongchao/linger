@@ -2511,6 +2511,7 @@ func (LocalSpeechUnavailableReason) RequiredFields() []string { return []string{
 
 // LocalSpeechSnapshot mirrors the LocalSpeechSnapshot schema shape.
 type LocalSpeechSnapshot struct {
+	Remote      *bool                         `json:"remote,omitempty"`
 	Available   bool                          `json:"available"`
 	Reason      *LocalSpeechUnavailableReason `json:"reason,omitempty"`
 	ObservedAt  string                        `json:"observed_at"`
@@ -2670,6 +2671,7 @@ type CapabilityLocalAsrTranscribeExecute struct {
 	Language          string `json:"language,omitempty"`
 	UseGpu            *bool  `json:"use_gpu,omitempty"`
 	KeepLoadedSeconds *int64 `json:"keep_loaded_seconds,omitempty"`
+	IsFinal           *bool  `json:"is_final,omitempty"`
 	AudioWavBase64    string `json:"audio_wav_base64"`
 }
 
@@ -2696,6 +2698,7 @@ type CapabilityLocalAsrTranscribeSucceeded struct {
 	Kind            string                      `json:"kind"`
 	Outcome         string                      `json:"outcome"`
 	Text            string                      `json:"text"`
+	LoopDetected    *bool                       `json:"loop_detected,omitempty"`
 	Language        string                      `json:"language,omitempty"`
 	Duration        *float64                    `json:"duration,omitempty"`
 	Model           string                      `json:"model"`
@@ -2851,6 +2854,7 @@ func (LocalTtsUnavailableReason) RequiredFields() []string { return []string{"co
 
 // LocalTtsSnapshot mirrors the LocalTtsSnapshot schema shape.
 type LocalTtsSnapshot struct {
+	Remote      *bool                      `json:"remote,omitempty"`
 	Available   bool                       `json:"available"`
 	Reason      *LocalTtsUnavailableReason `json:"reason,omitempty"`
 	ObservedAt  string                     `json:"observed_at"`

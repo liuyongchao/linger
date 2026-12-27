@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
 )
 
 func envEntries(env []string) map[string][]string {
@@ -35,7 +38,7 @@ func envValue(t *testing.T, env []string, key string) string {
 }
 
 func TestDerivedLocalmodelsSiblingPaths(t *testing.T) {
-	if ToolsDirectory("") != "" || HarnessRoot("") != "" ||
+	if ToolsDirectory("") != "" || provider.HarnessRoot("") != "" ||
 		LingerHomeFromStateDir("") != "" ||
 		InstallerRegionFile("") != "" ||
 		LegacyRuntimeRegionFile("") != "" {
@@ -60,8 +63,8 @@ func TestDerivedLocalmodelsSiblingPaths(t *testing.T) {
 	if got := ToolsDirectory(stateDir); got != filepath.Join(parent, "tools") {
 		t.Fatalf("ToolsDirectory = %q, want %q", got, filepath.Join(parent, "tools"))
 	}
-	if got := HarnessRoot(stateDir); got != filepath.Join(filepath.Dir(parent), "harness") {
-		t.Fatalf("HarnessRoot = %q, want %q", got, filepath.Join(filepath.Dir(parent), "harness"))
+	if got := provider.HarnessRoot(stateDir); got != filepath.Join(filepath.Dir(parent), "harness") {
+		t.Fatalf("provider.HarnessRoot = %q, want %q", got, filepath.Join(filepath.Dir(parent), "harness"))
 	}
 	if got := LingerHomeFromStateDir(stateDir); got != home {
 		t.Fatalf("LingerHomeFromStateDir = %q, want %q", got, home)
@@ -184,7 +187,7 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 	t.Run("explicit SIMPLEX_REGION overrides region files and strips SIMPLEX_REGION_FILE", func(t *testing.T) {
 		tool, installerPath, _ := newHomeTool(t)
 		writeRegion(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "global",
 			"resolved_at": time.Now().UTC().Format(time.RFC3339Nano),
 			"method":      "probe",
@@ -208,19 +211,19 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 		tool, installerPath, legacyPath := newHomeTool(t)
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		writeRegion(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": now,
 			"method":      "fallback",
 		})
 		writeRegion(t, legacyPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": now,
 			"method":      "probe",
 		})
 		writeRegion(t, filepath.Join(tool.StateDirectory, "region.json"), map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": now,
 			"method":      "user",
@@ -241,14 +244,14 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 	t.Run("passes a user preference from installer or legacy runtime even after probe TTL", func(t *testing.T) {
 		tool, installerPath, legacyPath := newHomeTool(t)
 		writeRegion(t, legacyPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339Nano),
 			"method":      "user",
 		})
 		// Even when installer/region.json holds a fresh probe, legacy method:user still wins.
 		writeRegion(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "global",
 			"resolved_at": time.Now().UTC().Format(time.RFC3339Nano),
 			"method":      "probe",
@@ -258,7 +261,7 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 			t.Fatalf("legacy user preference SIMPLEX_REGION = %q, want cn", got)
 		}
 		assertNoRegionFileEnv(t, cmd.Env)
-		state := ReadDownloadSourceState(map[string]string{}, installerPath, legacyPath, time.Now().UTC())
+		state := artifact.ReadDownloadSourceState(map[string]string{}, installerPath, legacyPath, time.Now().UTC())
 		if state.Preference != "cn" || state.Method != "user" || state.EnvForced {
 			t.Fatalf("user state = %+v", state)
 		}
@@ -290,7 +293,7 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 
 		// Stale probe (older than 6h) is not a forced region.
 		writeRegion(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": time.Now().UTC().Add(-7 * time.Hour).Format(time.RFC3339Nano),
 			"method":      "probe",
@@ -313,7 +316,7 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 		}
 
 		writeRegion(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "mars",
 			"resolved_at": time.Now().UTC().Format(time.RFC3339Nano),
 			"method":      "user",
@@ -326,7 +329,7 @@ func TestCommandArgsResolvesRegionFromEnvAndRegionFile(t *testing.T) {
 		// Symlink region.json is rejected rather than dereferenced.
 		targetPath := filepath.Join(t.TempDir(), "outside-region.json")
 		writeRegion(t, targetPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": time.Now().UTC().Format(time.RFC3339Nano),
 			"method":      "user",

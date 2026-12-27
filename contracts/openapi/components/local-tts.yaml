@@ -286,6 +286,9 @@ components:
       additionalProperties: false
       required: [available, observed_at, models]
       properties:
+        remote:
+          type: boolean
+          description: True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments.
         available:
           type: boolean
         reason:
@@ -517,6 +520,9 @@ components:
           $ref: "./local-models.yaml#/components/schemas/LocalModelsComputer"
         viewer_is_owner:
           type: boolean
+        remote:
+          type: boolean
+          description: True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments.
         available:
           type: boolean
         reason:

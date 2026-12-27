@@ -173,7 +173,7 @@ export function mergeDesktopUpdateState({
   if (shellState.kind === "failed") {
     if (hasCustomV2Feed) {
       if (bundleState?.kind === "failed") {
-        return { kind: "failed", error: bundleState.error };
+        return bundleState;
       }
       if (bundleLastCheckSucceeded) {
         return { kind: "idle" };
@@ -182,7 +182,7 @@ export function mergeDesktopUpdateState({
     return shellState;
   }
   if (bundleState?.kind === "failed") {
-    return { kind: "failed", error: bundleState.error };
+    return bundleState;
   }
   return { kind: "idle" };
 }
@@ -320,7 +320,7 @@ export function toTrayUpdateState(
         scope: state.scope ?? "shell",
       };
     case "failed":
-      return { kind: "failed", error: state.error };
+      return state;
     case "checking":
       return { kind: "checking" };
     case "idle":

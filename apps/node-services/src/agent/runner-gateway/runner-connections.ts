@@ -346,6 +346,9 @@ export class RunnerConnections {
         permissionReview:
           connectResult.permissionReview ??
           this.context.deploymentFeatures.permissionReview,
+        ...(connectResult.voicePrefix
+          ? { voicePrefix: connectResult.voicePrefix }
+          : {}),
       };
     }
     const pending = this.owners
@@ -605,11 +608,13 @@ export class RunnerConnections {
               "local_models_download_source",
               "local_models_forward_compat",
               "local_speech_forward_compat",
+              "remote_audio_metadata",
               "windows_git_bash",
               "local_models_kit_update",
               "local_models_kit_current_engines",
               "local_models_kit_auto_update",
               "local_models_engine_upgrade",
+              "local_models_inactive",
               "byok_concurrency",
               "model_invoke_delta",
               "antigravity_model_source",

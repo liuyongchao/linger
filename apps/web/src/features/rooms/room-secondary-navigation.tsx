@@ -850,23 +850,6 @@ function AnotherMeCard({
       storedKey: agentRecord?.avatarKey,
     }),
   ).color;
-  // Avatar backgrounds are user-selectable, including white and pale figures.
-  const luminance = [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
-    const channel =
-      parseInt(brand.slice(1 + index * 2, 3 + index * 2), 16) / 255;
-    return (
-      sum +
-      weight *
-        (channel <= 0.04045
-          ? channel / 12.92
-          : ((channel + 0.055) / 1.055) ** 2.4)
-    );
-  }, 0);
-  const darkText = luminance > 0.179;
-  // Dark text is the ink #1a1a16, whose relative luminance is about 0.0097.
-  const contrast = darkText
-    ? (luminance + 0.05) / 0.0597
-    : 1.05 / (luminance + 0.05);
   const [hovered, setHovered] = useState(false);
   const tiltFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(tiltFrame.current), []);
@@ -916,8 +899,6 @@ function AnotherMeCard({
       style={
         {
           "--am-brand": brand,
-          "--am-text": darkText ? "#1a1a16" : "#fff",
-          "--am-sub-opacity": contrast >= 7 ? 0.82 : 1,
         } as CSSProperties
       }
     >

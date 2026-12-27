@@ -1,10 +1,8 @@
 package localmodels
 
 import (
-	"archive/tar"
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -22,25 +20,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
 
 const (
-	maxKitUnpackedBytes      int64 = 1024 * 1024 * 1024
-	maxKitUnpackedEntries          = 50_000
 	maxKitBootstrapFileBytes int64 = 4 << 20
 	kitStagingDirName              = ".staging"
 )
 
 var (
-	pycFilenamePattern         = regexp.MustCompile(`^(.+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$`)
-	windowsReservedNamePattern = regexp.MustCompile(`^(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)`)
+	pycFilenamePattern = regexp.MustCompile(`^(.+)\.cpython-\d+(?:\.opt-\d+)?\.pyc$`)
 )
-
-type unpackedFileHash struct {
-	sha256 string
-	bytes  int64
-}
 
 type unpackedKitResult struct {
 	KitDir          string
@@ -116,7 +107,7 @@ func unpackAndVerifyRuntimeArchive(ctx context.Context, archivePath, toolsRoot, 
 	}
 	defer func() { _ = removeSealedKitDir(unpackDir) }()
 
-	streamedHashes, err := extractKitTarball(archivePath, unpackDir)
+	streamedHashes, err := artifact.ExtractTarball(archivePath, unpackDir)
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +230,7 @@ func unpackAndVerifyKitArchive(ctx context.Context, archivePath, toolsRoot, targ
 	}
 	defer func() { _ = removeSealedKitDir(unpackDir) }()
 
-	streamedHashes, err := extractKitTarball(archivePath, unpackDir)
+	streamedHashes, err := artifact.ExtractTarball(archivePath, unpackDir)
 	if err != nil {
 		return unpackedKitResult{}, err
 	}
@@ -344,179 +335,7 @@ func renameDirRetrying(src, dst string) error {
 	return lastErr
 }
 
-func extractKitTarball(archivePath, destDir string) (map[string]unpackedFileHash, error) {
-	file, err := os.Open(archivePath)
-	if err != nil {
-		return nil, fmt.Errorf("open kit archive: %w", err)
-	}
-	defer file.Close()
-
-	gz, err := gzip.NewReader(file)
-	if err != nil {
-		return nil, fmt.Errorf("decompress kit archive: %w", err)
-	}
-	defer gz.Close()
-
-	tr := tar.NewReader(gz)
-	var totalBytes int64
-	entryCount := 0
-	seenFiles := make(map[string]struct{})
-	streamedHashes := make(map[string]unpackedFileHash)
-
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read kit tar entry: %w", err)
-		}
-		entryCount++
-		if entryCount > maxKitUnpackedEntries {
-			return nil, errors.New("kit archive exceeds maximum entry count")
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir, tar.TypeReg, tar.TypeRegA:
-		default:
-			return nil, fmt.Errorf("kit archive contains unsupported entry type %q for %q", hdr.Typeflag, hdr.Name)
-		}
-		if hdr.Size < 0 {
-			return nil, errors.New("kit archive entry has negative size")
-		}
-
-		relPath, isRoot, ok := normalizeArchiveEntryPath(hdr.Name, hdr.Typeflag == tar.TypeDir)
-		if !ok {
-			return nil, fmt.Errorf("kit archive contains unsafe path %q", hdr.Name)
-		}
-		if isRoot {
-			continue
-		}
-
-		if hdr.Typeflag == tar.TypeDir {
-			if err := ensureNoSymlinkDir(destDir, relPath); err != nil {
-				return nil, err
-			}
-			continue
-		}
-
-		if _, duplicate := seenFiles[relPath]; duplicate {
-			return nil, fmt.Errorf("kit archive contains duplicate file %q", relPath)
-		}
-		seenFiles[relPath] = struct{}{}
-
-		remaining := maxKitUnpackedBytes - totalBytes
-		if hdr.Size > remaining {
-			return nil, errors.New("kit archive exceeds maximum uncompressed size")
-		}
-
-		if parent := pathDirSlash(relPath); parent != "" {
-			if err := ensureNoSymlinkDir(destDir, parent); err != nil {
-				return nil, err
-			}
-		}
-
-		targetPath := filepath.Join(destDir, filepath.FromSlash(relPath))
-		mode := os.FileMode(0o600)
-		if hdr.Mode&0o111 != 0 {
-			mode = 0o700
-		}
-		outFile, err := openNewStagedFile(targetPath, mode)
-		if err != nil {
-			return nil, fmt.Errorf("create staged file %q: %w", relPath, err)
-		}
-
-		hasher := sha256.New()
-		written, copyErr := io.Copy(io.MultiWriter(outFile, hasher), io.LimitReader(tr, remaining+1))
-		closeErr := outFile.Close()
-		if copyErr != nil {
-			return nil, fmt.Errorf("extract staged file %q: %w", relPath, copyErr)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("close staged file %q: %w", relPath, closeErr)
-		}
-		if written > remaining || written != hdr.Size {
-			return nil, fmt.Errorf("staged file %q size mismatch", relPath)
-		}
-		totalBytes += written
-
-		if trimmed, hasPkg := strings.CutPrefix(relPath, "package/"); hasPkg && trimmed != "" {
-			streamedHashes[trimmed] = unpackedFileHash{
-				sha256: hex.EncodeToString(hasher.Sum(nil)),
-				bytes:  written,
-			}
-		}
-	}
-	return streamedHashes, nil
-}
-
-func normalizeArchiveEntryPath(raw string, isDir bool) (normalized string, isRoot bool, ok bool) {
-	if raw == "" {
-		return "", false, false
-	}
-	if strings.Contains(raw, "\\") || strings.Contains(raw, ":") || strings.HasPrefix(raw, "/") {
-		return "", false, false
-	}
-	cleaned := strings.TrimPrefix(raw, "./")
-	if isDir {
-		cleaned = strings.TrimSuffix(cleaned, "/")
-	}
-	if cleaned == "" || cleaned == "." {
-		if isDir {
-			return "", true, true
-		}
-		return "", false, false
-	}
-	if !isSafeKitRelativePath(cleaned) {
-		return "", false, false
-	}
-	return cleaned, false, true
-}
-
-func isSafeKitRelativePath(raw string) bool {
-	if !safeRelativeKitPath(raw) {
-		return false
-	}
-	for seg := range strings.SplitSeq(raw, "/") {
-		if windowsReservedNamePattern.MatchString(seg) {
-			return false
-		}
-	}
-	return true
-}
-
-func pathDirSlash(rel string) string {
-	idx := strings.LastIndexByte(rel, '/')
-	if idx < 0 {
-		return ""
-	}
-	return rel[:idx]
-}
-
-func ensureNoSymlinkDir(root, relSlash string) error {
-	current := root
-	for seg := range strings.SplitSeq(relSlash, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return errors.New("unsafe directory path")
-		}
-		current = filepath.Join(current, seg)
-		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) {
-			if mkErr := os.Mkdir(current, 0o700); mkErr != nil {
-				return mkErr
-			}
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return fmt.Errorf("unsafe non-directory or symlink at %q", seg)
-		}
-	}
-	return nil
-}
-
-func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string, rt KitManifestPythonRuntime, precomputed map[string]unpackedFileHash) (kitRuntimeManifest, error) {
+func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string, rt KitManifestPythonRuntime, precomputed map[string]artifact.FileHash) (kitRuntimeManifest, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return kitRuntimeManifest{}, err
@@ -542,7 +361,7 @@ func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string
 	if doc.SchemaVersion != 1 ||
 		doc.Kind != "python-runtime" ||
 		doc.Platform+"-"+doc.Arch != target ||
-		!isSafeKitRelativePath(doc.Python) ||
+		!artifact.SafeArchivePath(doc.Python) ||
 		doc.Python != rt.Python ||
 		len(doc.Assets) == 0 ||
 		doc.Assets[doc.Python] == "" {
@@ -555,7 +374,7 @@ func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string
 				return kitRuntimeManifest{}, err
 			}
 		}
-		if !isSafeKitRelativePath(rel) || !kitHex64Pattern.MatchString(expected) {
+		if !artifact.SafeArchivePath(rel) || !kitHex64Pattern.MatchString(expected) {
 			return kitRuntimeManifest{}, fmt.Errorf("invalid runtime.json asset entry %q", rel)
 		}
 		if err := verifyKitAssetChecksum(runtimeDir, rel, expected, precomputed); err != nil {
@@ -569,7 +388,7 @@ func verifyRuntimeDirectoryAssets(ctx context.Context, runtimeDir, target string
 	return doc, nil
 }
 
-func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit KitManifestTarget, precomputed map[string]unpackedFileHash) (kitToolManifest, error) {
+func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit KitManifestTarget, precomputed map[string]artifact.FileHash) (kitToolManifest, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return kitToolManifest{}, err
@@ -594,8 +413,8 @@ func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit Ki
 	}
 	if doc.Platform+"-"+doc.Arch != target ||
 		doc.SourceCommit != kit.SourceCommit ||
-		!isSafeKitRelativePath(doc.Python) ||
-		!isSafeKitRelativePath(doc.ModuleDir) ||
+		!artifact.SafeArchivePath(doc.Python) ||
+		!artifact.SafeArchivePath(doc.ModuleDir) ||
 		len(doc.Assets) == 0 {
 		return kitToolManifest{}, errors.New("kit tool.json metadata mismatch")
 	}
@@ -628,7 +447,7 @@ func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit Ki
 				return kitToolManifest{}, err
 			}
 		}
-		if !isSafeKitRelativePath(rel) || !kitHex64Pattern.MatchString(expected) {
+		if !artifact.SafeArchivePath(rel) || !kitHex64Pattern.MatchString(expected) {
 			return kitToolManifest{}, fmt.Errorf("invalid tool.json asset entry %q", rel)
 		}
 		if err := verifyKitAssetChecksum(kitDir, rel, expected, precomputed); err != nil {
@@ -642,7 +461,7 @@ func verifyKitDirectoryAssets(ctx context.Context, kitDir, target string, kit Ki
 	return doc, nil
 }
 
-func verifyKitAssetChecksum(kitDir, rel, expected string, precomputed map[string]unpackedFileHash) error {
+func verifyKitAssetChecksum(kitDir, rel, expected string, precomputed map[string]artifact.FileHash) error {
 	assetPath, err := verifyRelativeKitEntry(kitDir, rel, false)
 	if err != nil {
 		return fmt.Errorf("verify kit asset %q: %w", rel, err)
@@ -652,8 +471,8 @@ func verifyKitAssetChecksum(kitDir, rel, expected string, precomputed map[string
 		return err
 	}
 	if precomputed != nil {
-		if hash, ok := precomputed[rel]; ok && hash.bytes == info.Size() {
-			if hash.sha256 != expected {
+		if hash, ok := precomputed[rel]; ok && hash.Bytes == info.Size() {
+			if hash.SHA256 != expected {
 				return fmt.Errorf("kit asset %q checksum mismatch", rel)
 			}
 			return nil
@@ -669,7 +488,7 @@ func verifyKitAssetChecksum(kitDir, rel, expected string, precomputed map[string
 	return nil
 }
 
-func verifyOptionalBootstrapSHA256(ctx context.Context, kitDir, manifestName, expectedManifestSHA string, precomputed map[string]unpackedFileHash) error {
+func verifyOptionalBootstrapSHA256(ctx context.Context, kitDir, manifestName, expectedManifestSHA string, precomputed map[string]artifact.FileHash) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -710,7 +529,7 @@ func verifyOptionalBootstrapSHA256(ctx context.Context, kitDir, manifestName, ex
 		expectedHex := strings.ToLower(fields[0])
 		rel := strings.TrimPrefix(fields[1], "*")
 		rel = strings.TrimPrefix(rel, "./")
-		if !kitHex64Pattern.MatchString(expectedHex) || !isSafeKitRelativePath(rel) {
+		if !kitHex64Pattern.MatchString(expectedHex) || !artifact.SafeArchivePath(rel) {
 			return fmt.Errorf("invalid bootstrap.sha256 entry %q", rel)
 		}
 		if rel == manifestName && expectedHex != expectedManifestSHA {
@@ -767,7 +586,7 @@ func sha256RegularFile(path string) (string, error) {
 		return "", errors.New("path is not a regular file")
 	}
 	hasher := sha256.New()
-	if _, err := io.Copy(hasher, io.LimitReader(file, maxKitUnpackedBytes+1)); err != nil {
+	if _, err := io.Copy(hasher, io.LimitReader(file, artifact.MaxUnpackedBytes+1)); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil

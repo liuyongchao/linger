@@ -113,8 +113,8 @@
         }
       }
 
-      /* macOS inset window chrome: keep a top drag strip and clear traffic lights. */
-      :root[data-desktop-chrome="inset"] body::before {
+      /* No title bar on macOS and Windows: keep a top drag strip, and clear the traffic lights. */
+      :root[data-desktop-chrome] body::before {
         content: "";
         position: fixed;
         inset: 0 0 auto;
@@ -124,7 +124,7 @@
         -webkit-app-region: drag;
       }
 
-      :root[data-desktop-chrome="inset"]
+      :root[data-desktop-chrome]
         :is(button, input, textarea, pre, a, .backdrop) {
         -webkit-app-region: no-drag;
       }

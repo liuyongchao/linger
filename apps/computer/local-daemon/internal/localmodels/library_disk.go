@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,12 +24,19 @@ const (
 	// welcomeSnapshotCacheTTL bounds how long a verified cached snapshot may be
 	// republished on Gateway reconnect without spawning a cold Python refresh.
 	welcomeSnapshotCacheTTL = 30 * time.Second
+	maxDeployRecordBytes    = 1 << 20
 	maxDiskModelFiles       = 256
 	maxSidecarRuntimeBytes  = 64 << 10
 	runtimeIndexFilename    = "runtime-index.json"
 	runtimeIndexSchemaV1    = "localmodels.runtime-index/v1"
 	maxRuntimeIndexBytes    = 1 << 20
 )
+
+var sanitizeModelIDRegexp = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+func sanitizeModelFilename(id string) string {
+	return sanitizeModelIDRegexp.ReplaceAllString(id, "_")
+}
 
 var localPiProviderSlugRegexp = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -59,6 +67,7 @@ type diskModelRecord struct {
 	LastDeployDir         string
 	PIDFile               string
 	APIKeyFile            string
+	Progress              string
 	Engine                string
 	Pool                  string
 	PoolKind              string
@@ -73,8 +82,6 @@ type diskModelRecord struct {
 	TokensPerSecond       *float64
 	PromptTokensPerSecond *float64
 	UpdatedAt             string
-	SlotsURL              string
-	MetricsURL            string
 	ContextTokens         uint64
 	Vision                bool
 	ReasoningEfforts      []string
@@ -96,30 +103,30 @@ type diskScanResult struct {
 }
 
 type rawRuntimeIndex struct {
-	Schema   string                 `json:"schema"`
-	Models   []rawRuntimeIndexModel `json:"models"`
-	Sidecars *struct {
+	UpdatedAt   string                 `json:"updated_at"`
+	ToolVersion string                 `json:"tool_version"`
+	Schema      string                 `json:"schema"`
+	Models      []rawRuntimeIndexModel `json:"models"`
+	Sidecars    *struct {
 		Speech *rawRuntimeIndexSidecar `json:"speech"`
 		Tts    *rawRuntimeIndexSidecar `json:"tts"`
 	} `json:"sidecars"`
 }
 
 type rawRuntimeIndexModel struct {
-	ID             string  `json:"id"`
-	State          string  `json:"state"`
-	Pool           string  `json:"pool"`
-	PoolKind       string  `json:"pool_kind"`
-	PoolLimitBytes uint64  `json:"pool_limit_bytes"`
-	FootprintBytes uint64  `json:"footprint_bytes"`
-	Engine         string  `json:"engine"`
-	PiModel        string  `json:"pi_model"`
-	PIDFile        string  `json:"pid_file"`
-	BaseURL        string  `json:"base_url"`
-	HealthURL      string  `json:"health_url"`
-	SlotsURL       *string `json:"slots_url"`
-	MetricsURL     *string `json:"metrics_url"`
-	APIKeyFile     string  `json:"api_key_file"`
-	ErrorCode      string  `json:"error_code"`
+	ID             string `json:"id"`
+	State          string `json:"state"`
+	Pool           string `json:"pool"`
+	PoolKind       string `json:"pool_kind"`
+	PoolLimitBytes uint64 `json:"pool_limit_bytes"`
+	FootprintBytes uint64 `json:"footprint_bytes"`
+	Engine         string `json:"engine"`
+	PiModel        string `json:"pi_model"`
+	PIDFile        string `json:"pid_file"`
+	BaseURL        string `json:"base_url"`
+	HealthURL      string `json:"health_url"`
+	APIKeyFile     string `json:"api_key_file"`
+	ErrorCode      string `json:"error_code"`
 	Error          *struct {
 		Code string `json:"code"`
 	} `json:"error"`
@@ -177,10 +184,8 @@ type rawDiskModelRecord struct {
 			UnifiedBytes uint64 `json:"unified_bytes"`
 		} `json:"launch"`
 		Endpoint *struct {
-			BaseURL     string  `json:"base_url"`
-			Model       string  `json:"model"`
-			SlotsPath   *string `json:"slots_path"`
-			MetricsPath *string `json:"metrics_path"`
+			BaseURL string `json:"base_url"`
+			Model   string `json:"model"`
 		} `json:"endpoint"`
 		Service *struct {
 			DeployDir string `json:"deploy_dir"`
@@ -191,7 +196,6 @@ type rawDiskModelRecord struct {
 			Pooled bool                  `json:"pooled"`
 			GPUs   []rawPlanPlacementGPU `json:"gpus"`
 		} `json:"placement"`
-		Engine json.RawMessage `json:"engine"`
 	} `json:"plan"`
 	Registration *struct {
 		Kind       string `json:"kind"`
@@ -349,6 +353,7 @@ func readRuntimeIndex(stateDir string) (runtimeIndexData, bool) {
 		}
 		models = append(models, rec)
 	}
+	applyDiskCapabilities(stateDir, doc, models, raw)
 	data := runtimeIndexData{
 		models:         models,
 		hadParseErrors: hadParseErrors,
@@ -391,11 +396,9 @@ func parseRuntimeIndexModel(doc rawRuntimeIndexModel) (diskModelRecord, bool) {
 		PoolLimitBytes: doc.PoolLimitBytes,
 		FootprintBytes: doc.FootprintBytes,
 		PIDFile:        strings.TrimSpace(doc.PIDFile),
-		Engine:         normalizeEngineName(doc.Engine),
+		Engine:         kitFamily(doc.Engine),
 		BaseURL:        strings.TrimSpace(doc.BaseURL),
 		HealthURL:      strings.TrimSpace(doc.HealthURL),
-		SlotsURL:       derefString(doc.SlotsURL),
-		MetricsURL:     derefString(doc.MetricsURL),
 		PiSpec:         piSpec,
 	}
 	if piSpec != nil && piSpec.ContextTokens > 0 {
@@ -431,6 +434,29 @@ func readDiskModelRecords(stateDir string) diskScanResult {
 		}
 	}
 	return scanLibraryModelFiles(stateDir)
+}
+
+// A partial runtime index can omit independently loaded models. Lifecycle
+// decisions need the full inventory, with the index winning for duplicate IDs.
+func readLifecycleModelRecords(stateDir string) diskScanResult {
+	scan := readDiskModelRecords(stateDir)
+	if scan.fromRuntimeIndex {
+		fallback := scanLibraryModelFiles(stateDir)
+		scan.records = mergeDiskRecords(scan.records, fallback.records)
+		scan.dirExists = scan.dirExists || fallback.dirExists
+		scan.hadParseErrors = scan.hadParseErrors || fallback.hadParseErrors
+	}
+	return scan
+}
+
+func (scan diskScanResult) loadedModelIDs() []string {
+	var ids []string
+	for _, rec := range scan.records {
+		if rec.State == "loaded" {
+			ids = append(ids, rec.ID)
+		}
+	}
+	return ids
 }
 
 // scanLibraryModelFiles scans $LOCALMODELS_STATE/library/models/*.json directly
@@ -584,24 +610,12 @@ func parseDiskModelRecord(raw []byte) (diskModelRecord, bool) {
 		UpdatedAt:             strings.TrimSpace(doc.UpdatedAt),
 	}
 	if strings.TrimSpace(doc.Engine) != "" {
-		rec.Engine = normalizeEngineName(doc.Engine)
+		rec.Engine = kitFamily(doc.Engine)
 	}
 	if doc.Plan != nil {
 		if doc.Plan.Endpoint != nil {
 			rec.BaseURL = strings.TrimSpace(doc.Plan.Endpoint.BaseURL)
 			rec.ServedModel = strings.TrimSpace(doc.Plan.Endpoint.Model)
-			rec.SlotsURL = derefString(doc.Plan.Endpoint.SlotsPath)
-			rec.MetricsURL = derefString(doc.Plan.Endpoint.MetricsPath)
-		}
-		launchRuntime := ""
-		if doc.Plan.Launch != nil {
-			launchRuntime = doc.Plan.Launch.Runtime
-		}
-		if launchRuntime == "" && strings.TrimSpace(doc.Engine) != "" {
-			launchRuntime = doc.Engine
-		}
-		if len(bytes.TrimSpace(doc.Plan.Engine)) > 0 || launchRuntime != "" {
-			rec.Engine = engineFromPlan(doc.Plan.Engine, launchRuntime)
 		}
 		if doc.Plan.Placement != nil {
 			if pool := strings.TrimSpace(doc.Plan.Placement.Pool); pool != "" {
@@ -757,9 +771,6 @@ func (rec diskModelRecord) toDirectPiSpec() (DirectPiModelSpec, bool) {
 	}
 	if rec.PiSpec != nil {
 		spec := *rec.PiSpec
-		if rec.Engine != "" {
-			spec.Engine = rec.Engine
-		}
 		spec.BaseURL = strings.TrimSpace(spec.BaseURL)
 		if spec.BaseURL == "" {
 			spec.BaseURL = strings.TrimSpace(rec.BaseURL)
@@ -848,7 +859,6 @@ func (rec diskModelRecord) toDirectPiSpec() (DirectPiModelSpec, bool) {
 		Efforts:       efforts,
 		DefaultEffort: ResolveLocalDefaultEffort(efforts, ""),
 		APIKeyFile:    rec.APIKeyFile,
-		Engine:        rec.Engine,
 	}, true
 }
 
@@ -894,32 +904,19 @@ func managedPiMatchesLocalSpec(stateDir string, spec DirectPiModelSpec) bool {
 	if expectedAPI == "" {
 		expectedAPI = "openai-completions"
 	}
-	expectedBaseURL := strings.TrimRight(strings.TrimSpace(spec.BaseURL), "/")
-	expectedKey := escapePiConfigLiteral(readLocalAPIKey(spec.APIKeyFile))
-	if entry.BaseURL != expectedBaseURL || entry.API != expectedAPI || entry.APIKey != expectedKey {
+	want := spec.piEndpoint()
+	if entry.BaseURL != want.BaseURL || entry.API != expectedAPI || entry.APIKey != want.APIKey ||
+		spec.kit != nil && !maps.Equal(entry.Headers, want.Headers) {
 		return false
 	}
-	thinkingControl := ""
-	if expectedAPI == "openai-completions" && len(spec.Efforts) > 0 {
-		thinkingControl = normalizePiThinkingControl(spec.ThinkingControl)
-		if thinkingControl == "" {
-			thinkingControl = inferExistingPiThinkingControl(entry, expectedBaseURL, expectedAPI, spec.Model)
-		}
-	}
-	expectedCompat := piModelCompatForEndpointWithThinking(expectedAPI, expectedBaseURL, thinkingControl)
-	expectedReasoning := len(normalizedLocalEfforts(spec.Efforts)) > 0
-	expectedMap := piThinkingLevelMapForControl(spec.Efforts, thinkingControl, false)
-	expectedContextWindow := spec.ContextTokens
-	if expectedContextWindow == 0 {
-		expectedContextWindow = defaultLocalContext
-	}
+	caps := spec.PiCapabilities()
 	matchedModel := slices.ContainsFunc(entry.Models, func(model piModelEntry) bool {
 		return model.ID == spec.Model &&
-			model.ContextWindow == expectedContextWindow &&
-			model.MaxTokens == resolveManagedPiMaxTokens(expectedContextWindow, &model) &&
-			samePiModelCompat(model.Compat, expectedCompat) &&
-			model.Reasoning == expectedReasoning &&
-			thinkingLevelMapsEqual(model.ThinkingLevelMap, expectedMap)
+			model.ContextWindow == caps.ContextWindow &&
+			model.MaxTokens == caps.tokens.resolve(caps.ContextWindow, &model) &&
+			samePiModelCompat(model.Compat, caps.Adapter.Compat) &&
+			model.Reasoning == caps.Reasoning &&
+			thinkingLevelMapsEqual(model.ThinkingLevelMap, caps.Adapter.Levels)
 	})
 	if !matchedModel {
 		return false
@@ -1007,4 +1004,34 @@ func probeFastLoopbackHealth(ctx context.Context, healthURL string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, fastPathHealthTimeout)
 	defer cancel()
 	return gatewayAnswers(probeCtx, healthURL)
+}
+
+// Downloaded models alone must not activate or upgrade a deferred Kit.
+func hasWorkloadToRestore(state string) bool {
+	if state == "" {
+		return false
+	}
+	ids, hasResume := ReadResumeLocalModels(state)
+	if len(ids) > 0 {
+		return true
+	}
+	scan := readLifecycleModelRecords(state)
+	if len(scan.loadedModelIDs()) > 0 {
+		return true
+	}
+	// Older local installs can have a selected plan but no model-source.json.
+	if !hasResume && len(scan.records) > 0 && ReadOverlay(state) == nil &&
+		matchFallbackRestoreModel(scan.records, "", readSavedPlanModelID(state)) != "" {
+		return true
+	}
+	return hasLocalAudioWorkload(state)
+}
+
+func hasLocalAudioWorkload(state string) bool {
+	for _, kind := range []string{sidecarKindSpeech, sidecarKindTts} {
+		if _, ok := readSidecarRuntimeHealthURL(state, kind); ok || hasAnyLiveSidecarDiskJob(state, kind) {
+			return true
+		}
+	}
+	return false
 }

@@ -11,7 +11,11 @@ import { Link } from "react-router";
 import { Icon } from "@/components/ui/icon";
 import { commonMessages } from "@/i18n/common.messages";
 import { RichMessage, useT } from "@/i18n/use-translation";
-import { meetingPath, useMeetings } from "@/features/memory/memory-queries";
+import {
+  meetingPath,
+  meetingSummaryStatus,
+  useMeetings,
+} from "@/features/memory/memory-queries";
 import { teamHubData } from "@/features/teamhub/teamhub-api";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import type {
@@ -165,12 +169,17 @@ function FullNotesStatus({
   recovery: Recovery;
   tenantId: string;
 }) {
-  // Refreshing stops once this meeting's full notes are written.
-  const meetings = useMeetings(tenantId, (entries) =>
-    Boolean(findMeeting(entries, captureId)?.meeting?.summary_ready),
-  );
+  // Refreshing stops once this meeting's full notes are ready or will not be written.
+  const meetings = useMeetings(tenantId, (entries) => {
+    const found = findMeeting(entries, captureId)?.meeting;
+    return Boolean(found && meetingSummaryStatus(found) !== "pending");
+  });
   const meeting = meetings.data && findMeeting(meetings.data, captureId);
-  const ready = Boolean(meeting?.meeting?.summary_ready);
+  const summaryStatus = meeting?.meeting
+    ? meetingSummaryStatus(meeting.meeting)
+    : "pending";
+  const ready = summaryStatus === "ready";
+  const unavailable = !recovering(recovery) && summaryStatus === "unavailable";
   const partial = recovery === "failed";
   const t = useT();
   return (
@@ -188,6 +197,19 @@ function FullNotesStatus({
                   : chatMessages.fullNotesReady,
               )}
             </strong>
+          </span>
+          <Link
+            className="card-link card-primary"
+            to={meetingPath(tenantId, meeting.id)}
+          >
+            {t(commonMessages.open)}
+            <Icon icon={ArrowRight01Icon} size={14} />
+          </Link>
+        </>
+      ) : unavailable && meeting ? (
+        <>
+          <span className="min-w-0 flex-1">
+            {t(chatMessages.fullNotesUnavailable)}
           </span>
           <Link
             className="card-link card-primary"

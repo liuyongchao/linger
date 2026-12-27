@@ -304,7 +304,17 @@ processTest(
       tenantId: owner.tenantId,
       agentActorId: "actor-pi-own-key",
     };
-    const piModel = "localmodels-lib-fixture/model";
+    const kitToken = "f".repeat(43);
+    const runtime = JSON.parse(
+      await readFile(
+        "../computer/local-daemon/internal/localmodels/testdata/model-runtime-v1.json",
+        "utf8",
+      ),
+    ) as {
+      model_id: string;
+      instance_id: string;
+      resources: { effective_context_window: number };
+    };
     const token = runnerToken(computerId, owner.tenantId, owner.ownerActorId);
     const gateway = createTestRunnerGateway({
       computerDaemonIdentityVerifier: createComputerDaemonIdentityVerifier(),
@@ -332,9 +342,22 @@ processTest(
       ],
     });
     const inputs: string[] = [];
-    const authHeaders: Array<string | undefined> = [];
+    const chatHeaders: IncomingMessage["headers"][] = [];
     const sessionErrors: string[] = [];
     const server = createServer((request, response) => {
+      if (
+        request.method === "GET" &&
+        request.url === `/v1/runtimes/${runtime.model_id}` &&
+        request.headers.authorization === `Bearer ${kitToken}`
+      ) {
+        response.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            schema: "localmodels.runtimes/v1",
+            models: [runtime],
+          }),
+        );
+        return;
+      }
       if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
         response.writeHead(404).end();
         return;
@@ -345,7 +368,7 @@ processTest(
       });
       request.once("end", () => {
         inputs.push(input);
-        authHeaders.push(request.headers.authorization);
+        chatHeaders.push(request.headers);
         const content = input.includes("Memory fixture evidence")
           ? '{"answer":"memory"}'
           : "Wiki fixture reply.";
@@ -391,36 +414,17 @@ processTest(
       );
       const binary = path.join(root, "bin", "linger-computer-daemon");
       const config = path.join(root, "computer.json");
-      const profile = path.join(
-        root,
-        "daemon-state",
-        "model-source",
-        "pi-home",
-        ".pi",
-        "agent",
-      );
+      const modelState = path.join(root, "daemon-state", "model-source");
+      const profile = path.join(modelState, "pi-home", ".pi", "agent");
       const credential = path.join(root, "runner-token");
       await mkdir(profile, { recursive: true });
       await Promise.all([
         installDaemonBinary(binary),
         writeFile(credential, token, { mode: 0o600 }),
         writeFile(
-          path.join(profile, "settings.json"),
-          JSON.stringify({
-            defaultProvider: "localmodels-lib-fixture",
-            defaultModel: "model",
-          }),
-        ),
-        writeFile(
           path.join(profile, "models.json"),
           JSON.stringify({
             providers: {
-              "localmodels-lib-fixture": {
-                baseUrl: `http://127.0.0.1:${port}/v1`,
-                api: "openai-completions",
-                apiKey: "fixture",
-                models: [{ id: "model" }],
-              },
               // Stands in for the person's own BYOK endpoint and API key.
               "localmodels-byok": {
                 baseUrl: `http://127.0.0.1:${port}/v1`,
@@ -456,6 +460,28 @@ processTest(
           { mode: 0o600 },
         ),
       ]);
+      // Let the Daemon bind the default Pi model to a live Kit instance.
+      const apply = execFileAsync(
+        binary,
+        [
+          "model-source",
+          "apply",
+          "--json",
+          "--state-dir",
+          modelState,
+          "--mode",
+          "local",
+          "--model",
+          runtime.model_id,
+          "--kit-url",
+          `http://127.0.0.1:${port}`,
+        ],
+        { timeout: 10_000 },
+      );
+      apply.child.stdin?.end(kitToken);
+      const { runtime_model: piModel } = JSON.parse((await apply).stdout) as {
+        runtime_model: string;
+      };
       let stderr = "";
       child = startDaemon(
         binary,
@@ -499,7 +525,7 @@ processTest(
       ).resolves.toEqual({
         output: { answer: "memory" },
         model: piModel,
-        contextWindow: 128_000,
+        contextWindow: runtime.resources.effective_context_window,
       });
       await expect(
         model.chain(
@@ -510,7 +536,7 @@ processTest(
       ).resolves.toEqual({
         output: "Wiki fixture reply.",
         model: piModel,
-        contextWindow: 128_000,
+        contextWindow: runtime.resources.effective_context_window,
       });
       expect(inputs).toHaveLength(2);
       expect(inputs[1]).toContain("Wiki fixture evidence");
@@ -532,9 +558,12 @@ processTest(
       });
       expect(inputs).toHaveLength(3);
       expect(inputs[2]).toContain("Own key evidence");
-      expect(authHeaders).toEqual([
-        "Bearer fixture",
-        "Bearer fixture",
+      expect(
+        chatHeaders.map((headers) => headers["x-localmodels-instance"]),
+      ).toEqual([runtime.instance_id, runtime.instance_id, undefined]);
+      expect(chatHeaders.map((headers) => headers.authorization)).toEqual([
+        `Bearer ${kitToken}`,
+        `Bearer ${kitToken}`,
         "Bearer fixture-own-key",
       ]);
       expect(inputs.every((input) => !input.includes('"tools":[{'))).toBe(true);

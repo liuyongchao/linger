@@ -291,7 +291,7 @@ jobs:
           set -euo pipefail
           (
             cd apps/computer/local-daemon
-            go test ./internal/provider/native -run TestDesktopKitInstallsRuntimesTheDaemonAccepts -count=1
+            go test ./internal/runtimesetup -run TestSubscriptionLock -count=1
           )
       - name: Upload Ed25519-signed localmodels manifest
         if: steps.version.outputs.localmodels_version != ''

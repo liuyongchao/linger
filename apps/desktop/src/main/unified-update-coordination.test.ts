@@ -78,8 +78,13 @@ describe("Unified Release single-source update coordination (UpdaterModule + Bun
     baseSha256?: string;
     baseSize?: number;
     updaterCheckDelayMs?: number;
+    bundleCheckDelayMs?: number;
     bundleCheckIntervalMs?: number;
     bundleRetryDelayMs?: number;
+    fetchOverride?: (
+      url: string,
+      defaultFetch: () => Promise<Response>,
+    ) => Promise<Response>;
   }) {
     const feedBase = options.feedBaseUrl ?? DEFAULT_FEED_URL;
     const targetPlatform = options.platform ?? "darwin";
@@ -172,13 +177,19 @@ describe("Unified Release single-source update coordination (UpdaterModule + Bun
     const mockFetch = (async (input: string | URL | Request) => {
       const url = input.toString();
       requestedUrls.push(url);
-      if (options.failShellDownload && url.endsWith(".app.tar.gz")) {
-        return new Response("server error", { status: 500 });
+      const defaultFetch = async () => {
+        if (options.failShellDownload && url.endsWith(".app.tar.gz")) {
+          return new Response("server error", { status: 500 });
+        }
+        const data = files.get(url);
+        return data
+          ? new Response(new Uint8Array(data), { status: 200 })
+          : new Response("not found", { status: 404 });
+      };
+      if (options.fetchOverride) {
+        return await options.fetchOverride(url, defaultFetch);
       }
-      const data = files.get(url);
-      return data
-        ? new Response(new Uint8Array(data), { status: 200 })
-        : new Response("not found", { status: 404 });
+      return await defaultFetch();
     }) as unknown as typeof fetch;
 
     const config = new ConfigStore(path.join(root, "config.json"), {
@@ -227,7 +238,7 @@ describe("Unified Release single-source update coordination (UpdaterModule + Bun
       target: "darwin-arm64",
       enabled: true,
       isLocalMode: () => isLocalMode,
-      checkDelayMs: 60 * 60_000,
+      checkDelayMs: options.bundleCheckDelayMs ?? 60 * 60_000,
       ...(options.bundleCheckIntervalMs !== undefined
         ? { checkIntervalMs: options.bundleCheckIntervalMs }
         : {}),
@@ -248,20 +259,23 @@ describe("Unified Release single-source update coordination (UpdaterModule + Bun
                 : undefined,
             background,
           });
-          return { failed: updater.state().kind === "failed" };
+          return { failed: updater.lastCheckFailed() };
         }
-        await updater.check();
-        return { failed: updater.state().kind === "failed" };
+        await updater.check({ background });
+        return { failed: updater.lastCheckFailed() };
       },
-      onManifestMissing: async ({ channel }) => {
+      onManifestMissing: async ({ channel, background }) => {
         if (channel === "stable") {
-          await updater.check();
-          return { failed: updater.state().kind === "failed" };
+          await updater.check({ background });
+          return { failed: updater.lastCheckFailed() };
         }
         return { failed: false };
       },
       onCompatibleManifest: () => {
         updater.clearFailure();
+      },
+      onPromoteManualCheck: () => {
+        updater.promoteActiveCheck();
       },
     });
     bundleUpdaterRef.current = bundleUpdater;
@@ -1067,6 +1081,151 @@ describe("Unified Release single-source update coordination (UpdaterModule + Bun
       });
     } finally {
       await harness.host.stop("quit");
+    }
+  });
+
+  it("propagates manual check promotion across the BundleUpdater -> Updater delegation boundary when a background poll is already fetching the shell manifest", async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseShellFetch: (() => void) | undefined;
+      const harness = await createHarness({
+        shellVersion: "0.2.5",
+        manifestV3: null,
+        manifestV2Version: null,
+        bundleCheckDelayMs: 20,
+        bundleRetryDelayMs: 50,
+        fetchOverride: async (url, defaultFetch) => {
+          if (url.endsWith("/manifest.json")) {
+            await new Promise<void>((resolve) => {
+              releaseShellFetch = resolve;
+            });
+            throw new Error("net::ERR_INTERNET_DISCONNECTED");
+          }
+          return await defaultFetch();
+        },
+      });
+      try {
+        // Trigger scheduled background poll: app-manifest.json returns 404,
+        // delegating to updater.check({ background: true }) which pauses on manifest.json.
+        await vi.advanceTimersByTimeAsync(20);
+        expect(releaseShellFetch).toBeDefined();
+
+        // User manually clicks Check for Updates AFTER delegation already started.
+        const manual = checkDesktopUpdates({
+          updater: harness.updater,
+          bundleUpdater: harness.bundleUpdater,
+        });
+        releaseShellFetch!();
+        await manual;
+
+        // Delegated shell failure must surface (not stay silent as idle).
+        expect(harness.updater.state()).toEqual({
+          kind: "failed",
+          error: expect.stringContaining("net::ERR_INTERNET_DISCONNECTED"),
+          phase: "check",
+          errorCode: "network",
+        });
+        const merged = mergeDesktopUpdateState({
+          shellState: shellUpdateView(harness.updater.state()),
+          orchestratorState: { kind: "idle" },
+          bundleState: harness.bundleUpdater.state(),
+          bundleLastCheckSucceeded: harness.bundleUpdater.lastCheckSucceeded(),
+          hasCustomV2Feed: false,
+        });
+        expect(merged).toEqual({
+          kind: "failed",
+          error: expect.stringContaining("net::ERR_INTERNET_DISCONNECTED"),
+          phase: "check",
+          errorCode: "network",
+        });
+      } finally {
+        await harness.host.stop("quit");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves prior shell-required state when a subsequent background poll hits 404 app-manifest and delegated fallback fails offline", async () => {
+    vi.useFakeTimers();
+    try {
+      const work = makeTempDir("linger-unified-bg-fallback-");
+      const p1 = path.join(work, "p1");
+      mkdirSync(p1, { recursive: true });
+      await writeFile(path.join(p1, "index.html"), "v0.2.7", "utf8");
+      const pack = await packDeterministicTarZst(p1, work, "web");
+
+      const manifestV3 = makeUnifiedManifest({
+        appVersion: "0.2.7",
+        minShellVersion: "0.2.6",
+        webPack: pack,
+        basePack: pack,
+      });
+      // Omit manifestV3.shell so initial discovery leaves BundleUpdater in
+      // `shell-required` while UpdaterModule stays `idle` (download-shell UX).
+      const shelllessManifest: AppManifestV3 = {
+        ...manifestV3,
+        shell: undefined,
+      };
+      let phase: "initial" | "fallback-offline" = "initial";
+      const harness = await createHarness({
+        shellVersion: "0.2.4",
+        manifestV3: shelllessManifest,
+        manifestV2Version: null,
+        bundleCheckDelayMs: 20,
+        bundleCheckIntervalMs: 1_000,
+        bundleRetryDelayMs: 50,
+        fetchOverride: async (url, defaultFetch) => {
+          if (phase === "fallback-offline") {
+            if (url.endsWith("/app-manifest.json")) {
+              return new Response("not found", { status: 404 });
+            }
+            if (url.endsWith("/manifest.json")) {
+              throw new Error("net::ERR_INTERNET_DISCONNECTED");
+            }
+          }
+          return await defaultFetch();
+        },
+      });
+      try {
+        // 1. Initial scheduled poll discovers shell-required (Shell updater stays idle).
+        await vi.advanceTimersByTimeAsync(20);
+        expect(harness.bundleUpdater.state()).toEqual({
+          kind: "shell-required",
+          version: "0.2.7",
+          minShellVersion: "0.2.6",
+        });
+        expect(harness.updater.state()).toEqual({ kind: "idle" });
+
+        // 2. Next scheduled poll hits 404 on app-manifest.json and delegates to
+        // UpdaterModule, which fails offline -> BundleUpdater preserves shell-required
+        // instead of clearing the available update to idle.
+        phase = "fallback-offline";
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(harness.bundleUpdater.state()).toEqual({
+          kind: "shell-required",
+          version: "0.2.7",
+          minShellVersion: "0.2.6",
+        });
+        expect(harness.updater.state()).toEqual({ kind: "idle" });
+        const merged = mergeDesktopUpdateState({
+          shellState: shellUpdateView(harness.updater.state()),
+          orchestratorState: { kind: "idle" },
+          bundleState: harness.bundleUpdater.state(),
+          bundleLastCheckSucceeded: harness.bundleUpdater.lastCheckSucceeded(),
+          hasCustomV2Feed: false,
+        });
+        expect(merged).toEqual({
+          kind: "available",
+          version: "0.2.6",
+          scope: "shell",
+          action: "download-shell",
+        });
+      } finally {
+        await harness.host.stop("quit");
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

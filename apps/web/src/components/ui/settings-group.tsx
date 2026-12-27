@@ -38,7 +38,7 @@ export function SettingsGroup({
           ) : null}
         </div>
       ) : null}
-      <div className="overflow-hidden rounded-xl bg-card shadow-outline">
+      <div className="overflow-hidden rounded-xl bg-app-raised">
         {/* Pulls the first row's top hairline under the rounded edge. */}
         <div className="-mt-px">{children}</div>
       </div>

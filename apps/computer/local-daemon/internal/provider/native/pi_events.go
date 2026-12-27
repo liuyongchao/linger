@@ -556,10 +556,8 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 		}
 	}
 	var fallbackModel string
-	var endpoints map[string]piProviderEndpointMeta
 	if t.proc != nil {
 		fallbackModel = t.proc.modelID()
-		endpoints = t.proc.providerEndpoints
 	}
 	t.mu.Lock()
 	requestMaxTokens := t.requestMaxTokens
@@ -641,7 +639,7 @@ func (t *piTurn) applyMessageEnd(message piWireMessage, observed time.Time) {
 		total.Reasoning += count.Reasoning
 		t.usage[model] = total
 	}
-	kvObs, hasKVObs := t.buildTurnKVCacheObservationLocked(message, fallbackModel, endpoints)
+	kvObs, hasKVObs := t.buildTurnKVCacheObservationLocked(message, fallbackModel)
 	t.mu.Unlock()
 	if hasKVObs {
 		t.logTurnKVCache(kvObs)

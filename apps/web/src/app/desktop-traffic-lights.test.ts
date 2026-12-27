@@ -18,6 +18,7 @@ beforeEach(() => {
 });
 
 const insetShell = ':root[data-desktop-shell][data-desktop-chrome="inset"]';
+const overlayShell = ':root[data-desktop-chrome="overlay"]';
 const collapsedShell = ".app-shell:not(:has(.app-secondary-navigation))";
 const desktopMedia = "(min-width: 48rem)";
 const mediumDesktopMedia = "(min-width: 48rem) and (max-width: 63.999rem)";
@@ -86,6 +87,7 @@ describe("desktop macOS traffic-light clearance", () => {
 
     expect(toolbarPaddingSelectors.length).toBeGreaterThan(0);
     for (const { media, selector } of toolbarPaddingSelectors) {
+      if (selector.startsWith(overlayShell)) continue;
       expect(selector).toContain(insetShell);
       const isMaximized =
         selector.includes('.panel-sidebar[data-maximized="true"]') &&
@@ -129,21 +131,40 @@ describe("desktop macOS traffic-light clearance", () => {
     ).toBe(true);
   });
 
-  it("preserves the macOS inset window drag strip and interactive no-drag exclusions", () => {
-    const dragStrip = matchingRules(
-      ':root[data-desktop-chrome="inset"] body::before',
-    );
+  it("preserves the window drag strip and interactive no-drag exclusions", () => {
+    const dragStrip = matchingRules(":root[data-desktop-chrome] body::before");
     expect(dragStrip.some((rule) => rule.style.pointerEvents === "none")).toBe(
       true,
     );
     // jsdom's CSSOM drops non-standard -webkit-app-region declarations, so
     // guard those directly from the parsed stylesheet source.
     expect(appStyles).toMatch(
-      /:root\[data-desktop-chrome="inset"\]\s+body::before\s*\{[^}]*-webkit-app-region:\s*drag;/s,
+      /:root\[data-desktop-chrome\]\s+body::before\s*\{[^}]*-webkit-app-region:\s*drag;/s,
     );
     expect(appStyles).toMatch(
-      /:root\[data-desktop-chrome="inset"\]\s+:is\([^{]*button[^{]*\[role="tab"\][^{]*\)\s*\{[^}]*-webkit-app-region:\s*no-drag;/s,
+      /:root\[data-desktop-chrome\]\s+:is\([^{]*button[^{]*\[role="tab"\][^{]*\)\s*\{[^}]*-webkit-app-region:\s*no-drag;/s,
     );
+  });
+});
+
+describe("desktop Windows caption-button clearance", () => {
+  it("keeps header controls out of the top right corner", () => {
+    for (const selector of [
+      ".desktop-frame-bar",
+      ".app-work-surface > header",
+      ".panel-sidebar-body > :first-child",
+      ".room-profile-panel > header",
+    ])
+      expect(
+        matchingRules(`${overlayShell} ${selector}`).map(
+          (rule) => rule.style.paddingRight,
+        ),
+      ).toEqual(["var(--desktop-controls-width)"]);
+    expect(
+      matchingRules(
+        `${overlayShell} .app-room-layout:not([data-detail-open="true"]) .room-header > :last-child`,
+      ).map((rule) => rule.style.marginRight),
+    ).toEqual(["var(--desktop-controls-width)"]);
   });
 });
 

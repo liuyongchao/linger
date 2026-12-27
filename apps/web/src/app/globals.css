@@ -28,6 +28,14 @@
   --color-app-action-hover: var(--app-action-hover);
   --color-app-action-active: var(--app-action-active);
   --color-app-action-foreground: var(--app-action-foreground);
+  --color-app-button: var(--app-button);
+  --color-app-button-hover: var(--app-button-hover);
+  --color-app-active: var(--app-active);
+  --color-app-switch-on: var(--app-switch-on);
+  --color-app-switch-off: var(--app-switch-off);
+  --color-app-raised: var(--app-raised);
+  --color-app-segment: var(--app-segment);
+  --color-app-tooltip: var(--app-tooltip);
   --color-app-accent: var(--app-accent);
   --color-app-accent-hover: var(--app-accent-hover);
   --color-app-accent-surface: var(--app-accent-surface);
@@ -196,11 +204,9 @@
   --chat-bubble-radius: 12px;
   --chat-bubble-padding-y: 8px;
   --chat-bubble-padding-x: 12px;
-  --chat-bubble-bg: hsl(var(--town-muted) / 0.7);
-  --chat-own-bubble-bg: var(--app-ink);
-  --chat-own-bubble-text: var(--app-surface);
-  /* An Agent reply's bubble: a lighter tint than the person's own. */
-  --chat-agent-bubble-bg: hsl(var(--town-muted) / 0.7);
+  --chat-bubble-bg: #ffffff;
+  --chat-own-bubble-bg: #95ec69;
+  --chat-own-bubble-text: #191919;
   --chat-quote-bg: hsl(var(--town-muted) / 0.4);
   --chat-quote-padding: 6px 12px;
   --chat-quote-font-size: 13px;
@@ -961,33 +967,6 @@ a[href][aria-disabled="true"],
   animation: app-dialog-backdrop 0.1s ease both;
 }
 
-/* Luminous porcelain confirmation dialog (v12 surface + pale warm veil). */
-.app-dialog.porcelain-confirm-dialog {
-  border-radius: 18px;
-  background: linear-gradient(
-    180deg,
-    rgb(255 255 255 / 97%) 0%,
-    rgb(248 248 245 / 95%) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 100%),
-    inset 0 0 0 0.5px rgb(255 255 255 / 88%),
-    0 0 0 0.5px rgb(22 22 20 / 9.5%),
-    0 24px 48px -12px rgb(22 22 20 / 14%),
-    0 8px 18px -6px rgb(22 22 20 / 6%);
-}
-
-.app-dialog.porcelain-confirm-dialog::backdrop {
-  background: light-dark(rgb(250 250 247 / 74%), var(--app-overlay));
-  -webkit-backdrop-filter: blur(16px) saturate(1.25);
-  backdrop-filter: blur(16px) saturate(1.25);
-}
-
-:root[data-theme="dark"] .app-dialog.porcelain-confirm-dialog {
-  background: hsl(var(--town-popover));
-  box-shadow: var(--town-shadow-xl);
-}
-
 .app-dialog.porcelain-confirm-dialog .app-dialog-header {
   padding: 20px 18px 8px 22px;
 }
@@ -1681,13 +1660,12 @@ a[href][aria-disabled="true"],
 }
 
 .room-nav-rename-btn-confirm {
-  background: hsl(var(--town-foreground) / 0.06);
+  background: var(--app-button);
   color: hsl(var(--town-foreground));
 }
 
 .room-nav-rename-btn-confirm:hover {
-  background: hsl(var(--town-foreground));
-  color: var(--app-action-foreground);
+  background: var(--app-button-hover);
 }
 
 .room-nav-rename-btn:disabled {
@@ -1824,19 +1802,15 @@ a[href][aria-disabled="true"],
 }
 
 @layer components {
-  .ui-button-compact {
-    height: 1.75rem;
-    border-radius: 999px;
-  }
-
+  .ui-button-compact,
   .ui-button-default {
-    height: 2rem;
-    border-radius: 6px;
+    height: 1.875rem;
+    border-radius: 999px;
   }
 
   .ui-button-large {
     height: 2.25rem;
-    border-radius: 8px;
+    border-radius: 999px;
     padding-inline: 1rem;
   }
 
@@ -1906,23 +1880,31 @@ a[href][aria-disabled="true"],
   background: var(--app-rail);
 }
 
-/* Desktop app on macOS: the page runs full height under the native traffic
-   lights (html[data-desktop-chrome="inset"], set by the desktop preload). The
-   sidebar starts below a strip that holds the lights. A strip as tall as the
-   page headers drags the window across its whole width; controls inside it
-   stay clickable because the drag area excludes them. */
-:root[data-desktop-chrome="inset"] {
-  --desktop-inset-top: 38px;
+/* Desktop app without a title bar: the page runs full height under the native
+   window buttons (html[data-desktop-chrome], set by the desktop preload). On
+   macOS ("inset") the sidebar starts below a strip that holds the traffic
+   lights. On Windows ("overlay") the caption buttons cover the top right
+   corner, --desktop-controls-width by --desktop-controls-height at any page
+   zoom. A strip as tall as the page headers drags the window across its whole
+   width; controls inside it stay clickable because the drag area excludes
+   them. */
+:root[data-desktop-chrome] {
   --desktop-drag-height: 44px;
 }
-:root[data-desktop-chrome="inset"] .app-shell {
+:root[data-desktop-chrome="inset"] {
+  --desktop-inset-top: 38px;
+}
+:root[data-desktop-chrome="overlay"] {
+  --desktop-drag-height: max(44px, var(--desktop-controls-height));
+}
+:root[data-desktop-chrome] .app-shell {
   border-radius: 0;
   box-shadow: none;
 }
 :root[data-desktop-chrome="inset"] .app-navigation {
   padding-top: var(--desktop-inset-top);
 }
-:root[data-desktop-chrome="inset"] body::before {
+:root[data-desktop-chrome] body::before {
   content: "";
   position: fixed;
   inset: 0 0 auto;
@@ -1931,7 +1913,7 @@ a[href][aria-disabled="true"],
   pointer-events: none;
   -webkit-app-region: drag;
 }
-:root[data-desktop-chrome="inset"]
+:root[data-desktop-chrome]
   :is(
     a,
     button,
@@ -1964,7 +1946,7 @@ a[href][aria-disabled="true"],
     0 6px 20px rgb(0 0 0 / 6%);
   --desktop-card-reach: -32px;
   /* The frame keeps its own sizes: every bar is as tall as the drag strip. */
-  --app-header-height: 44px;
+  --app-header-height: var(--desktop-drag-height, 44px);
   /* Wide enough to leave a strip of frame between the stops and the card;
      the stops sit centred across the whole of it. */
   --app-rail-width: 62px;
@@ -2012,14 +1994,13 @@ a[href][aria-disabled="true"],
     margin-inline: 0;
   }
   :root[data-desktop-shell] .room-secondary-navigation-header {
-    height: 44px;
     padding-inline: 10px;
   }
   :root[data-desktop-shell] .room-secondary-navigation-search {
     height: 30px;
     gap: 7px;
     border-radius: 9999px;
-    background: hsl(var(--town-foreground) / 0.05);
+    background: var(--app-field-surface);
     padding-inline: 12px;
     box-shadow: none;
     font-size: 14px;
@@ -2051,7 +2032,7 @@ a[href][aria-disabled="true"],
     font-size: 14px;
     font-weight: 500;
     text-transform: uppercase;
-    color: light-dark(rgb(0 0 0 / 40%), var(--app-muted));
+    color: var(--app-muted);
   }
   :root[data-desktop-shell]
     .room-secondary-navigation-list
@@ -2059,7 +2040,7 @@ a[href][aria-disabled="true"],
     > div
     > h2
     > button:hover {
-    color: light-dark(rgb(0 0 0 / 60%), var(--app-ink));
+    color: var(--app-ink);
   }
   :root[data-desktop-shell]
     .room-secondary-navigation-list
@@ -2072,10 +2053,13 @@ a[href][aria-disabled="true"],
   :root[data-desktop-shell] .room-secondary-navigation-list .group {
     border-radius: 12px;
   }
+  :root[data-desktop-shell] .room-secondary-navigation-list .group:hover {
+    background: rgb(128 128 128 / 10%);
+  }
   :root[data-desktop-shell]
     .room-secondary-navigation-list
-    .group:is([class~="bg-muted"], :hover) {
-    background: rgb(128 128 128 / 10%);
+    .group[class~="bg-muted"] {
+    background: hsl(var(--town-sidebar-muted));
   }
 
   /* Rail: larger stops, the open module marked by a darker icon only. The
@@ -2104,20 +2088,20 @@ a[href][aria-disabled="true"],
     width: 22px;
     height: 22px;
     margin-inline: 8px;
-    opacity: 0.4;
-    transition: opacity var(--app-micro-duration) ease;
+    color: var(--app-muted);
+    transition: color var(--app-micro-duration) ease;
   }
   :root[data-desktop-shell]
     .primary-navigation-items
     .room-rail-link:is(:hover, :focus-visible)
     > svg {
-    opacity: 0.7;
+    color: var(--app-ink);
   }
   :root[data-desktop-shell]
     .primary-navigation-items
     .room-rail-link[aria-current="page"]
     > svg {
-    opacity: 1;
+    color: var(--app-active);
   }
   :root[data-desktop-shell] .room-secondary-navigation-list .workspace-nav-row {
     gap: 6px;
@@ -2164,7 +2148,7 @@ a[href][aria-disabled="true"],
     margin: 0 0 var(--app-card-gap);
     padding-inline: 10px 8px;
     border-radius: var(--app-panel-radius) 0 0 var(--app-panel-radius);
-    background: var(--app-surface);
+    background: var(--room-list-surface);
     box-shadow: var(--app-card-shadow);
     clip-path: inset(
       var(--desktop-card-reach) 0 var(--desktop-card-reach)
@@ -2300,9 +2284,25 @@ a[href][aria-disabled="true"],
 :root[data-desktop-chrome="inset"] .desktop-frame-bar {
   padding-left: 24px;
 }
+/* The top right corner holds the Windows caption buttons. */
+:root[data-desktop-chrome="overlay"] .desktop-frame-bar,
+:root[data-desktop-chrome="overlay"] .app-work-surface > header,
+:root[data-desktop-chrome="overlay"] .panel-sidebar-body > :first-child,
+:root[data-desktop-chrome="overlay"] .room-profile-panel > header {
+  padding-right: var(--desktop-controls-width);
+}
+:root[data-desktop-chrome="overlay"]
+  .app-room-layout:not([data-detail-open="true"])
+  .room-header
+  > :last-child {
+  margin-right: var(--desktop-controls-width);
+}
+:root[data-desktop-chrome="overlay"] .chat-image-viewer-actions {
+  top: calc(var(--desktop-controls-height) + 8px);
+}
 .library-desktop-bar {
   flex-shrink: 0;
-  height: 44px;
+  height: var(--desktop-drag-height, 44px);
   background: var(--app-sidebar);
 }
 
@@ -2861,10 +2861,10 @@ a[href][aria-disabled="true"],
   order: 1;
 }
 
-/* Own Messages sit on the right even when a quote above is wider than the
-   bubble. */
-.room-message-card[data-current-actor="true"] .room-message-body-line {
-  justify-content: flex-end;
+/* Own images line up with the right edge of the bubbles around them. */
+.room-message-card[data-current-actor="true"]
+  button:has(> .chat-message-image) {
+  margin-left: auto;
 }
 
 /* Own Messages sit on the right even when a quote above makes the lane
@@ -2974,7 +2974,7 @@ a[href][aria-disabled="true"],
   .room-message-bubble
   .message-markdown
   :is(:not(pre) > code, pre) {
-  background: hsl(0 0% 100% / 0.14);
+  background: hsl(0 0% 0% / 0.07);
   color: inherit;
 }
 
@@ -3025,9 +3025,9 @@ a[href][aria-disabled="true"],
 }
 
 .message-composer-box {
-  border: 1px solid var(--app-border);
+  border: 1px solid var(--composer-line);
   border-radius: var(--composer-radius);
-  background: var(--color-card);
+  background: var(--composer-surface);
   padding: 8px;
   box-shadow: var(--town-shadow-sm);
   transition: border-color var(--app-micro-duration) var(--app-emphasized-curve);
@@ -3091,7 +3091,7 @@ a[href][aria-disabled="true"],
 
 .message-composer-send {
   background: var(--composer-send);
-  color: var(--app-action-foreground);
+  color: var(--app-ink);
   transition:
     background-color 140ms var(--ease-town-out),
     scale 110ms var(--chat-own-send-ease);
@@ -3426,8 +3426,8 @@ a[href][aria-disabled="true"],
 }
 
 /* The "Agent card": the Another Me card is soft paper that tilts toward
-   the pointer under a glow of the Agent's own colour. The open card fills
-   with that colour and its avatar grows to the card's full height. */
+   the pointer under a glow of the Agent's own colour. The open card takes the
+   same grey as any selected row. */
 .another-me-card {
   --am-ease: cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
@@ -3466,8 +3466,7 @@ a[href][aria-disabled="true"],
 }
 
 .another-me-card[data-active="true"] {
-  border-color: transparent;
-  background-color: var(--am-brand);
+  background-color: hsl(var(--town-sidebar-muted));
   box-shadow: none;
 }
 
@@ -3482,49 +3481,11 @@ a[href][aria-disabled="true"],
   gap: 10px;
   padding: 10px 8px;
   border-radius: 8px;
-  transition:
-    padding 0.45s var(--am-ease),
-    gap 0.45s var(--am-ease);
 }
 
 .another-me-card-link:focus-visible {
   outline: 2px solid var(--app-focus);
   outline-offset: -3px;
-}
-
-.another-me-card[data-active="true"] .another-me-card-link {
-  gap: 14px;
-  padding: 0 12px 0 0;
-}
-
-.another-me-card-avatar [role="img"] {
-  transition:
-    width 0.45s var(--am-ease),
-    height 0.45s var(--am-ease),
-    border-radius 0.45s var(--am-ease);
-}
-
-.another-me-card[data-active="true"] .another-me-card-avatar [role="img"],
-.another-me-card[data-active="true"]
-  .another-me-card-avatar
-  .agent-avatar-tile {
-  width: 64px;
-  height: 64px;
-  border-radius: 0;
-}
-
-.another-me-card-title,
-.another-me-card-sub {
-  transition: color 0.45s var(--am-ease);
-}
-
-.another-me-card[data-active="true"] .another-me-card-title {
-  color: var(--am-text);
-}
-
-.another-me-card[data-active="true"] .another-me-card-sub {
-  color: var(--am-text);
-  opacity: var(--am-sub-opacity);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3533,13 +3494,14 @@ a[href][aria-disabled="true"],
   }
 
   .another-me-card,
-  .another-me-card::before,
-  .app-secondary-navigation .another-me-card-link,
-  .another-me-card-avatar [role="img"],
-  .another-me-card-title,
-  .another-me-card-sub {
+  .another-me-card::before {
     transition: none;
   }
+}
+
+/* The full-size viewer omits this class, so it shows the original colours. */
+:root[data-theme="dark"] .chat-message-image {
+  filter: brightness(0.9);
 }
 
 /* The first-visit greeting: the figure pops in, then its words rise under it. */
@@ -3956,22 +3918,20 @@ a[href][aria-disabled="true"],
   max-width: 100%;
   height: 28px;
   padding: 0 8px 0 10px;
-  border: 1px solid hsl(var(--town-border));
   border-radius: 999px;
-  color: hsl(var(--town-foreground));
+  background: var(--app-choice);
+  color: var(--app-muted);
   font-size: 0.75rem;
   font-weight: 470;
   line-height: 18px;
   letter-spacing: 0.02em;
-  transition:
-    background-color var(--app-micro-duration) var(--app-emphasized-curve),
-    border-color var(--app-micro-duration) var(--app-emphasized-curve);
+  transition: background-color var(--app-micro-duration)
+    var(--app-emphasized-curve);
 }
 
 .select-pill:hover:not(:disabled),
 .select-pill[aria-expanded="true"] {
-  border-color: hsl(var(--town-foreground) / 0.15);
-  background-color: hsl(var(--town-accent));
+  background-color: var(--app-button-hover);
 }
 
 .select-pill:focus-visible {
@@ -3979,11 +3939,10 @@ a[href][aria-disabled="true"],
   box-shadow: 0 0 0 2px var(--app-ring);
 }
 
-/* A pill that opens a list draws no outline; choice pills keep theirs. */
-button.select-pill[role="combobox"],
-button.select-pill[role="combobox"]:hover:not(:disabled),
-button.select-pill[role="combobox"][aria-expanded="true"] {
-  border-color: transparent;
+/* A pill that opens a list has no fill at rest. */
+button.select-pill[role="combobox"]:not(:hover, [aria-expanded="true"]) {
+  background: transparent;
+  color: var(--app-ink);
 }
 
 /* A pill that is one of several choices (weekdays, quick times) fills when
@@ -3992,9 +3951,8 @@ button.select-pill[role="combobox"][aria-expanded="true"] {
 .select-pill[aria-pressed="true"]:hover:not(:disabled),
 input:checked + .select-pill,
 input:checked + .select-pill:hover {
-  border-color: hsl(var(--town-primary));
-  background-color: hsl(var(--town-primary));
-  color: hsl(var(--town-primary-foreground));
+  background-color: var(--app-choice-selected);
+  color: var(--app-ink);
 }
 
 input:focus-visible + .select-pill {
@@ -4495,8 +4453,9 @@ input:focus-visible + .select-pill {
   max-width: 16rem;
   padding: 4px 8px;
   border-radius: 6px;
-  background: hsl(var(--town-primary));
-  color: hsl(var(--town-primary-foreground));
+  background: var(--app-tooltip);
+  box-shadow: var(--town-shadow-md);
+  color: var(--app-ink);
   font-size: 0.75rem;
   font-weight: 400;
   line-height: 18px;
@@ -5333,6 +5292,10 @@ input:focus-visible + .select-pill {
   color: hsl(var(--town-sidebar-foreground));
 }
 
+.primary-navigation-items .room-rail-link[aria-current="page"] > svg {
+  color: var(--app-active);
+}
+
 .primary-navigation-items .room-rail-link > svg {
   width: 20px;
   height: 20px;
@@ -5373,12 +5336,12 @@ input:focus-visible + .select-pill {
 }
 
 /* Keyboard focus gets the same readable label as pointer hover, drawn as a
-   Town tooltip: inverted primary pill, 12px caption, a short ringed shadow. */
+   tooltip: 12px caption, a short ringed shadow. */
 .app-navigation[data-expanded="false"] .room-rail-link:focus-visible {
   width: max-content;
   padding-right: 10px;
-  background: hsl(var(--town-primary));
-  color: hsl(var(--town-primary-foreground));
+  background: var(--app-tooltip);
+  color: var(--app-ink);
   font-size: 12px;
   font-weight: 400;
   box-shadow:
@@ -5402,8 +5365,8 @@ input:focus-visible + .select-pill {
   .app-navigation[data-expanded="false"] .room-rail-link:hover {
     width: max-content;
     padding-right: 10px;
-    background: hsl(var(--town-primary));
-    color: hsl(var(--town-primary-foreground));
+    background: var(--app-tooltip);
+    color: var(--app-ink);
     font-size: 12px;
     font-weight: 400;
     box-shadow: var(--town-shadow-md);
@@ -5457,7 +5420,9 @@ input:focus-visible + .select-pill {
     transition: none;
     transform: none !important;
   }
-  .app-navigation[data-expanded="false"] .primary-navigation-label {
+  .app-navigation[data-expanded="false"]
+    .room-rail-link:not(:hover, :focus-visible)
+    .primary-navigation-label {
     transform: translateY(-50%) !important;
   }
 }
@@ -5645,8 +5610,8 @@ input:focus-visible + .select-pill {
   place-items: center;
 }
 .library-file-check input:checked {
-  background: var(--app-ink);
-  border-color: var(--app-ink);
+  background: var(--app-active);
+  border-color: var(--app-active);
 }
 .library-file-check input:checked::after {
   content: "";
@@ -5965,8 +5930,7 @@ input:focus-visible + .select-pill {
   flex-shrink: 0;
   border: 2px solid transparent;
   border-radius: 999px;
-  background: hsl(var(--town-input));
-  box-shadow: var(--town-shadow-sm);
+  background: var(--app-switch-off);
   cursor: pointer;
   transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -5978,12 +5942,12 @@ input:focus-visible + .select-pill {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: hsl(var(--town-background));
+  background: #ffffff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
   transition: transform 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 .agent-connector-switch:checked {
-  background: hsl(var(--town-primary));
+  background: var(--app-switch-on);
 }
 .agent-connector-switch:checked::before {
   transform: translateX(12px);
@@ -6277,8 +6241,9 @@ input:focus-visible + .select-pill {
   z-index: 50;
   padding: 5px 9px;
   border-radius: var(--radius-md);
-  background: var(--app-ink);
-  color: var(--app-action-foreground);
+  background: var(--app-tooltip);
+  color: var(--app-ink);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.16);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -6297,7 +6262,7 @@ input:focus-visible + .select-pill {
   bottom: 0;
   height: 2px;
   border-radius: 9999px;
-  background: var(--app-ink);
+  background: var(--app-active);
   pointer-events: none;
   transition:
     left 0.3s cubic-bezier(0.16, 1, 0.3, 1),
@@ -6310,11 +6275,6 @@ input:focus-visible + .select-pill {
   .meeting-tip {
     animation: none;
   }
-}
-
-/* An Agent reply sits in its own, lighter bubble. */
-.room-message-card[data-author-kind="agent"] .room-message-bubble {
-  --room-bubble-background: var(--chat-agent-bubble-bg);
 }
 
 .voice-window-title {
@@ -6348,10 +6308,9 @@ input:focus-visible + .select-pill {
   }
 }
 
-/* Voice windows can be dragged up under the macOS window drag strip; they
-   keep their own drag and controls there instead of moving the app window. */
-:root[data-desktop-chrome="inset"]
-  :is(.voice-mode-window, .recording-window-frame) {
+/* Voice windows can be dragged up under the window drag strip; they keep
+   their own drag and controls there instead of moving the app window. */
+:root[data-desktop-chrome] :is(.voice-mode-window, .recording-window-frame) {
   -webkit-app-region: no-drag;
 }
 
@@ -7188,8 +7147,9 @@ input:focus-visible + .select-pill {
   transform: translateX(-50%) translateY(-2px);
   padding: 4px 8px;
   border-radius: 6px;
-  background: rgba(24, 24, 22, 0.92);
-  color: #ffffff;
+  background: var(--app-tooltip);
+  box-shadow: var(--town-shadow-md);
+  color: var(--app-ink);
   font-size: 11px;
   font-weight: 470;
   line-height: 1.3;
@@ -7197,7 +7157,6 @@ input:focus-visible + .select-pill {
   pointer-events: none;
   opacity: 0;
   z-index: 60;
-  box-shadow: 0 4px 12px rgba(22, 22, 20, 0.16);
   transition:
     opacity 120ms ease,
     transform 120ms ease;

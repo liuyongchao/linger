@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import {
+  clientTools,
+  xaiSpeedTool,
+} from "@linger/service-kit/live-voice-prompt";
 import type { LiveSetup, LiveFunctionCall } from "../../src/live-session.js";
-import { clientTools } from "../../src/live-worker.js";
 import { OpenAILiveSession } from "../../src/openai-live.js";
-import { xaiSpeedTool } from "../../src/xai-live.js";
 import {
   begin,
   call,

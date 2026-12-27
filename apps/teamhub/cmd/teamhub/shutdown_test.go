@@ -33,6 +33,16 @@ func (f *shutdownFixture) Handler() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 }
+func (f *shutdownFixture) DocumentPreviewHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("preview-ok"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+}
 func (f *shutdownFixture) BeginDrain() {
 	println("DRAIN")
 	if f.httpHang {
@@ -186,4 +196,92 @@ func TestShutdownProcessHelper(t *testing.T) {
 		return &shutdownFixture{fail: mode == "failure", hang: mode == "hang", httpHang: mode == "http-timeout", address: cfg.HTTPAddress}, nil
 	})
 	os.Exit(code)
+}
+
+func TestServeRunsDedicatedDocumentPreviewListener(t *testing.T) {
+	mainListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mainListener.Close()
+
+	previewListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previewListener.Close()
+	previewAddr := previewListener.Addr().String()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg := config.ForTest(func(c *config.Config) {
+		c.HTTPAddress = mainListener.Addr().String()
+		c.DocumentPreviewHTTPAddress = previewAddr
+		c.DocumentPreviewPublicOrigin = "http://" + previewAddr
+		c.ShutdownTimeout = 2 * time.Second
+		c.ShutdownHTTPTimeout = 500 * time.Millisecond
+	})
+
+	ready := make(chan struct{})
+	done := make(chan int, 1)
+	go func() {
+		done <- serveWithListeners(ctx, cfg, mainListener, previewListener, slog.New(slog.NewTextHandler(io.Discard, nil)), func(context.Context) (shutdownApplication, error) {
+			close(ready)
+			return &shutdownFixture{address: cfg.HTTPAddress}, nil
+		})
+	}()
+
+	<-ready
+	resp, err := http.Get("http://" + previewAddr + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewBody, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(previewBody) != "preview-ok" {
+		t.Fatalf("preview listener /healthz = %d %q, want 200 %q", resp.StatusCode, string(previewBody), "preview-ok")
+	}
+
+	notFoundResp, err := http.Get("http://" + previewAddr + "/v0/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = notFoundResp.Body.Close()
+	if notFoundResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("preview listener /v0/session status = %d, want 404", notFoundResp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for dual-listener shutdown")
+	}
+}
+
+func TestServeFailsFastWhenPreviewListenerPortOccupied(t *testing.T) {
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+
+	cfg := config.ForTest(func(c *config.Config) {
+		c.HTTPAddress = "127.0.0.1:0"
+		c.DocumentPreviewHTTPAddress = blocker.Addr().String()
+		c.DocumentPreviewPublicOrigin = "http://" + blocker.Addr().String()
+		c.ShutdownTimeout = 2 * time.Second
+		c.ShutdownHTTPTimeout = 500 * time.Millisecond
+	})
+
+	code := serveWithListener(context.Background(), cfg, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), func(context.Context) (shutdownApplication, error) {
+		return &shutdownFixture{}, nil
+	})
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1 when preview port is occupied", code)
+	}
 }

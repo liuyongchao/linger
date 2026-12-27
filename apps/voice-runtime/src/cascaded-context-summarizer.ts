@@ -1,4 +1,4 @@
-import type { LiveTool } from "./live-session.js";
+import type { LiveTool } from "@linger/service-kit/live-voice-prompt";
 
 export const CONVERSATION_SUMMARY_PREFIX = "[Conversation summary]\n";
 

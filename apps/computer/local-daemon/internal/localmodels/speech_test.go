@@ -159,7 +159,7 @@ func TestSpeechLibraryStatusActionsAndTranscribe(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	var lastAuth, lastModel, lastLang, lastUseGPU, lastKeep string
+	var lastFinal, lastAuth, lastModel, lastLang, lastUseGPU, lastKeep string
 	var lastAudioLen int
 	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -179,6 +179,7 @@ func TestSpeechLibraryStatusActionsAndTranscribe(t *testing.T) {
 			data, _ := io.ReadAll(file)
 			_ = file.Close()
 			mu.Lock()
+			lastFinal = r.Header.Get("X-Linger-ASR-Final")
 			lastAuth = r.Header.Get("Authorization")
 			lastModel = r.FormValue("model")
 			lastLang = r.FormValue("language")
@@ -187,6 +188,10 @@ func TestSpeechLibraryStatusActionsAndTranscribe(t *testing.T) {
 			lastAudioLen = len(data)
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("X-Linger-ASR-Final") == "0" {
+				_, _ = w.Write([]byte(`{"text":"partial","model":"qwen3-asr-0.6b","loop_detected":true}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{
 				"text": "Hello local voice.",
 				"language": "en",
@@ -317,7 +322,14 @@ func TestSpeechLibraryStatusActionsAndTranscribe(t *testing.T) {
 
 	// Transcribe sends multipart WAV with Bearer auth and parses structured response.
 	wav := []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
+	preview, err := lib.Transcribe(context.Background(), SpeechTranscribeRequest{
+		IsFinal: new(false), ModelID: "qwen3-asr-0.6b", AudioWavBase64: base64.StdEncoding.EncodeToString(wav),
+	})
+	if err != nil || !preview.LoopDetected {
+		t.Fatalf("missing guarded preview: %+v, err=%v", preview, err)
+	}
 	res, err := lib.Transcribe(context.Background(), SpeechTranscribeRequest{
+		IsFinal:           new(true),
 		ModelID:           "sensevoice-small",
 		Language:          "en",
 		UseGPU:            &useGPU,
@@ -332,6 +344,9 @@ func TestSpeechLibraryStatusActionsAndTranscribe(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if lastFinal != "1" {
+		t.Fatalf("expected final header, got %q", lastFinal)
+	}
 	if lastAuth != "Bearer secret-loopback-token" || lastModel != "sensevoice-small" || lastLang != "en" || lastUseGPU != "true" || lastKeep != "300" || lastAudioLen != len(wav) {
 		t.Fatalf("unexpected sidecar request: auth=%q model=%q lang=%q gpu=%q keep=%q bytes=%d", lastAuth, lastModel, lastLang, lastUseGPU, lastKeep, lastAudioLen)
 	}

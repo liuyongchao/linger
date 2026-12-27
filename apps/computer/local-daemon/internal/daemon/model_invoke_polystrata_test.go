@@ -57,11 +57,6 @@ func checkPolyStrataOverflow(t *testing.T, specLimit uint64, effective, nominal 
 			if _, err := fmt.Fprint(w, `{"error":{"type":"invalid_request_error","message":"fixture"}}`); err != nil {
 				t.Errorf("write fixture response: %v", err)
 			}
-		case "/v1/messages/count_tokens":
-			counts.Add(1)
-			if _, err := fmt.Fprint(w, `{"input_tokens":38749}`); err != nil {
-				t.Errorf("write fixture response: %v", err)
-			}
 		default:
 			t.Errorf("unexpected request %q", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -71,7 +66,7 @@ func checkPolyStrataOverflow(t *testing.T, specLimit uint64, effective, nominal 
 	root := t.TempDir()
 	spec := localmodels.DirectPiModelSpec{
 		Provider: "localmodels-lib-fixture", Model: "fixture", PiModel: model,
-		API: "openai-completions", BaseURL: server.URL + "/v1", ContextTokens: specLimit, Engine: "polystrata",
+		API: "openai-completions", BaseURL: server.URL + "/v1", ContextTokens: specLimit,
 	}
 	dir, _, err := localmodels.SyncLocalPiProfile(root, []localmodels.DirectPiModelSpec{spec}, model)
 	if err != nil {
@@ -79,11 +74,18 @@ func checkPolyStrataOverflow(t *testing.T, specLimit uint64, effective, nominal 
 	}
 	d := &Daemon{
 		localModels: &fakeLocalModels{
-			managedPiDir:     dir,
+			managedPiDir: dir,
+			countPrompt: func(_ context.Context, system, input string) uint64 {
+				counts.Add(1)
+				if system != "Answer." || input != "Question" {
+					t.Errorf("unexpected prompt")
+				}
+				return 38749
+			},
 			effectiveWindow:  effective,
 			nominalWindow:    nominal,
 			piSpecs:          map[string]localmodels.DirectPiModelSpec{model: spec},
-			engines:          map[string]string{model: spec.Engine},
+			engines:          map[string]string{model: "polystrata"},
 			nativeJSONSchema: map[string]bool{model: true},
 		},
 		modelInvoker: provider.ModelInvoker{

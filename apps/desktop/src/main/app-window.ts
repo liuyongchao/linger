@@ -40,6 +40,7 @@ export class AppLifecycle {
   #phase: "starting" | "started" | "quitting" | "failed" = "starting";
   #pendingShow = false;
   #quitRequested = false;
+  #quitConfirmed = false;
   #replacing = false;
   #updating = false;
   #relaunch = false;
@@ -78,6 +79,7 @@ export class AppLifecycle {
     }
     if (
       this.#quitRequested ||
+      this.#quitConfirmed ||
       this.#replacing ||
       this.#updating ||
       this.#relaunch
@@ -92,7 +94,13 @@ export class AppLifecycle {
   }
 
   requestRestart(): void {
-    if (!this.#replacing && !this.#updating && !this.#quitRequested)
+    if (
+      this.#phase !== "quitting" &&
+      !this.#replacing &&
+      !this.#updating &&
+      !this.#quitRequested &&
+      !this.#quitConfirmed
+    )
       this.#relaunch = true;
     if (this.#phase !== "quitting") this.#quit();
   }
@@ -101,6 +109,31 @@ export class AppLifecycle {
     this.#updating = true;
     this.#relaunch = false;
     if (this.#phase !== "quitting") this.#quit();
+  }
+
+  // Marks an interactive quit as confirmed (or not requiring confirmation) so
+  // the resulting `before-quit` event proceeds straight into explicit `"quit"`
+  // teardown without re-prompting.
+  confirmQuit(): void {
+    this.#quitConfirmed = true;
+    if (this.#phase !== "quitting") this.#quit();
+  }
+
+  // True when shutdown was initiated non-interactively (CLI `--quit`,
+  // installer `--quit --keep-services`, update restart/handoff) or after the
+  // user already confirmed an interactive quit dialog.
+  shouldBypassQuitConfirmation(): boolean {
+    return (
+      this.#quitRequested ||
+      this.#quitConfirmed ||
+      this.#replacing ||
+      this.#updating ||
+      this.#relaunch
+    );
+  }
+
+  isQuitting(): boolean {
+    return this.#phase === "quitting";
   }
 
   markStarted(showApp: () => void): void {
@@ -142,6 +175,7 @@ export class AppLifecycle {
   shouldAbortStart(): boolean {
     return (
       this.#quitRequested ||
+      this.#quitConfirmed ||
       this.#replacing ||
       this.#updating ||
       this.#relaunch ||

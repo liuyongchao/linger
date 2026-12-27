@@ -15,6 +15,7 @@ export const desktopUpdateMessages = defineMessages("desktopUpdate", {
   tooltipInstalling: "Updating to v{version}…",
   tooltipRollback: "Last update didn't finish · Click for details",
   tooltipFailed: "Update failed · Click to retry",
+  tooltipCheckFailed: "Couldn't check for updates · Click to retry",
 
   // Sheet header single-line status subtitle
   subReadyReload: "Ready to install with a quick page reload",
@@ -26,6 +27,7 @@ export const desktopUpdateMessages = defineMessages("desktopUpdate", {
   subInstalling: "Applying update…",
   subRollback: "Last update didn't finish; still on v{version}",
   subFailed: "Could not complete update; staying on v{version}",
+  subCheckFailed: "Couldn't check for updates",
   subChecking: "Checking for updates…",
   subUpToDate: "Linger is up to date",
   subUpdated: "Just updated — up to date",
@@ -44,7 +46,14 @@ export const desktopUpdateMessages = defineMessages("desktopUpdate", {
   // Understated rollback / error footnote below the release notes plate
   rollbackBanner:
     "Update verification did not finish. You can retry whenever you're ready.",
-  failedBanner: "Update failed: {error}",
+  checkFailedNetworkBanner:
+    "Unable to reach the update server. Check your internet connection and try again.",
+  checkFailedGenericBanner:
+    "Couldn't check for updates right now. Please try again later.",
+  installFailedNetworkBanner:
+    "The update download was interrupted. Check your internet connection and try again.",
+  installFailedGenericBanner:
+    "Could not complete the update. Please try again later.",
 
   // Single-version dynamic release notes
   notesInstalledEyebrow: "Installed version {version} · Release notes",
@@ -64,5 +73,6 @@ export const desktopUpdateMessages = defineMessages("desktopUpdate", {
   waitingCta: "Waiting…",
   updatingCta: "Updating…",
   tryAgain: "Try Again",
+  tryCheckAgain: "Try Again",
   checkingCta: "Checking…",
 });

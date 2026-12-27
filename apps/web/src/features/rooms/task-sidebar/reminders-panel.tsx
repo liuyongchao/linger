@@ -603,14 +603,14 @@ function RoutineSwitch({
     <button
       aria-checked={routine.enabled}
       aria-label={t(routine.enabled ? m.pauseRoutine : m.enableRoutine)}
-      className={`relative h-4 w-7 shrink-0 rounded-full shadow-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${routine.enabled ? "bg-primary" : "bg-input"}`}
+      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${routine.enabled ? "bg-app-switch-on" : "bg-app-switch-off"}`}
       disabled={toggle.isPending}
       onClick={() => toggle.mutate(!routine.enabled)}
       role="switch"
       type="button"
     >
       <span
-        className={`absolute left-0 top-0.5 size-3 rounded-full bg-card shadow-sm transition-transform duration-150 ${routine.enabled ? "translate-x-3.5" : "translate-x-0.5"}`}
+        className={`absolute left-0 top-0.5 size-3 rounded-full bg-white shadow-sm transition-transform duration-150 ${routine.enabled ? "translate-x-3.5" : "translate-x-0.5"}`}
       />
     </button>
   );

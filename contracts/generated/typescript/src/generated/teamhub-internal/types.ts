@@ -1757,14 +1757,6 @@ export interface components {
       role: "user" | "assistant";
       text: string;
     };
-    VoiceLiveTool: {
-      name: string;
-      description: string;
-      /** @description JSON Schema object for the tool arguments. */
-      parameters: {
-        [key: string]: unknown;
-      };
-    };
     VoiceLiveContext: {
       room_id: components["schemas"]["VoiceId"];
       agent_name: string;
@@ -2926,6 +2918,21 @@ export interface components {
       workspace_grant_id: components["schemas"]["Id"];
       assignment_revision: components["schemas"]["AgentRuntimePositiveInt64"];
     };
+    VoiceLiveTool: {
+      name: string;
+      description: string;
+      /** @description JSON Schema object for the tool arguments. */
+      parameters: {
+        [key: string]: unknown;
+      };
+    };
+    /** @description What every Standard (Cascaded) Live call of this deployment starts with, so a Computer can prefill it before the first call. */
+    VoiceLivePrefix: {
+      instructions: string;
+      /** @description Where the call-specific part of the instructions begins. */
+      anchor: string;
+      tools: components["schemas"]["VoiceLiveTool"][];
+    };
     ConnectAgentRuntimeLocalComputerResult: {
       computer: components["schemas"]["AgentRuntimeLocalComputer"];
       placements: components["schemas"]["AgentRuntimeRunnerPlacement"][];
@@ -2933,6 +2940,7 @@ export interface components {
       connected_apps?: boolean;
       /** @description Whether TeamHub currently has a Runtime permission judge enabled. */
       permission_review?: boolean;
+      voice_prefix?: components["schemas"]["VoiceLivePrefix"];
     };
     TouchAgentRuntimeLocalComputerRequest: {
       computer_id: components["schemas"]["Id"];
@@ -2961,10 +2969,13 @@ export interface components {
       status: "removed" | "already_removed" | "not_found" | "has_agents";
     };
     /**
-     * @description Why a Computer reports no model library. TOOL_NOT_INSTALLED: its Computer config names no localmodels tool. TOOL_FAILED: the tool did not answer library status.
+     * @description TOOL_NOT_INSTALLED means there is no Kit. TOOL_INACTIVE means an installed Kit is idle until requested. TOOL_FAILED means setup or library status failed.
      * @enum {string}
      */
-    LocalModelsUnavailableCode: "TOOL_NOT_INSTALLED" | "TOOL_FAILED";
+    LocalModelsUnavailableCode:
+      | "TOOL_NOT_INSTALLED"
+      | "TOOL_INACTIVE"
+      | "TOOL_FAILED";
     LocalModelsUnavailableReason: {
       code: components["schemas"]["LocalModelsUnavailableCode"];
       /** @description Diagnostic text for display; never matched on. */
@@ -3698,6 +3709,8 @@ export interface components {
       error?: components["schemas"]["LocalSpeechModelError"];
     };
     LocalSpeechSnapshot: {
+      /** @description True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments. */
+      remote?: boolean;
       available: boolean;
       reason?: components["schemas"]["LocalSpeechUnavailableReason"];
       observed_at: components["schemas"]["Timestamp"];
@@ -3806,6 +3819,8 @@ export interface components {
       error?: components["schemas"]["LocalSpeechModelError"];
     };
     LocalTtsSnapshot: {
+      /** @description True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments. */
+      remote?: boolean;
       available: boolean;
       reason?: components["schemas"]["LocalTtsUnavailableReason"];
       observed_at: components["schemas"]["Timestamp"];

@@ -1,10 +1,17 @@
 import {
+  cascadedInstructions,
+  liveCallTools,
+  type LiveTool,
+} from "@linger/service-kit/live-voice-prompt";
+
+import {
   createBuiltinAgentFeatures,
   type BuiltinAgentFeatures,
 } from "../agent-features/builtin.js";
 import type { FeatureContext } from "../agent-features/contracts.js";
 import type { BuiltinFeatureHost } from "../agent-features/host-ports.js";
 import type { ExecutionContextRef } from "../executor/context-ref.js";
+import { buildLiveToolInstructions } from "../executor/http/voice-live-llm-http.js";
 import type { AgentLogger } from "../observability/agent-log.js";
 import {
   COMPACT_INSTRUCTIONS_MAX_CONTEXT_WINDOW,
@@ -26,6 +33,13 @@ export interface StaticPrefixVariants {
   readonly minimal: string;
 }
 
+/** What every Standard (Cascaded) Live call starts with, as TeamHub knows it. */
+export interface LiveVoicePrefix {
+  readonly instructions: string;
+  readonly anchor: string;
+  readonly tools: readonly LiveTool[];
+}
+
 export interface StaticPrefixBundle {
   readonly version: 1;
   readonly marker: string;
@@ -36,12 +50,18 @@ export interface StaticPrefixBundle {
     readonly meta: StaticPrefixVariants;
     readonly alter_ego: StaticPrefixVariants;
   };
+  readonly voice?: {
+    readonly instructions: string;
+    readonly anchor: string;
+    readonly effort: "none";
+  };
 }
 
 export interface RenderStaticPrefixBundleOptions {
   readonly connectedApps: boolean;
   readonly permissionReview: boolean;
   readonly shellDialect?: ShellDialect;
+  readonly voicePrefix?: LiveVoicePrefix;
 }
 
 const STATIC_WARMUP_SPONSOR = {
@@ -129,6 +149,24 @@ function renderStaticPrefixVariant(
 }
 
 /**
+ * Renders the system prompt a browser call sends, up to its call context, with
+ * the same functions the call itself uses: one different byte loses the pin.
+ */
+function renderVoicePrefix(
+  prefix: LiveVoicePrefix,
+): NonNullable<StaticPrefixBundle["voice"]> {
+  const tools = liveCallTools(prefix.tools, "web", "cascaded");
+  return {
+    instructions: buildLiveToolInstructions(
+      cascadedInstructions(prefix.instructions, tools),
+      tools,
+    ),
+    anchor: prefix.anchor,
+    effort: "none",
+  };
+}
+
+/**
  * Renders the static system prompt prefixes shared across Agents on this
  * deployment so a Daemon can prefill and pin them right after a model loads.
  */
@@ -154,5 +192,8 @@ export function renderStaticPrefixBundle(
         minimal: renderStaticPrefixVariant("alter_ego", "minimal", options),
       },
     },
+    ...(options.voicePrefix
+      ? { voice: renderVoicePrefix(options.voicePrefix) }
+      : {}),
   };
 }

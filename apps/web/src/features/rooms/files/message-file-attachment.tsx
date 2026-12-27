@@ -370,7 +370,7 @@ function MessageImage({
         >
           <img
             alt={filename}
-            className="block h-auto max-h-[360px] max-w-full object-contain"
+            className="chat-message-image block h-auto max-h-[360px] max-w-full object-contain"
             decoding="async"
             {...(local ? chatImageSize(local) : {})}
             onError={() => setFailed(true)}
@@ -433,7 +433,7 @@ function MessageImageViewer({
         className="block max-h-full max-w-full rounded-lg object-contain shadow-2xl"
         src={src}
       />
-      <div className="absolute top-4 right-4 flex items-center gap-2">
+      <div className="chat-image-viewer-actions absolute top-4 right-4 flex items-center gap-2">
         {downloadState.status === "error" ? (
           <span
             className="rounded-lg bg-card/95 px-2.5 py-1 text-xs font-medium text-destructive shadow-sm"
@@ -466,7 +466,7 @@ function MessageImageViewer({
           onClick={onClose}
           size="icon"
           title={t(commonMessages.close)}
-          tone="subtle"
+          tone="surface"
         >
           <Icon icon={Cancel01Icon} />
         </Button>

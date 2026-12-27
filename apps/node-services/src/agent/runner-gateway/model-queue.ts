@@ -154,8 +154,8 @@ function pinnedLocalConcurrency(limit: number): ConcurrencyRange {
 /**
  * Units an endpoint runs at once, from where it starts to how far probing may
  * take it. The signed-in account serves many requests and starts high.
- * BYOK endpoints follow three buckets: pinned manual or trusted private
- * `/props` concurrency (`fixed: true`), or unfixed auto probing (`1..8` via
+ * BYOK endpoints follow three buckets: pinned manual or saved slot
+ * concurrency (`fixed: true`), or unfixed auto probing (`1..8` via
  * comparable batch TPS). Verified local library concurrency stays pinned at
  * the reported slot count.
  */

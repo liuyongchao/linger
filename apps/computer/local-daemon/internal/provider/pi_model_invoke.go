@@ -55,7 +55,7 @@ func invokePiModel(
 	prompt := request.Input
 	if request.Mode == ModelInvokeStructured {
 		if request.PiNativeJSONSchema {
-			extensionFile, err = native.WritePiStructuredOutputExtension(scratch, request.OutputSchema, request.PiReasoningBudgetTokens)
+			extensionFile, err = native.WritePiStructuredOutputExtension(scratch, request.OutputSchema)
 			if err != nil {
 				return ModelInvokeResult{Outcome: ModelInvokeFailed, Reason: "Could not prepare Pi structured output extension"}
 			}
@@ -96,8 +96,8 @@ func invokePiModel(
 	return attachNativeModelInvokeOutcome(result, model, answer.Usage)
 }
 
-// PolyStrata can report both a bad schema and a full context with this
-// envelope. The envelope alone is never sufficient to split a batch.
+// An uncoded rejection is ambiguous. Only a load-bound counter can confirm
+// input overflow before splitting a batch.
 func piUncodedBadRequest(raw string) bool {
 	apiErr, ok := native.ParseStructuredAPIError(raw)
 	return ok && apiErr.StatusCode != nil && *apiErr.StatusCode == 400 &&

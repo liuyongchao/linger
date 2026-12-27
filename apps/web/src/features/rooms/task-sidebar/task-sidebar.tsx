@@ -130,6 +130,7 @@ interface TaskSidebarProps {
   onAgentInfoActivityChange?: AgentActivityChange;
   onAgentActivityChange?: AgentActivityChange;
   onCloseTab: (tabId: string) => void;
+  onUpdateTabTitle?: (tabId: string, title: string) => void;
   onReorderTab?: (tabId: string, targetId: string) => void;
   onCollapse: () => void;
   onCreate: (choice: PanelCreateChoice) => void;
@@ -166,6 +167,7 @@ export function TaskSidebar({
   onAgentInfoActivityChange = () => undefined,
   onAgentActivityChange = () => undefined,
   onCloseTab,
+  onUpdateTabTitle,
   onReorderTab,
   onCollapse,
   onCreate,
@@ -445,6 +447,7 @@ export function TaskSidebar({
                       onOpenRoomSettings={onOpenRoomSettings}
                       onRetryResolution={onRetryResolution}
                       onSelectMessage={onSelectMessage}
+                      onUpdateTabTitle={onUpdateTabTitle}
                       roomId={roomId}
                       roomName={roomName}
                       tab={tab}
@@ -543,6 +546,7 @@ interface MountedPanelTabProps {
   onOpenRoomSettings?: () => void;
   onRetryResolution?: () => void;
   onSelectMessage?: TaskSidebarProps["onSelectMessage"];
+  onUpdateTabTitle?: (tabId: string, title: string) => void;
   roomId: string;
   roomMembers: TeamHubActorRef[];
   roomMessages: readonly TeamHubMessage[];
@@ -571,6 +575,7 @@ function MountedPanelTab({
   onOpenRoomSettings,
   onRetryResolution,
   onSelectMessage,
+  onUpdateTabTitle,
   roomId,
   roomMembers,
   roomMessages,
@@ -707,7 +712,26 @@ function MountedPanelTab({
       );
     }
     if (tab.kind === "url") {
-      return <UrlPreviewPanel hidden={hidden} url={tab.previewUrl} />;
+      return (
+        <UrlPreviewPanel
+          hidden={hidden}
+          onNavigateUrl={
+            onUpdateTabTitle
+              ? (nextUrl) => {
+                  try {
+                    const host = new URL(nextUrl).hostname;
+                    if (host && host !== tab.title) {
+                      onUpdateTabTitle(tab.id, host);
+                    }
+                  } catch {
+                    // Ignore unparseable URLs.
+                  }
+                }
+              : undefined
+          }
+          url={tab.previewUrl}
+        />
+      );
     }
     if (tab.kind === "file") {
       return (

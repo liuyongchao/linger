@@ -1,11 +1,8 @@
 // Contract between the local title bar page (app://shell) and the main
 // process. The title bar is desktop-owned UI; the SPA never sees this API.
 
-export type ShellPlatform = "darwin" | "win32" | "linux";
-
-// The title bar shows only the app name and, on Linux, the window controls.
+// Only Linux has the title bar: the app name and the window controls.
 export interface TitlebarState {
-  readonly platform: ShellPlatform;
   readonly maximized: boolean;
   readonly focused: boolean;
 }

@@ -2053,7 +2053,7 @@ function MentionMenu({
             aria-selected={tab === value}
             className={`min-h-9 border-b-2 px-2.5 text-xs font-medium capitalize ${
               tab === value
-                ? "border-app-accent text-app-ink"
+                ? "border-app-active text-app-ink"
                 : "border-transparent text-app-muted hover:text-app-ink"
             }`}
             id={`${listId}-tab-${value}`}

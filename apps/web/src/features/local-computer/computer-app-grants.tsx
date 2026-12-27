@@ -66,7 +66,7 @@ export function ComputerAppGrants({
               disabled={grants.isFetching}
               onClick={() => void grants.refetch()}
               size="compact"
-              tone="ghost"
+              tone="subtle"
             >
               {t(commonMessages.retry)}
             </Button>
@@ -94,7 +94,7 @@ export function ComputerAppGrants({
                 disabled={pending}
                 onClick={() => revokeMutation.mutate(grant.id)}
                 size="compact"
-                tone="ghost"
+                tone="subtle"
               >
                 {pending
                   ? t(computersMessages.revoking)

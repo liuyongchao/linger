@@ -99,6 +99,7 @@ export const localModelsMessages = defineMessages("localModels", {
   statusStopped: "Stopped",
   statusStoppedAutoStart: "Stopped · starts when needed",
   statusLoading: "Starting",
+  statusCheckingCapacity: "Loaded · checking capacity",
   statusUnavailable: "Can't download",
   endingCancel: "Cancelling",
   endingRemove: "Removing",
@@ -532,9 +533,16 @@ export const localModelsMessages = defineMessages("localModels", {
   libraryToolFailedTitle: "Couldn't read the local models on {computer}",
   libraryToolFailedBody:
     "The local model tools on this computer didn't answer. Check that they're installed and working, then open this page again.",
+  libraryInactiveTitle: "Local models are off on {computer}",
+  libraryInactiveBody:
+    "The Kit is installed. Enable local models to open the library.",
+  libraryEnable: "Enable local models",
+  libraryOnDevice: "Models on {computer}",
+  independentKit: "{model} · Independent Kit. Manage this model on its host.",
   libraryToolNotInstalledTitle: "Local models aren't set up on {computer}",
   libraryToolNotInstalledBody:
-    "Run Quick Install in the Linger desktop app on that computer to add them.",
+    "The computer owner can set up local models here. Linger downloads the required tools if needed.",
+  librarySetup: "Set up local models",
 
   // Why a model-source switch, endpoint test or read failed.
   sourceAgentsWorking: "Agents on this computer are working on tasks.",

@@ -25,6 +25,7 @@ export const createTestFeatureAssembly = (input: {
   readonly ref: ExecutionContextRef;
   readonly actorId?: string;
   readonly agentType?: AgentType;
+  readonly agent?: FeatureContext["agent"];
   readonly declarations?: readonly FeatureDeclaration[];
   readonly replyRhythmSettings?: ReplyRhythmSettings;
 }): {
@@ -42,8 +43,11 @@ export const createTestFeatureAssembly = (input: {
     },
     tenantId: "tenant-1",
     actorId: input.actorId ?? "actor-1",
-    agentName: "Test Agent",
-    agent: { name: "Test Agent", instructions: "test instructions" },
+    agentName: input.agent?.name ?? "Test Agent",
+    agent: input.agent ?? {
+      name: "Test Agent",
+      instructions: "test instructions",
+    },
     capabilities: ["permissionReview"],
     signal: new AbortController().signal,
     activeRunId: () => undefined,

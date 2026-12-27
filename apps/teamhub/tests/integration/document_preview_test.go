@@ -3,6 +3,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -343,6 +344,186 @@ func TestDocumentFolderPreview(t *testing.T) {
 			t.Fatalf("unexpected preview CSP=%q", csp)
 		}
 	})
+}
+
+func TestDocumentPreviewDedicatedListenerIsolatesOriginAndFailsClosedOnMain(t *testing.T) {
+	allowParallelIntegrationTest(t)
+	artifactRoot := integrationArtifactRoot(t)
+	databaseURL := newIntegrationDatabase(t)
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	previewServer := httptest.NewUnstartedServer(nil)
+	previewAddr := previewServer.Listener.Addr().String()
+	previewOrigin := "http://" + previewAddr
+	application, err := newIntegrationApp(ctx, config.ForTest(func(c *config.Config) {
+		c.DatabaseURL = databaseURL
+		c.SessionTTL = time.Hour
+		c.CookieName = "teamhub_session"
+		c.ArtifactStorageRoot = artifactRoot
+		c.ArtifactMaxBytes = 1 << 20
+		c.PublicWebURL = "http://localhost:3000"
+		c.CORSAllowedOrigins = []string{"http://localhost:3000", "http://127.0.0.1:3000"}
+		c.DocumentPreviewHTTPAddress = previewAddr
+		c.DocumentPreviewPublicOrigin = previewOrigin
+	}))
+	if err != nil {
+		previewServer.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(application.Close)
+	mainServer := httptest.NewServer(application.Handler())
+	registerIntegrationServerCleanup(t, mainServer)
+	previewServer.Config.Handler = application.DocumentPreviewHandler()
+	previewServer.Start()
+	registerIntegrationServerCleanup(t, previewServer)
+
+	env := &testEnv{t: t, databaseURL: databaseURL, pool: pool, server: mainServer}
+	alice := env.login("alice", alicePassword)
+	unique := strings.ReplaceAll(time.Now().Format("150405.000000000"), ".", "")
+	entry := uploadPreviewDocument(t, env, alice, "isolated-preview-"+unique, "",
+		"app.html", "text/html", []byte("<h1>browser-grade preview</h1>"))
+
+	status, _, createBody := env.request(alice, http.MethodPost,
+		"/v0/document-versions/"+entry.CurrentVersion.ID+"/preview-sessions", map[string]any{}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("create isolated preview Session status=%d body=%s", status, createBody)
+	}
+	var session documentPreviewSessionResponse
+	decode(t, createBody, &session)
+	if !strings.HasPrefix(session.PreviewURL, previewOrigin+"/v0/document-previews/") {
+		t.Fatalf("PreviewURL=%q want prefix %q", session.PreviewURL, previewOrigin+"/v0/document-previews/")
+	}
+	parsedURL, err := url.Parse(session.PreviewURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Dedicated preview listener serves un-sandboxed browser-grade headers while
+	// keeping Referrer-Policy, nosniff, and no-store intact.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		code, headers, body := documentPreviewContentRequest(t, previewServer.URL+parsedURL.Path, method, nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s isolated preview status=%d", method, code)
+		}
+		if method == http.MethodGet && string(body) != "<h1>browser-grade preview</h1>" {
+			t.Fatalf("isolated preview body=%q", body)
+		}
+		if got := headers.Get("Content-Security-Policy"); got != "" {
+			t.Fatalf("%s isolated preview unexpectedly set CSP=%q", method, got)
+		}
+		if got := headers.Get("Permissions-Policy"); got != "" {
+			t.Fatalf("%s isolated preview unexpectedly set Permissions-Policy=%q", method, got)
+		}
+		if headers.Get("Referrer-Policy") != "no-referrer" ||
+			headers.Get("X-Content-Type-Options") != "nosniff" ||
+			headers.Get("Cache-Control") != "private, no-store" ||
+			headers.Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+			t.Fatalf("%s isolated preview missing safe guards: %v", method, headers)
+		}
+	}
+
+	// Dedicated preview listener exposes /healthz and hides authenticated API routes.
+	healthCode, _, _ := documentPreviewContentRequest(t, previewServer.URL+"/healthz", http.MethodGet, nil)
+	if healthCode != http.StatusOK {
+		t.Fatalf("preview listener /healthz status=%d want=200", healthCode)
+	}
+	sessionCode, _, _ := documentPreviewContentRequest(t, previewServer.URL+"/v0/session", http.MethodGet, nil)
+	if sessionCode != http.StatusNotFound {
+		t.Fatalf("preview listener /v0/session status=%d want=404", sessionCode)
+	}
+
+	// Dedicated preview listener fails closed when reached through a hostname
+	// alias (for example localhost:<preview-port>) that does not match the
+	// configured preview authority.
+	_, previewPort, err := net.SplitHostPort(previewAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasReq, err := http.NewRequest(http.MethodGet, previewServer.URL+parsedURL.Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasReq.Host = "localhost:" + previewPort
+	aliasResp, err := http.DefaultClient.Do(aliasReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = aliasResp.Body.Close()
+	if aliasResp.StatusCode != http.StatusOK {
+		t.Fatalf("preview listener alias host status=%d want=200", aliasResp.StatusCode)
+	}
+	assertDocumentPreviewHeaders(t, aliasResp.Header)
+
+	// Replaying the preview URL against the main listener still fails closed
+	// inside the opaque sandbox so it never gets same-origin privileges.
+	mainCode, mainHeaders, _ := documentPreviewContentRequest(t, mainServer.URL+parsedURL.Path, http.MethodGet, nil)
+	if mainCode != http.StatusOK {
+		t.Fatalf("main listener replay status=%d want=200", mainCode)
+	}
+	assertDocumentPreviewHeaders(t, mainHeaders)
+
+	// Main listener rejects credentialed CORS and cookie-authenticated
+	// mutations from the isolated preview origin.
+	corsCode, corsHeaders, _ := documentPreviewContentRequest(t, mainServer.URL+"/v0/session", http.MethodOptions, map[string]string{
+		"Origin":                        previewOrigin,
+		"Access-Control-Request-Method": http.MethodGet,
+	})
+	if corsCode == http.StatusNoContent ||
+		corsHeaders.Get("Access-Control-Allow-Origin") != "" ||
+		corsHeaders.Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("main listener leaked CORS to preview origin: status=%d headers=%v", corsCode, corsHeaders)
+	}
+	for _, blockedOrigin := range []string{previewOrigin, "null"} {
+		logoutReq, err := http.NewRequest(http.MethodPost, mainServer.URL+"/v0/auth/logout", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logoutReq.Header.Set("Origin", blockedOrigin)
+		logoutResp, err := alice.Do(logoutReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = logoutResp.Body.Close()
+		if logoutResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("cookie-authenticated POST /v0/auth/logout from origin %q status=%d want=403", blockedOrigin, logoutResp.StatusCode)
+		}
+	}
+
+	// A slash-containing entry filename stored in the same parent folder as a
+	// sibling asset must keep its single-segment percent-encoded entry URL so
+	// relative sibling references (`./app.js`) still resolve in the parent folder.
+	slashEntry := uploadPreviewDocument(t, env, alice, "slash-entry-"+unique, "",
+		"site/index.html", "text/html", []byte(`<script src="./app.js"></script>`))
+	_ = uploadPreviewDocument(t, env, alice, "slash-sibling-"+unique, "",
+		"app.js", "application/javascript", []byte("console.log('sibling-ok');"))
+	slashStatus, _, slashCreateBody := env.request(alice, http.MethodPost,
+		"/v0/document-versions/"+slashEntry.CurrentVersion.ID+"/preview-sessions", map[string]any{}, "")
+	if slashStatus != http.StatusCreated {
+		t.Fatalf("create slash-entry preview Session status=%d body=%s", slashStatus, slashCreateBody)
+	}
+	var slashSession documentPreviewSessionResponse
+	decode(t, slashCreateBody, &slashSession)
+	if !strings.HasSuffix(slashSession.PreviewURL, "/site%2Findex.html") {
+		t.Fatalf("slash-entry PreviewURL=%q want suffix /site%%2Findex.html", slashSession.PreviewURL)
+	}
+	slashParsed, err := url.Parse(slashSession.PreviewURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryCode, _, entryBody := documentPreviewContentRequest(t, slashSession.PreviewURL, http.MethodGet, nil)
+	if entryCode != http.StatusOK || string(entryBody) != `<script src="./app.js"></script>` {
+		t.Fatalf("slash-entry GET status=%d body=%q", entryCode, entryBody)
+	}
+	siblingURL := slashParsed.ResolveReference(&url.URL{Path: "./app.js"})
+	siblingCode, _, siblingBody := documentPreviewContentRequest(t, siblingURL.String(), http.MethodGet, nil)
+	if siblingCode != http.StatusOK || string(siblingBody) != "console.log('sibling-ok');" {
+		t.Fatalf("slash-entry sibling GET %s status=%d body=%q", siblingURL, siblingCode, siblingBody)
+	}
 }
 
 func uploadPreviewDocument(

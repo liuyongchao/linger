@@ -390,7 +390,7 @@ function OtherRow({
         className={cn(
           "question-choice-indicator",
           checkbox && "is-checkbox",
-          value.trim() && "border-app-ink bg-app-ink text-app-surface",
+          value.trim() && "border-app-active bg-app-active text-app-surface",
         )}
       >
         {value.trim() ? (

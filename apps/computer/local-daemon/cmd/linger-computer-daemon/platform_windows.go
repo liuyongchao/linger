@@ -200,14 +200,8 @@ func stopManagedServices(ctx context.Context, stateDirectory string) (any, error
 	if err != nil {
 		return nil, err
 	}
-	services, err := registry.List(ctx)
-	if err != nil {
+	if err := registry.StopAll(ctx); err != nil {
 		return nil, err
-	}
-	for _, service := range services {
-		if _, err := registry.Stop(ctx, service.Name); err != nil {
-			return nil, err
-		}
 	}
 	remaining, err := registry.List(ctx)
 	return map[string]any{"stopped": len(remaining) == 0}, err

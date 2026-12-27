@@ -403,6 +403,25 @@ async function respond(request: Request): Promise<Response> {
     });
   if (/\/account-profile\/(query|updates)$/u.test(endpoint))
     return Response.json({ name: "Alice", bio: "", organization: "Acme" });
+  if (endpoint.endsWith("/meetings/list"))
+    return Response.json({
+      items: [
+        {
+          capture_id: "capture_one",
+          title: "Founder sync",
+          date: "2026-10-23",
+          started_at: "2026-10-23T02:00:00Z",
+          summary_ready: false,
+          summary_status: "unavailable",
+          can_regenerate: true,
+        },
+      ],
+    });
+  if (endpoint.endsWith("/meetings/regenerate"))
+    return Response.json({
+      capture_id: "capture_one",
+      summary_status: "pending",
+    });
   if (endpoint.endsWith("/tracking-items/list"))
     return Response.json({ items: [], next_cursor: "" });
   if (/\/tracking-items\/(add|update|done)$/u.test(endpoint))

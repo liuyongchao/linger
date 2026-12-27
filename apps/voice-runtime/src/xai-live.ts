@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import WebSocket from "ws";
+import {
+  maximumSpeed,
+  minimumSpeed,
+  type LiveTool,
+} from "@linger/service-kit/live-voice-prompt";
 
 import { historyPairs, realtimeInstructions } from "./realtime.js";
 import {
@@ -9,7 +14,6 @@ import {
   type LiveFunctionCall,
   type LiveSession,
   type LiveSetup,
-  type LiveTool,
 } from "./live-session.js";
 import { providerAgent, type ProviderProxy } from "./provider-proxy.js";
 
@@ -69,26 +73,6 @@ const serverToolNames = new Set(serverTools.map((tool) => tool.type));
 // their repeated start. Omit threshold/prefix overrides so server VAD keeps
 // its calibrated onset sensitivity for barge-in.
 const turnEndSilenceMs = 400;
-const minimumSpeed = 0.7;
-const maximumSpeed = 1.5;
-
-/**
- * Lets the user change how fast the model talks. The voice itself never
- * changes, and the speed lasts for this call only.
- */
-export const xaiSpeedTool: LiveTool = {
-  name: "set_speed",
-  description:
-    "Change the speech rate for this call only. Use only when the user explicitly asks to change speed. Never infer a speed change from the content, length or style of a reading. 1 is normal, 0.7 slowest, 1.5 fastest, about 0.15 per step. This setting neither reads text nor confirms playback. After the change, speak any requested content directly. Only confirm the rate if that was the entire request. The voice cannot be changed.",
-  parameters: {
-    type: "object",
-    properties: {
-      speed: { type: "number", minimum: minimumSpeed, maximum: maximumSpeed },
-    },
-    required: ["speed"],
-  },
-};
-
 function audioConfig(transport: "binary" | "json", speed?: number) {
   return {
     input: {

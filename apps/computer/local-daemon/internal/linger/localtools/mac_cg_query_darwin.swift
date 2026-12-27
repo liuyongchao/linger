@@ -617,7 +617,9 @@ private func backgroundAXPress(
         return ["status": "ineligible", "reason": "window_not_found"]
     }
 
-    // Walk native AX descendants of targetWindow, skipping AXWebArea and AXMenuBar.
+    // Walk native AX descendants of targetWindow, skipping AXWebArea, AXMenuBar,
+    // and deep file-list containers (AXOutline/AXBrowser/AXTable/AXList) so
+    // Save/Open sheet buttons (e.g. OKButton) are reached before maxNodes.
     var queue: [AXUIElement] = [rootWin]
     var head = 0
     var visited = 0
@@ -633,7 +635,7 @@ private func backgroundAXPress(
         visited += 1
         AXUIElementSetMessagingTimeout(el, t)
         let elRole = axStringAttr(el, kAXRoleAttribute as CFString)
-        if elRole == "AXWebArea" || elRole == "AXMenuBar" {
+        if elRole == "AXWebArea" || elRole == "AXMenuBar" || elRole == "AXOutline" || elRole == "AXBrowser" || elRole == "AXTable" || elRole == "AXList" {
             continue
         }
         if elRole == role {
@@ -725,6 +727,75 @@ private func backgroundAXPress(
     default:
         return ["status": "press_unknown", "ax_error": Int(pressErr.rawValue), "role": role]
     }
+}
+
+private func pasteboardChangeCount() -> Int {
+    NSPasteboard.general.changeCount
+}
+
+private func pasteboardSaveAndSet(_ text: String) -> [String: Any] {
+    let pb = NSPasteboard.general
+    var saved: [[String: Data]] = []
+    if let items = pb.pasteboardItems {
+        saved.reserveCapacity(items.count)
+        for item in items {
+            var kept: [String: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    kept[type.rawValue] = data
+                }
+            }
+            saved.append(kept)
+        }
+    }
+    guard let archivedData = try? PropertyListSerialization.data(
+        fromPropertyList: saved,
+        format: .binary,
+        options: 0
+    ) else {
+        return ["ok": false, "error": "archive_failed"]
+    }
+    let archiveBase64 = archivedData.base64EncodedString()
+    // Stay well under Go's 4 MiB JSON-line scanner cap; leave clipboard
+    // untouched so caller can safely fall back without losing user data.
+    if archiveBase64.utf8.count > 2 * 1024 * 1024 {
+        return ["ok": false, "error": "archive_too_large"]
+    }
+    pb.clearContents()
+    pb.setString(text, forType: .string)
+    pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    return [
+        "ok": true,
+        "change_count": pb.changeCount,
+        "archive": archiveBase64,
+    ]
+}
+
+private func pasteboardRestore(expectedCount: Int, archiveBase64: String) -> [String: Any] {
+    let pb = NSPasteboard.general
+    if pb.changeCount != expectedCount {
+        return ["status": "changed"]
+    }
+    guard let data = Data(base64Encoded: archiveBase64, options: .ignoreUnknownCharacters),
+          let raw = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+          let saved = raw as? [[String: Data]] else {
+        return ["status": "invalid_archive"]
+    }
+    var items: [NSPasteboardItem] = []
+    items.reserveCapacity(saved.count)
+    for kept in saved {
+        let item = NSPasteboardItem()
+        for (typeRaw, bytes) in kept {
+            item.setData(bytes, forType: NSPasteboard.PasteboardType(typeRaw))
+        }
+        items.append(item)
+    }
+    pb.clearContents()
+    if !items.isEmpty {
+        pb.writeObjects(items)
+    }
+    return ["status": "restored"]
 }
 
 private func runMacCGQueryDaemon() {
@@ -823,6 +894,27 @@ private func runMacCGQueryDaemon() {
                         screenX: screenX,
                         screenY: screenY
                     ),
+                ])
+            case "pasteboard_change_count":
+                emitMacCGQueryJSON([
+                    "id": reqID,
+                    "ok": true,
+                    "result": pasteboardChangeCount(),
+                ])
+            case "pasteboard_save_set":
+                let text = (object["text"] as? String) ?? ""
+                emitMacCGQueryJSON([
+                    "id": reqID,
+                    "ok": true,
+                    "result": pasteboardSaveAndSet(text),
+                ])
+            case "pasteboard_restore":
+                let expectedCount = (object["expected_count"] as? NSNumber)?.intValue ?? -1
+                let archive = (object["archive"] as? String) ?? ""
+                emitMacCGQueryJSON([
+                    "id": reqID,
+                    "ok": true,
+                    "result": pasteboardRestore(expectedCount: expectedCount, archiveBase64: archive),
                 ])
             default:
                 emitMacCGQueryJSON([

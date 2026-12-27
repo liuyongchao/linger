@@ -1263,7 +1263,7 @@ function PendingImage({ file }: { file: File }) {
     <img
       alt={file.name}
       {...chatImageSize(image)}
-      className="block h-auto max-h-[360px] w-fit max-w-[min(28rem,100%)] rounded-xl object-contain"
+      className="chat-message-image block h-auto max-h-[360px] w-fit max-w-[min(28rem,100%)] rounded-xl object-contain"
       decoding="async"
       src={image.url}
     />

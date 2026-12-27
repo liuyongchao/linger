@@ -180,7 +180,7 @@ export function ConnectedAppsPage() {
   }
 
   return (
-    <main className="workspace-scrollbar min-h-0 flex-1 overflow-y-auto bg-background [scrollbar-gutter:stable]">
+    <main className="workspace-scrollbar min-h-0 flex-1 overflow-y-auto bg-card [scrollbar-gutter:stable]">
       <div className="workspace-file-browser">
         <DesktopBarTitle>
           <h1 className="mb-5 text-2xl text-foreground">{t(m.title)}</h1>

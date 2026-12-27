@@ -54,7 +54,7 @@ export function SettingsLayout() {
           </div>
 
           <div className="contents md:flex md:flex-col md:gap-0.5">
-            <div className="hidden px-2 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground/75 md:block">
+            <div className="hidden px-2 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground md:block">
               {t(settingsMessages.groupDevices)}
             </div>
             <SettingsLink
@@ -76,7 +76,7 @@ export function SettingsLayout() {
           </div>
 
           <div className="contents md:flex md:flex-col md:gap-0.5">
-            <div className="hidden px-2 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground/75 md:block">
+            <div className="hidden px-2 pb-1 text-[11px] font-medium tracking-[0.02em] text-muted-foreground md:block">
               {t(settingsMessages.groupAiAndVoice)}
             </div>
             <SettingsLink
@@ -151,7 +151,7 @@ function SettingsLink({
       className={({ isActive }) =>
         `flex h-[33px] shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none md:gap-2 md:text-sm ${
           isActive
-            ? "bg-muted font-medium text-foreground"
+            ? "bg-sidebar-muted font-medium text-foreground"
             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
         }`
       }
@@ -170,7 +170,7 @@ function SettingsLink({
       {count !== undefined && count > 0 ? (
         <span
           aria-hidden="true"
-          className="ml-auto hidden text-xs text-muted-foreground/75 tabular-nums md:inline"
+          className="ml-auto hidden text-xs text-muted-foreground tabular-nums md:inline"
         >
           {count}
         </span>

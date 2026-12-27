@@ -426,4 +426,56 @@ describe("update-state merging", () => {
       action: "restart-services",
     });
   });
+
+  it("preserves failure phase and errorCode across merged IPC and tray projections", () => {
+    const checkFailed = mergeDesktopUpdateState({
+      shellState: shellUpdateView({ kind: "idle" }),
+      orchestratorState: { kind: "idle" },
+      bundleState: {
+        kind: "failed",
+        error: "net::ERR_INTERNET_DISCONNECTED",
+        phase: "check",
+        errorCode: "network",
+      },
+      bundleLastCheckSucceeded: false,
+      hasCustomV2Feed: false,
+    });
+    expect(checkFailed).toEqual({
+      kind: "failed",
+      error: "net::ERR_INTERNET_DISCONNECTED",
+      phase: "check",
+      errorCode: "network",
+    });
+    expect(toTrayUpdateState(checkFailed)).toEqual({
+      kind: "failed",
+      error: "net::ERR_INTERNET_DISCONNECTED",
+      phase: "check",
+      errorCode: "network",
+    });
+
+    const installFailed = mergeDesktopUpdateState({
+      shellState: shellUpdateView({
+        kind: "failed",
+        error: "Update package does not match its checksum",
+        phase: "install",
+        errorCode: "unknown",
+      }),
+      orchestratorState: { kind: "idle" },
+      bundleState: { kind: "idle" },
+      bundleLastCheckSucceeded: false,
+      hasCustomV2Feed: false,
+    });
+    expect(installFailed).toEqual({
+      kind: "failed",
+      error: "Update package does not match its checksum",
+      phase: "install",
+      errorCode: "unknown",
+    });
+    expect(toTrayUpdateState(installFailed)).toEqual({
+      kind: "failed",
+      error: "Update package does not match its checksum",
+      phase: "install",
+      errorCode: "unknown",
+    });
+  });
 });

@@ -42,7 +42,12 @@ tool completions and the next call, until a narrative beat or Run stop.
   first paint. Sandboxed chat fragments receive palette changes through
   parent messages so inputs and running scripts survive a switch. Use the
   semantic tokens in `visual-theme.css` for both themes and `useTheme()` for
-  components that require an explicit light or dark mode.
+  components that require an explicit light or dark mode. Both themes use
+  neutral grey surfaces. Every button takes the one translucent grey
+  (`--app-button`), a delete button only turns its text red, and green
+  (`--app-active`, `--app-switch-on`) marks the current page, a selected choice, a
+  switch that is on and the person's own bubble. A button over an image or
+  scrim uses the opaque `surface` tone.
 - `src/features/desktop-update`: lazy-loaded v12 bottom-left porcelain update orb (`DesktopUpdateOrb` with plain-language per-state tooltips), top porcelain status capsules via `<UpdateStatusToast>` (`.linger-upd-toast`, pausing auto-dismiss on independent hover or focus: 8s one-time post-2+1 hot-update capsule whose dismiss button carries `data-voice-close` and persists via `markChangelogSeen`, and 4s silent up-to-date confirmation capsule), and centered luminous porcelain macOS-style single-version Software Update sheet (read-only `Close`-only sheet when `idle` with an installed-version eyebrow above changelog items and no `Check for Updates` CTA, hiding the bottom-left current-version badge whenever current and target versions match). `openDesktopUpdatePanel()` / `linger:open-desktop-update-panel` (from `AccountMenu`, coordinated by `useManualUpdateCheck`) opens the sheet immediately for actionable/failed/rollback states, or triggers a silent `api.check()` when `idle` (ignoring intermediate `idle` states while `api.check()` is in flight) that shows the 4s up-to-date capsule if nothing is available and opens the sheet only if an update or error arrives. Mounted only when `window.lingerDesktop.update` is present so browsers pay zero JS/CSS beyond the entry gate.
 - `src/features/setup-telemetry`: lazy-loaded one-time post-update anonymous setup telemetry prompt mounted inside authenticated, ungated `RoomShell`. `SetupTelemetryEntry` gates on `window.lingerDesktop.setupTelemetry` so browsers pay zero JS/CSS beyond the entry check. `SetupTelemetryRuntime` queries `getState()`, defers via `MutationObserver` until any open `<dialog>`, ARIA dialog, or `.linger-upd-toast` clears (~800 ms settle), renders `SetupTelemetryModal` inside shared `<ModalDialog>` (inheriting native top-layer stacking, `Escape`, backdrop dismiss, and screen-reader isolation), calls `respond("share" | "dismiss")` at most once, and shows a brief porcelain confirmation toast on Share.
 - `src/features/teamhub`: Human API, Session, error, and realtime adapters.
@@ -163,7 +168,13 @@ tool completions and the next call, until a narrative beat or Run stop.
   refusals. A switch
   refused with `AGENT_HAS_ACTIVE_RUNS` retries with `force_terminate` only
   after the owner confirms. The Local model
-  tab is one Computer's model library as TeamHub last stored it. The Computer
+  tab is one Computer's model library as TeamHub last stored it. On
+  `TOOL_NOT_INSTALLED`, an explicit owner refresh activates a dormant Kit
+  or requests the first signed installation. Keep setup busy after acceptance
+  until the next reported snapshot. Voice links missing local speech or TTS tools
+  to this tab with `?computer=<id>&tab=local` without switching the active source.
+  Missing or unknown reason codes use the same setup message and destination.
+  The Computer
   decides fit, availability, placement, the recommendation and memory; the page
   only orders and labels them, picks the Make room default (including
   external-app cleanup & `Recheck memory` prompts when other apps occupy pool
@@ -252,8 +263,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
   row's actions off; a
   download the Computer accepted can be cancelled before its first progress. The status line reads Downloading with the percent done. A
   `loading` row running the one-time concurrency probe
-  (`concurrency_probing: true`) reads Starting like any start, until the
-  Computer publishes `loaded` with the verified `concurrency`.
+  (`concurrency_probing: true`) distinguishes capacity checks from model startup.
+  Runtime settings show the served model and Independent Kit source for an
+  independent deployment. Keep the opaque selector for routing and preserve
+  existing Agent selections when the Computer default changes.
   Model dialogs follow the app's plain style: a title, one sentence, and at
   most two buttons, with no tinted boxes, badges, or lists. Stop (the `actionUnload` action, which only frees memory: the Agents on the
   model start it again when they next need it) and Remove name the Agents that
@@ -291,7 +304,7 @@ computer` group. An absent model is downloadable unless the Computer refuses
   `AGENT_HAS_ACTIVE_RUNS` / `MODEL_BUSY`.
   Opening the page or
   reconnecting an offline Computer auto-refreshes `model-source` and triggers a
-  fresh `POST .../local-models` memory snapshot for the owner, while
+  fresh `POST .../local-models` memory snapshot for an available owner library.
   `LOCAL_COMPUTER_OFFLINE` disables BYOK edits immediately. A Computer's detail
   on the Computers page links here, reads `model-source` for its active runtime
   pill, and reads no local model library state itself.
@@ -318,7 +331,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
   Live or dictation. Local is offered only when the Voice media policy reports
   `local_speech_enabled: true`; otherwise the page is Cloud only and reads no
   Computers. Switching to Local waits for the Computers list and forwards
-  `configure` to local speech and local TTS. Sections are labelled regions built
+  `configure` to local speech and local TTS. For `remote: true` snapshots,
+  disclose where recordings or text go and keep selection and refresh available.
+  Save preferences without configuring, prewarming or managing the remote host.
+  Sections are labelled regions built
   from `voice-settings-layout.tsx`:
   1. Cloud: `Live voice calls` groups xAI (Grok) and, when supported,
      OpenAI (GPT-Live 1.1) in one card with the same short description.
@@ -355,6 +371,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
      local TTS is selected); playback uses the saved `tts_speed`,
      which the page does not edit, because the Human can ask Live to speak
      faster or slower.
+     MOSS previews play bundled MP3s without passing through the synthesis worker.
+     Match new clips to the bundled Ava preview (within 1 LU of −16.2 LUFS
+     integrated, true peak at or below −1 dBTP after encoding). Keep the
+     saved playback volume common to all voices.
      Voice settings has no separate `Microphone` heading, advanced hardware
      section, Computer picker, or GPU toggle. Local speech prefers an online
      Computer (configured, desktop, then first available), falling back to an
@@ -386,8 +406,10 @@ computer` group. An absent model is downloadable unless the Computer refuses
      choice. Refresh appears on the card of a Computer that reports local speech
      unavailable (silence auto-stop and idle-unload TTL are fixed to defaults of
      `0` and `900s`). Manages local speech models (`local-speech` invalidation
-     hints, background `load` prewarm on selection, and fallback notices) and
-     browser-local
+     hints, background `load` on explicit or automatic selection, and fallback
+     notices). Voice Settings warms an idle local selection once. Send retention
+     settings with `configure` and only the model and GPU preference with `load`.
+     Also handles browser-local
      microphone selection (`localStorage` only); there is no microphone test. Changing speech config or active speech
      provider retires idle live `VoiceControlProvider` sessions so the next
      recording picks up the new provider/model immediately without interrupting
@@ -692,7 +714,7 @@ computer` group. An absent model is downloadable unless the Computer refuses
   and shared rules there, and the shared markup in `card-shell.tsx`.
   Login, message copy, the composer and standalone editors keep their own
   sizing and colors. Action rows (`CardActions`) render right-aligned compact
-  pills (`34px` high, satin ink-black primary in both themes and porcelain
+  pills (`34px` high, the shared grey for primary and
   secondary) with an optional left slot for the rounded account selector
   capsule (`connection_auth`, multi-account mail canvas) or single-line
   remember checkbox (`can_remember_active`, `can_remember`, `approval_scope`).

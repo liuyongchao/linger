@@ -550,6 +550,28 @@ describe("VoiceKeyDialog", () => {
     };
   }
 
+  it("identifies remote transcription before the user selects a voice model", async () => {
+    const runtime = createTestTeamHubRuntime();
+    const computerId = runtime.seed.localComputers[0]!.computer_id;
+    runtime.server.on(
+      "GET",
+      "/v0/tenants/{tenantId}/local-computers/{computerId}/local-speech",
+      () => ({ ...speechPickerView(computerId, "idle", "idle"), remote: true }),
+    );
+    renderDialog(runtime, {
+      ...noKeys,
+      active_speech_provider: "local",
+      local_speech_available: true,
+      local_speech_enabled: true,
+      local_speech_ready: true,
+    });
+    expect(
+      await screen.findByText(/recordings are sent to the remote kit/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/runs speech recognition locally/i)).toBeNull();
+    expect(screen.getByRole("radio", { name: "Tiny" })).toBeEnabled();
+  });
+
   it("keeps the first downloaded model in use even when Tiny sorts before Legacy", async () => {
     const runtime = createTestTeamHubRuntime();
     const computerId = runtime.seed.localComputers[0]!.computer_id;

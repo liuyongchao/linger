@@ -121,7 +121,7 @@ export async function pollNextChannel(options = {}) {
   );
   if (manifest.channel !== "next") {
     throw new Error(
-      `Expected v4/next channel manifest with channel "next", got "${manifest.channel}"`,
+      `Expected v5/next channel manifest with channel "next", got "${manifest.channel}"`,
     );
   }
 
@@ -168,8 +168,8 @@ export async function runNextPoll(argv, deps = {}) {
   const stdout = opts.json
     ? `${JSON.stringify(result, null, 2)}\n`
     : result.shouldBump
-      ? `v4/next ${result.candidateVersion} is newer than pinned ${result.currentVersion} (bump recommended).\n`
-      : `Already up to date at ${result.currentVersion}; v4/next is ${result.candidateVersion} (${result.reason}).\n`;
+      ? `v5/next ${result.candidateVersion} is newer than pinned ${result.currentVersion} (bump recommended).\n`
+      : `Already up to date at ${result.currentVersion}; v5/next is ${result.candidateVersion} (${result.reason}).\n`;
   return { exitCode: 0, stdout, stderr: "", result };
 }
 

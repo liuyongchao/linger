@@ -3,26 +3,26 @@
 // driven with text turns, so scenarios measure the model and its orchestration.
 import { readFileSync } from "node:fs";
 import WebSocket from "ws";
-
 import {
   browserTools,
   pageActionTool,
-  sentenceEnded,
-} from "../../src/live-worker.js";
+  xaiSpeedTool,
+  type LiveTool,
+} from "@linger/service-kit/live-voice-prompt";
+
+import { sentenceEnded } from "../../src/live-worker.js";
 import {
   taskNote,
   updateCue,
   type UpdateCue,
   type UpdateEntry,
 } from "../../src/live-prompts.js";
-import type { LiveTool } from "../../src/live-session.js";
 import { realtimeInstructions } from "../../src/realtime.js";
 import {
   cutOffNote,
   spokenSafeNames,
   withLanguage,
   withModelNames,
-  xaiSpeedTool,
 } from "../../src/xai-live.js";
 
 export interface Call {

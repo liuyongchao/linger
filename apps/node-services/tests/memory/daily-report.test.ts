@@ -148,6 +148,31 @@ None observed.
     },
   );
 
+  it("keeps text patterns out of constrained generation and validates prose locally", () => {
+    const provider = dailyReportSchema().properties;
+    expect(provider).not.toHaveProperty("description.pattern");
+    expect(provider).not.toHaveProperty(
+      "daily_work.items.properties.topic.pattern",
+    );
+    expect(provider).not.toHaveProperty("resolved_items.items.pattern");
+
+    const schema = dailyReportSchema(["room_a"]);
+    const parse = (overrides: Partial<DailyReportOutput>) =>
+      parseReportOutput(JSON.stringify(report(overrides)), schema, "Daily");
+    expect(() => parse({ description: " \u5360 " })).toThrow("description");
+    expect(() => parse({ description: "\u{1f332}" })).toThrow("description");
+    expect(() => parse({ daily_work: [{ topic: "A", text: " \n " }] })).toThrow(
+      "text",
+    );
+    expect(() => parse({ resolved_items: ["\t"] })).toThrow("resolved_items");
+    expect(
+      parse({
+        description: "\u5b8c\u6210",
+        daily_work: [{ topic: "A", text: "Reviewed the design." }],
+      }),
+    ).toMatchObject({ description: "\u5b8c\u6210" });
+  });
+
   it("validates the saved answer against the strict schema", () => {
     const schema = dailyReportSchema(["room_a"]);
     expect(schema.properties.source_refs).not.toHaveProperty("uniqueItems");

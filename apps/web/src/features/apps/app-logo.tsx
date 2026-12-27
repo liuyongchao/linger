@@ -91,7 +91,7 @@ export function AppLogo({
           alt=""
           className={cn(
             SIZES[size].image,
-            "object-contain",
+            "rounded-[5px] object-contain",
             darkInkBacking && "app-logo-dark-ink",
             isLoaded
               ? "opacity-100"

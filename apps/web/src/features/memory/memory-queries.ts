@@ -1,9 +1,34 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { teamHubData, teamHubDone } from "@/features/teamhub/teamhub-api";
 import type { TeamHubClient } from "@/features/teamhub/teamhub-client";
 import { useTeamHubRuntime } from "@/features/teamhub/teamhub-runtime";
 import type { TeamHubMemoryEntry } from "@/features/teamhub/teamhub-types";
+
+type MeetingSummaryStatus = NonNullable<
+  NonNullable<TeamHubMemoryEntry["meeting"]>["summary_status"]
+>;
+
+/** Resolves meeting summary status while remaining compatible with older servers that omit `summary_status` and future servers that add values. */
+export function meetingSummaryStatus(
+  meeting: TeamHubMemoryEntry["meeting"] | undefined,
+): MeetingSummaryStatus {
+  if (!meeting) return "unavailable";
+  if (meeting.summary_ready) return "ready";
+  if (
+    meeting.summary_status === "ready" ||
+    meeting.summary_status === "pending" ||
+    meeting.summary_status === "unavailable"
+  ) {
+    return meeting.summary_status;
+  }
+  return "pending";
+}
 
 /** The read-only page of one meeting. */
 export function meetingPath(tenantId: string, meetingId: string) {
@@ -53,6 +78,70 @@ export function useHideMeeting(tenantId: string) {
       queryClient.setQueryData<TeamHubMemoryEntry[]>(key, (entries) =>
         entries?.filter((entry) => entry.meeting?.capture_id !== captureId),
       );
+      void queryClient.invalidateQueries({ queryKey: key });
+    },
+  });
+}
+
+/** Mutation key scoped to regenerating one meeting summary in one Tenant. */
+export function regenerateMeetingMutationKey(
+  tenantId: string,
+  captureId: string,
+) {
+  return [...meetingsQueryKey(tenantId), "regenerate", captureId] as const;
+}
+
+/** True while a regeneration request for this meeting is in flight, even across remounts. */
+export function useIsRegeneratingMeeting(tenantId: string, captureId: string) {
+  return (
+    useIsMutating({
+      mutationKey: regenerateMeetingMutationKey(tenantId, captureId),
+    }) > 0
+  );
+}
+
+/**
+ * Requests Memory to clear any summary-less checkpoint and queue a fresh
+ * summary generation for one unavailable meeting.
+ */
+export function useRegenerateMeetingSummary(
+  tenantId: string,
+  captureId: string,
+) {
+  const { client } = useTeamHubRuntime();
+  const queryClient = useQueryClient();
+  const key = meetingsQueryKey(tenantId);
+  return useMutation({
+    mutationKey: regenerateMeetingMutationKey(tenantId, captureId),
+    mutationFn: (_variables: { entryId?: string }) =>
+      teamHubData(
+        client.api.POST(
+          "/v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate",
+          { params: { path: { tenantId, captureSessionId: captureId } } },
+        ),
+      ),
+    onSuccess: (result, { entryId }) => {
+      const applyPending = (entry: TeamHubMemoryEntry): TeamHubMemoryEntry =>
+        entry.meeting?.capture_id === captureId &&
+        result.summary_status === "pending"
+          ? {
+              ...entry,
+              meeting: {
+                ...entry.meeting,
+                summary_status: "pending",
+                can_regenerate: false,
+              },
+            }
+          : entry;
+      queryClient.setQueryData<TeamHubMemoryEntry[]>(key, (entries) =>
+        entries?.map(applyPending),
+      );
+      if (entryId) {
+        queryClient.setQueryData<TeamHubMemoryEntry>(
+          [...key, entryId],
+          (entry) => (entry ? applyPending(entry) : entry),
+        );
+      }
       void queryClient.invalidateQueries({ queryKey: key });
     },
   });

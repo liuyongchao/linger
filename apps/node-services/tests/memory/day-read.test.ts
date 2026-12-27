@@ -232,6 +232,70 @@ describe("runDayRead", () => {
     expect(report).toContain("Planned the move to Berlin.");
   });
 
+  it("retries a collapsed Daily without repeating accepted memory edits", async ({
+    onTestFinished,
+  }) => {
+    const memoryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "day-read-"));
+    onTestFinished(() => fs.rm(memoryRoot, { recursive: true, force: true }));
+    const requests: ModelChainCallRequest[] = [];
+    const proposal = { tool: "propose", object: "daily", target: "daily" };
+    const finish = { tool: "finish", summary: "done" };
+    answerWith(
+      [
+        {
+          actions: [
+            {
+              tool: "propose",
+              object: "memory.md",
+              target: "memory.md",
+              payload: memoryEdit("moving to Berlin next month"),
+            },
+            {
+              ...proposal,
+              payload: {
+                ...daily,
+                title: "S",
+                description: "L",
+                daily_work: [{ topic: "i", text: "T" }],
+              },
+            },
+            finish,
+          ],
+        },
+        { actions: [{ ...proposal, payload: daily }, finish] },
+      ],
+      requests,
+    );
+    const { store, saved } = memoryStore();
+    const collection = dayCollection(memoryRoot);
+    await runDayRead(
+      {
+        date,
+        memoryRoot,
+        memorySubjectKey: subjectKey,
+        subject,
+        concurrency: 1,
+      },
+      collection,
+      store,
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.input).toContain("description");
+    expect(saved).toHaveLength(1);
+    const report = await fs.readFile(
+      path.join(
+        memoryRoot,
+        subjectKey,
+        "memory",
+        "timeline",
+        "daily",
+        `${date}.md`,
+      ),
+      "utf8",
+    );
+    expect(report).toContain("Planned the move to Berlin.");
+  });
+
   it("writes a standalone Daily for a large conversation and saves the edits in the supplied store", async ({
     onTestFinished,
   }) => {

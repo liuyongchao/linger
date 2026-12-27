@@ -196,6 +196,9 @@ info:
     degraded quality_rating values travel only after a runner.welcome whose
     service_features names local_speech_forward_compat, which an Agent Service
     advertises only after TeamHub accepts those shapes.
+    The optional remote field on speech and TTS snapshots requires
+    remote_audio_metadata in service_features. A remote Kit accepts inference
+    and catalog reads only. Deployment changes belong to its host.
     execute with kind local_tts_action, local_tts_synthesize, and
     local_tts_stream, cancel with target local_tts_stream,
     local_tts.stream_chunk frames, plus runner.local_tts snapshots travel only

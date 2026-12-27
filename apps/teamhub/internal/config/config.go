@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -62,11 +63,16 @@ type Config struct {
 	RunnerGatewayURL string
 	// RunnerSigningKey signs the Runner Gateway credential that enrollment
 	// issues; Agent Service derives the same key to verify it.
-	RunnerSigningKey            string
-	TrustedProxies              []string
-	CORSAllowedOrigins          []string
-	ArtifactStorageRoot         string
-	ArtifactMaxBytes            int64
+	RunnerSigningKey    string
+	TrustedProxies      []string
+	CORSAllowedOrigins  []string
+	ArtifactStorageRoot string
+	ArtifactMaxBytes    int64
+	// DocumentPreviewHTTPAddress is TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS: an
+	// optional read-only HTTP listen address (such as 127.0.0.1:<port>) that
+	// serves only /healthz and /v0/document-previews/:token/* so local preview
+	// documents are physically isolated from the main app's host and cookies.
+	DocumentPreviewHTTPAddress  string
 	DocumentPreviewPublicOrigin string
 	// SigningKey signs the short-lived capabilities TeamHub hands to browsers:
 	// Document preview URLs and message attachment upload credentials.
@@ -119,6 +125,54 @@ func (c Config) EffectiveSessionMaxLifetime() time.Duration {
 		return LocalSessionMaxLifetime
 	}
 	return SessionMaxLifetime
+}
+
+// NormalizeHostname canonicalizes hostnames across preview isolation and Host
+// matching checks by lowercasing and stripping trailing DNS root dots.
+func NormalizeHostname(host string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+// DocumentPreviewOriginIsIsolated reports whether DocumentPreviewPublicOrigin
+// is physically isolated from PublicWebURL so previewed documents cannot share
+// session cookies or same-origin API access with the main Linger application.
+func (c Config) DocumentPreviewOriginIsIsolated() bool {
+	preview, err := url.Parse(c.DocumentPreviewPublicOrigin)
+	if err != nil || preview.Host == "" || (preview.Scheme != "http" && preview.Scheme != "https") {
+		return false
+	}
+	web, err := url.Parse(c.PublicWebURL)
+	if err != nil || web.Host == "" || (web.Scheme != "http" && web.Scheme != "https") {
+		return false
+	}
+	previewHost := NormalizeHostname(preview.Hostname())
+	webHost := NormalizeHostname(web.Hostname())
+	if previewHost == "" || webHost == "" || previewHost == webHost {
+		// HTTP cookies are scoped by hostname rather than port, so sharing a
+		// hostname cannot isolate previewed documents from session cookies.
+		return false
+	}
+	if isLoopbackHostname(previewHost) && isLoopbackHostname(webHost) &&
+		effectiveURLPort(preview) == effectiveURLPort(web) {
+		// Local Web servers bind both IPv4 and IPv6 loopback on the same port,
+		// so matching loopback ports still reach the main Web app proxy.
+		return false
+	}
+	return true
+}
+
+func isLoopbackHostname(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func effectiveURLPort(parsed *url.URL) string {
+	if port := parsed.Port(); port != "" {
+		return port
+	}
+	if strings.EqualFold(parsed.Scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
 
 // JobsConfig paces River and the sweeps and retries tests wait on.
@@ -418,6 +472,7 @@ func applyEnvironment(cfg *Config) {
 	setNonemptyEnvironment(&cfg.NodeServicesURL, "TEAMHUB_NODE_SERVICES_URL")
 	setNonemptyEnvironment(&cfg.RunnerGatewayURL, "AGENT_RUNNER_PUBLIC_GATEWAY_URL")
 	setNonemptyEnvironment(&cfg.ArtifactStorageRoot, "TEAMHUB_ARTIFACT_STORAGE_ROOT")
+	setNonemptyEnvironment(&cfg.DocumentPreviewHTTPAddress, "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS")
 	setNonemptyEnvironment(&cfg.DocumentPreviewPublicOrigin, "TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN")
 	setNonemptyEnvironment(&cfg.PublicWebURL, "WEB_PUBLIC_ORIGIN")
 	setNonemptyEnvironment(&cfg.ExternalApps.ComposioEnvironmentKey, "TEAMHUB_COMPOSIO_ENVIRONMENT_KEY")
@@ -526,11 +581,30 @@ func validate(cfg *Config) error {
 	if strings.TrimSpace(cfg.ArtifactStorageRoot) == "" {
 		return errors.New("TEAMHUB_ARTIFACT_STORAGE_ROOT must not be empty")
 	}
+	cfg.DocumentPreviewHTTPAddress = strings.TrimSpace(cfg.DocumentPreviewHTTPAddress)
+	if cfg.DocumentPreviewHTTPAddress != "" {
+		_, portStr, splitErr := net.SplitHostPort(cfg.DocumentPreviewHTTPAddress)
+		if splitErr != nil {
+			return errors.New("TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS must be a host:port listen address")
+		}
+		port, portErr := strconv.Atoi(portStr)
+		if portErr != nil || port < 0 || port > 65535 {
+			return errors.New("TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS must specify a numeric port between 0 and 65535")
+		}
+		if port != 0 && cfg.DocumentPreviewHTTPAddress == strings.TrimSpace(cfg.HTTPAddress) {
+			return errors.New("TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS must differ from TEAMHUB_HTTP_ADDRESS")
+		}
+	}
 	previewOrigin, err := url.Parse(cfg.DocumentPreviewPublicOrigin)
 	if err != nil || previewOrigin.Scheme == "" || previewOrigin.Host == "" || previewOrigin.User != nil || previewOrigin.Path != "" || previewOrigin.RawQuery != "" || previewOrigin.Fragment != "" || (previewOrigin.Scheme != "http" && previewOrigin.Scheme != "https") {
 		return errors.New("TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN must be an HTTP origin without credentials, path, query, or fragment")
 	}
-	cfg.DocumentPreviewPublicOrigin = strings.TrimRight(cfg.DocumentPreviewPublicOrigin, "/")
+	cfg.DocumentPreviewPublicOrigin = canonicalOrigin(previewOrigin)
+	if cfg.DocumentPreviewOriginIsIsolated() {
+		cfg.CORSAllowedOrigins = slices.DeleteFunc(cfg.CORSAllowedOrigins, func(origin string) bool {
+			return origin == cfg.DocumentPreviewPublicOrigin
+		})
+	}
 	if valid, _ := regexp.MatchString(`^[a-z0-9][a-z0-9_-]{0,63}$`, cfg.ExternalApps.ComposioEnvironmentKey); !valid {
 		return errors.New("TEAMHUB_COMPOSIO_ENVIRONMENT_KEY must match ^[a-z0-9][a-z0-9_-]{0,63}$")
 	}
@@ -595,6 +669,22 @@ func validateMobileReviewInvite(review *MobileReviewInviteConfig) error {
 	return nil
 }
 
+func canonicalOrigin(parsed *url.URL) string {
+	scheme := strings.ToLower(parsed.Scheme)
+	host := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]"
+	}
+	return scheme + "://" + host
+}
+
 // validatePublicURL canonicalizes WEB_PUBLIC_ORIGIN and derives the settings
 // that follow the product's external address.
 func validatePublicURL(cfg *Config) error {
@@ -603,14 +693,18 @@ func validatePublicURL(cfg *Config) error {
 		return errors.New("WEB_PUBLIC_ORIGIN must be an absolute HTTP origin without credentials, path, query, or fragment")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	cfg.PublicWebURL = scheme + "://" + strings.ToLower(parsed.Host)
+	cfg.PublicWebURL = canonicalOrigin(parsed)
 	cfg.CookieSecure = scheme == "https"
 	cfg.CORSAllowedOrigins = []string{cfg.PublicWebURL}
 	switch strings.ToLower(parsed.Hostname()) {
 	case "localhost", "127.0.0.1", "::1":
 		for _, host := range []string{"localhost", "127.0.0.1"} {
+			port := parsed.Port()
+			if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+				port = ""
+			}
 			origin := scheme + "://" + host
-			if port := parsed.Port(); port != "" {
+			if port != "" {
 				origin += ":" + port
 			}
 			if !slices.Contains(cfg.CORSAllowedOrigins, origin) {
@@ -633,7 +727,7 @@ func ParseCORSAllowedOrigins(value string) ([]string, error) {
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
 			return nil, fmt.Errorf("invalid CORS origin %q: must be an absolute http(s) origin without credentials, path, query, or fragment", origin)
 		}
-		canonical := strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+		canonical := canonicalOrigin(parsed)
 		if _, ok := seen[canonical]; ok {
 			continue
 		}

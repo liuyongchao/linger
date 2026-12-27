@@ -286,7 +286,7 @@ export function UnreachableSurface({
                 <span>{t(unreachableSurfaceMessages.openLingerAction)}</span>
                 <span
                   aria-hidden="true"
-                  className="inline-flex size-[18px] items-center justify-center rounded-[5px] border border-primary-foreground/25 font-sans text-[10px] leading-none text-primary-foreground/80"
+                  className="inline-flex size-[18px] items-center justify-center rounded-[5px] border border-foreground/20 font-sans text-[10px] leading-none text-muted-foreground"
                 >
                   ↵
                 </span>
@@ -305,7 +305,7 @@ export function UnreachableSurface({
                   </span>
                   <span
                     aria-hidden="true"
-                    className="inline-flex size-[18px] items-center justify-center rounded-[5px] border border-primary-foreground/25 font-sans text-[10px] leading-none text-primary-foreground/80"
+                    className="inline-flex size-[18px] items-center justify-center rounded-[5px] border border-foreground/20 font-sans text-[10px] leading-none text-muted-foreground"
                   >
                     ↵
                   </span>

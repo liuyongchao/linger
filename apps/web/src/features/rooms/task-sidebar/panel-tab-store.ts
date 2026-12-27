@@ -273,3 +273,16 @@ export function movePanelTab(
   write(scope, state);
   return state;
 }
+
+export function updatePanelTabTitle(
+  scope: PanelTabScope,
+  tabId: string,
+  title: string,
+) {
+  const state = readPanelTabState(scope);
+  const existing = state.tabs[tabId];
+  if (!existing || !title || existing.title === title) return state;
+  state.tabs[tabId] = { ...existing, title };
+  write(scope, state);
+  return state;
+}

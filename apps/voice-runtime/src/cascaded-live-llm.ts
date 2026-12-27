@@ -30,7 +30,6 @@ import type { LiveFunctionCall, LiveSetup } from "./live-session.js";
 
 const MAX_HISTORY_MESSAGES = 40;
 const MAX_PENDING_NOTES = 32;
-const DEFAULT_LLM_WARMUP_JOIN_TIMEOUT_MS = 15_000;
 // The full-history recovery is the retry. It shares the original model deadline.
 const LIVE_MODEL_BUDGET_MS = 45_000;
 const COMPACTION_FAILURE_COOLDOWN_TURNS = 3;
@@ -237,7 +236,7 @@ export class CascadedLlmController {
     this.#localTimeRule = options.localTimeRule?.();
     this.#warmUpLlm = options.warmUpLlm;
     this.#llmWarmupJoinTimeoutMs =
-      options.llmWarmupJoinTimeoutMs ?? DEFAULT_LLM_WARMUP_JOIN_TIMEOUT_MS;
+      options.llmWarmupJoinTimeoutMs ?? LIVE_MODEL_BUDGET_MS;
     this.#explicitCompactionConfig = options.contextCompaction;
     this.#compactionConfig = resolveContextCompactionConfig(
       options.contextCompaction,
@@ -1277,6 +1276,10 @@ export class CascadedLlmController {
     return `voice-live:${this.#sessionId}:${this.#connectionId}:${this.#sessionEpoch}`;
   }
 
+  /**
+   * A local model reads the prompt once: stopping a slow warm-up would make the
+   * first turn read it again, so the turn waits as long as a model call may run.
+   */
   async #awaitWarmup(signal: AbortSignal): Promise<void> {
     const warmup = this.#warmup;
     if (!warmup || warmup.epoch !== this.#sessionEpoch) return;

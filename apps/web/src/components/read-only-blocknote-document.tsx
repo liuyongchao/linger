@@ -11,6 +11,7 @@ import {
 } from "@blocknote/core";
 import { BlockNoteView } from "@blocknote/mantine";
 import { useCreateBlockNote } from "@blocknote/react";
+import { parseDocumentPreviewUrl } from "@linger/service-kit/document-preview-url";
 import { useMemo } from "react";
 import { useKnowledgeTranslation } from "./use-knowledge-translation";
 import { useTheme } from "@/app/theme";
@@ -291,17 +292,15 @@ function resolvePreviewAssetUrl(
     return undefined;
   }
 
+  const parsedBase = parseDocumentPreviewUrl(assetBaseUrl);
+  if (!parsedBase) return undefined;
   try {
-    const base = new URL(assetBaseUrl);
-    const candidate = new URL(trimmed, base);
-    const marker = "/v0/document-previews/";
-    const markerIndex = base.pathname.indexOf(marker);
-    const tokenEnd = base.pathname.indexOf("/", markerIndex + marker.length);
-    if (markerIndex < 0 || tokenEnd < 0) return undefined;
-    const snapshotRoot = base.pathname.slice(0, tokenEnd + 1);
+    const candidate = new URL(trimmed, parsedBase.href);
     if (
-      candidate.origin !== base.origin ||
-      !candidate.pathname.startsWith(snapshotRoot)
+      candidate.origin !== parsedBase.origin ||
+      !`${candidate.origin}${candidate.pathname}`.startsWith(
+        parsedBase.sessionRoot,
+      )
     ) {
       return undefined;
     }

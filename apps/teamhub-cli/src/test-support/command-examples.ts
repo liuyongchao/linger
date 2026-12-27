@@ -179,6 +179,8 @@ export const commandExamples: Record<string, string[]> = {
     "2",
   ],
   read_knowledge: [rawEvidenceId, "--section-id", "summary", "--offset", "0"],
+  list_meetings: ["--limit", "10"],
+  regenerate_meeting_summary: ["capture_one"],
   list_tracking_items: [],
   add_tracking_item: [
     "--item",

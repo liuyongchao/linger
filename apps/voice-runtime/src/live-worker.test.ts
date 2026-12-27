@@ -1,6 +1,10 @@
 import { EventEmitter } from "node:events";
 import type { JobContext } from "@livekit/agents";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  clientTools,
+  pageActionTool,
+} from "@linger/service-kit/live-voice-prompt";
 import type { ASREvent, ASRProvider, ASRStream } from "./asr.js";
 import { CascadedLiveSession } from "./cascaded-live.js";
 import type { CascadedLlmTurnInput } from "./cascaded-llm.js";
@@ -130,13 +134,11 @@ import {
 } from "./live-session.js";
 import {
   afterCall,
-  clientTools,
   createDetectorResampler,
   liveDataTopic,
   liveReplyEventId,
   liveTurnId,
   LiveVoiceWorker,
-  pageActionTool,
   parseLiveClientEvent,
   runToolRound,
   withoutRepeat,

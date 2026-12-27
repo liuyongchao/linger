@@ -91,6 +91,8 @@ export interface FeatureContextView {
  * without rebuilding the Context.
  */
 export interface ContextInstructionFacts {
+  /** Original display name when resuming an existing Pi Room prompt. */
+  readonly sessionAgentName?: string;
   /** TeamHub has a Composio API key now, so the connected app commands work. */
   readonly connectedApps: boolean;
   /** Keys of the apps with an account granted to this Agent, such as gmail. */

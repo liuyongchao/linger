@@ -295,7 +295,7 @@ export function AccountProfileHero({
                 aria-label={t(accountSettingsMessages.copySignInAccount)}
                 onClick={() => void copyEmail()}
                 size="compact"
-                tone="ghost"
+                tone="subtle"
               >
                 <Icon
                   className={copiedEmail ? "text-app-success" : undefined}

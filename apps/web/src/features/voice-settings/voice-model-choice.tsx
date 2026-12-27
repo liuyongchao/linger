@@ -236,8 +236,8 @@ export function ModelChoiceRow({
             className={cn(
               "size-4 shrink-0 rounded-full transition-[border-width,border-color] duration-150 motion-reduce:transition-none",
               checked
-                ? "border-[5px] border-primary"
-                : "border-[1.5px] border-border",
+                ? "border-[5px] border-app-active"
+                : "border-[1.5px] border-muted-foreground",
             )}
           />
           <span className="min-w-0 flex-1">

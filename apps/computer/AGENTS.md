@@ -19,7 +19,7 @@
   runs isolated smoke tests + live `kit migrate` + `library status` verification,
   rolls back and records `rejected.json` on failure, and asynchronously triggers
   sequential idle `--stage-only` engine pre-warming), and the app's TeamHub CLI
-  directory. Independent periodic `v4/stable` `KitUpdater` polling and silent
+  directory. Independent periodic `v5/stable` `KitUpdater` polling and silent
   daemon auto-apply are disabled in Desktop-managed daemon mode (`desktop`
   config present) while remaining available for standalone headless daemons,
   manual CLI commands, and `ApplyUnified` hot-swaps.
@@ -73,8 +73,8 @@
   connection without the feature uses working status at the retained sequence.
   An unsuccessful startup compaction retains its verdict until native handoff,
   where the Daemon publishes its recovery activity and outcome.
-- When `runner.welcome` advertises `activity_progress`, managed local PolyStrata
-  Pi sessions opt into per-request SSE progress (`X-Strata-Progress: 1`) and
+- When `runner.welcome` advertises `activity_progress`, managed local Pi sessions
+  use the loaded Kit's `prefill_progress` header and SSE event key and
   forward stage/total/percent updates over the local pipe to the Daemon, which
   owns `prefilling_context` projection with bounded structured `progress` fields
   until the first output delta arrives. To prevent UI flicker on fast cached
@@ -85,85 +85,122 @@
   remaining). Delivery to connections without `activity_progress` strips
   `progress`.
 - It executes the local-model library actions a Computer owner chose
-  (download, cancel, load, unload, remove, refresh) through the installer's
-  `localmodels` tool, and is the sole owner of localmodels stop and startup
-  restore (`internal/localmodels/lifecycle_stop.go`,
-  `internal/localmodels/lifecycle_restore.go`):
-  - On stop (`Library.StopAll`, exposed via owner-only `POST /localmodels/stop`,
-    optional `{"stop_localmodels": true}` on `POST /shutdown`, and stateless
-    `linger-computer-daemon localmodels stop`), the Daemon records active LLM
-    models into `<home>/runtime/localmodels/resume-models.json` atomically,
-    stops Speech and TTS sidecars via direct loopback HTTP `POST /v1/{speech,tts}/shutdown`
-    when runtime metadata exists, prefers `stack down --all --json` /
-    `library unload --all --json` with automatic fallback on older kits, and
-    clears in-memory snapshots.
+  (download, cancel, load, unload, remove, refresh) through the same Kit HTTP
+  client as inference. Only the Daemon receives the supervised server's
+  management credential. Keep it out of Pi, logs and persisted state.
+  The Daemon starts and closes only its supervised Kit
+  server. An explicitly configured server, including a loopback URL, is an
+  independent deployment. Its HTTP client has no lifecycle authority.
+  - Desktop quit (`Library.StopAll`, owner-only `POST /localmodels/stop`,
+    `stop_localmodels: true` on `POST /shutdown` or the offline Daemon CLI)
+    fences pending requests, asks the local Kit to save resume state, cancel
+    jobs and shut down engines and voice, then closes the supervised child.
+    Only installations without `localmodels.model_lifecycle` use legacy
+    Daemon recovery and shutdown. A failed operation cannot switch paths.
   - Headless `linger-computer daemon stop` and self-updates default to
     `stop_localmodels: false` (keeping loaded models warm); pass `--stop-models`
     to unload them. Desktop `before-quit` explicitly stops local models before
     terminating the Daemon.
-  - On startup (`Library.StartStartupRestore`), the Daemon waits read-only for
-    any existing legacy `operation.sqlite` (`installer_lock.go`, never creating
-    it), reuses already-healthy engines without reloading, restores models from
-    `resume-models.json` or stale on-disk `loaded` records while respecting an
-    explicit empty `resume-models.json` (Standby), clears `resume-models.json`
-    atomically, and republishes snapshots and Pi catalog in-place with zero
-    Daemon restart.
+  - Managed restore uses a coalesced status refresh during local activation and
+    refreshes on completion, including skipped and failed loads. On POSIX,
+    cancellation gives the Kit restore process up to two seconds to retire
+    its own job before forcing exit. Explicit stop retains its own deadline.
+  - On startup, `Library.StartStartupRestore` waits for the installer lock,
+    starts the selected managed server, and requests recovery from Kit. Kit
+    reuses healthy engines and honors explicit standby. The Daemon owns the
+    selected source, Agent activity leases and Pi catalog publication.
+    A plain server restart, hot swap or validation never initiates shutdown.
   - `linger-computer-daemon model-source apply` is the sole atomic writer of
     `model-source.json`, accepting `--claude-path`, `--codex-path`, `--pi-path`,
-    `--antigravity-path`, and `--bundled-pi-path` to filter and persist
-    non-harness `runtime_paths`.
-    Explicit BYOK `concurrency` (`1..32`) and private server
-    `probed_slots` (`1..32`) are persisted in `byok.json`, reported on
-    `ByokSummary` (manual `concurrency` only) and Pi `RuntimeModel`
-    (effective manual or probed slot count) when `runner.welcome`'s
-    `service_features` declares `byok_concurrency`, and stripped from
-    `runner.hello` and for older Agent Services that do not advertise the
-    feature.
-    BYOK saves record `supported_efforts` and `explicit_context_window` in
-    `byok.json`. At startup the Daemon refreshes the active private BYOK
-    model via `GET /models` and `GET /v1/status` in the background, with
-    `GET /props` for missing slots or thinking control. It updates Pi on changes.
-    Before each idle periodic full discovery the Daemon refreshes the active
-    automatic window, including `max_model_len`, with a five-second limit.
-    This lets a failed lookup recover without blocking a user turn. A positive
-    legacy window stays pinned. Pins still allow private startup refresh.
-    Discovery reads the resulting Pi profile without another model lookup.
-    Connection checks and Pi use off when allowed, otherwise the lowest
-    declared effort. Missing metadata can reuse the last known values only for
-    the same endpoint, model and key. When the reasoning parameters of a
-    schema probe change at startup and status cannot determine schema support,
-    discard stale results and schedule a fresh background probe. Defer low
-    effort while control discovery is pending. A listed choice of low and
-    none requires verification of low with a streaming native schema before
-    promoting a structured Live request.
-  - Loaded PolyStrata models get their serving concurrency on the same status
-    refresh from loopback `GET /v1/status`, with `GET /props` as a fallback
-    within the same 300 ms HTTP budget. The Daemon uses the deployment's
-    bearer key when present and caches the lookup for the loaded endpoint and
-    configuration. A valid slot count takes precedence over the discrete GPU
-    cap and effective posture. Unavailable slot metadata falls back to the
-    hardware cap, effective posture, and generation probe rules. Only a
-    pending generation probe overlays the loaded row as `loading` with
-    `concurrency_probing: true`.
-  - Managed models and private BYOK endpoints use PolyStrata `/v1/status`
-    for thinking control and XGrammar capabilities only when `service`
-    identifies PolyStrata. Native JSON Schema requires
-    `structured_output.constrained_decoding: true` and streaming also requires
-    explicit `stream_buffered: false`. BYOK falls back to its schema probe
-    for inconclusive status. Startup refresh preserves verified reasoning
-    budgets and leaves new streaming budgets for background verification.
+    `--antigravity-path`, and the legacy no-op `--bundled-pi-path` flag.
+    Pi selection stays with runtime discovery. The daemon never persists Pi paths.
+    BYOK retains explicit concurrency (1..32) for peers advertising
+    `byok_concurrency`, saved credentials, supported reasoning efforts and
+    manual context limits. Refresh automatic limits from the provider model
+    list off the user turn. Explicit limits and positive legacy pins win.
+    Match the full model ID and reuse metadata only for the same endpoint
+    and credentials. Verify OpenAI Chat structured output only on save.
+    Never infer an engine or probe private control paths based on an API URL.
+  - For managed models the Kit owns engine classification, structured
+    output support, thinking controls, prefill planning, and concurrency.
+    Consume `localmodels.model-runtime/v1` on both hosts, bound to the
+    selected model and instance. Use `inference.pi_adapter` for Pi compat,
+    effort mappings, structured thinking disable and the optional UI budget.
+    Never infer controls from provider names, URLs or a previous Pi profile.
+    After a clean `ui_exec`, use the negotiated field for 96 reaction tokens
+    on that model only. Skip planning, errors and warm-ups. HTTP 400 disables
+    the hint for that model in the process. Use `instance_id` to fence
+    asynchronous work, even when a reload reuses its endpoint. Check the
+    selected runtime's instance and revision before reusing a chat binding. Pi session
+    identity and recovery follow the existing Daemon lifecycle. The Kit's
+    `session_lookup` is capability metadata only. On a cold resume, ask the
+    active Kit for a live model-wide disk check. Use the shared Kit HTTP
+    client for resident status, cache evidence, Room warm-up and input
+    token counts on capable Kits. Keep legacy serving hints and direct
+    counters scoped to older installations. Bind replies to the current load and Kit generation. Independent
+    discovery reads public projections only, with no local bootstrap.
+    Pi uses the Kit chat endpoint for supervised Kits advertising chat and
+    for explicitly connected independent Kits. Preserve supervised selectors
+    and bind them to the current library ID and load. Independent connections
+    use a provider per origin and model. The private connection in
+    `remote-kits/<provider>.json` survives Pi profile regeneration. Preserve
+    older chat profiles that only have Pi credentials. Only bind chat protocols
+    the Kit serves. Other deployments stay visible for management.
+    Require explicit `--kit-audio` with `--kit-url` before sending any audio or
+    synthesis text to an independent Kit. Remote catalogs are read-only.
+    Use the Kit HTTP client for ASR, TTS, full catalog reads and voice lists
+    when the server advertises audio. Keep local lifecycle controls on the
+    deployment host and legacy sidecar inference for pre-audio installations.
+    Only a resident Daemon can bind a supervised endpoint. Never recover from
+    a Kit error by switching a chat request to an engine or BYOK.
+    Pre-HTTP Kits use `library_cache_reader` or `library conversation-cache`.
+    Only the Kit interprets
+    cache directories and files. Only a
+    confirmed miss can trigger rotation above 6,144 estimated tokens.
+    When the query is unavailable, continue the resume. Never cache the
+    answer. New sessions, warm sessions and resumes after yield bypass
+    the query.
+    Only a valid `localmodels.prefix-warmup/v1` plan authorizes warm-up.
+    The Kit owns the additive request options. Linger supplies prefix IDs and
+    anchors, and Pi owns the static prompt, tools and session-free execution.
+    User leases preempt idle steps. Never infer opt-ins from engine names.
+    After the plan's own steps, prefill the optional `voice` prompt of the
+    static-prefix bundle as `linger-voice`, tool-free and at a call's effort,
+    with an idle step's request. A plan without idle steps skips it, because
+    voice must not hold RAM between calls. The anchor stops the prefill before
+    the call context, so renaming an assistant or a Room keeps it valid.
+  - For a pending `runtime.probe_key`, wait in the background for Kit's
+    instance-bound HTTP capacity measurement and publish the result immediately.
+    Keep the loaded endpoint usable with one slot while capacity is pending
+    or inconclusive. Defer prefix warm-up until the probe finishes. Never
+    discover managed capabilities through direct status, props, or chat
+    requests. Deploy a Kit with the serving contract before this Daemon.
+  - Resolve a verified Kit for local deployments. BYOK uses provider APIs
+    directly. Subscription uses the native runtime. Neither requires Python.
+    Consume the optional `localmodels.model-runtime/v1` on a matching live
+    status row. Use its effective limits and treat its revision as opaque.
+    Missing or incompatible projections leave the existing serving contract
+    intact. Keep lifecycle operations, engine-specific adapters, telemetry
+    and warm-up decisions in the Kit. The Daemon owns credentials, destination
+    checks, HTTP and persistence. Require Kit `0.2.10rc1` or later for managed
+    inference and check both
+    policies before activation or rollback. Keep network repair off the Computer
+    connection path. Revalidate parked candidates before exposing them.
+    Native Go inference tests use the configured development Kit, a paired
+    checkout or the verified Desktop pin. See the Daemon README for setup.
+    The Pi extension reads stream field names from the Kit and consumes events
+    locally.
   - Signed `localmodels` kit resolution and component updater
     (`internal/localmodels/kit_manifest.go`, `kit_active.go`, `tool_handle.go`,
     `kit_unpack.go`, `kit_smoke.go`, `kit_updater.go`): on startup (and in
     stateless `localmodels`, `model-source`, and `setup-*` CLI paths), the
     Daemon verifies any `<toolsRoot>/active.json` record
     (`linger.localmodels-active/v1`) fail-closed against the pinned Ed25519
-    `keyId` registry, Schema v2 compatibility gates (`cliContract` major `3` or
-    `4`, `archiveLayout` `npm-package-v1` or dual-layer `npm-package-v2` with
+    `keyId` registry, Schema v2 compatibility gates (`cliContract` major `3`, `4` or
+    `5`, `archiveLayout` `npm-package-v1` or dual-layer `npm-package-v2` with
     content-addressed shared Python runtime under `<toolsRoot>/python/<sha256>`,
     `LINGER_APP_VERSION` vs `min/maxLingerVersion`,
-    `minDaemonVersion`, `maxCatalogModels`, required disk/HTTP contracts,
-    managed runtime baselines), and non-symlink `<toolsRoot>/<sha256>/tool.json`
+    `minDaemonVersion`, `maxCatalogModels`, required disk/HTTP contracts), and non-symlink `<toolsRoot>/<sha256>/tool.json`
     (plus `<toolsRoot>/python/<runtimeSha256>/runtime.json` for v2)
     integrity, activating it when newer than the bundled baseline and retiring
     stale or incompatible records on startup while leaving
@@ -188,13 +225,13 @@
     survives restarts even on a formal baseline until overtaken or rolled back,
     while unsolicited `next` records under default `stable` are retired with
     `active_channel_disallowed`), or a direct `/manifest.json` feed URL.
-    Channel checks probe `channels/v4/<ch>/` first, falling back to root
-    `channels/<ch>/` only when v4 is absent (HTTP 403/404) or ineligible for
+    Channel checks probe `channels/v5/<ch>/`, `channels/v4/<ch>/`, then the root
+    `channels/<ch>/`. An older track is tried only when the newer one is absent (HTTP 403/404) or ineligible for
     non-kill-switch reasons such as partial rollout exclusion or a higher
     version floor — never bypassing an explicit `rollout.percent == 0`
-    kill-switch, a locally rejected version in `rejected.json`, or a v4
+    kill-switch, a locally rejected version in `rejected.json`, or a channel
     verification/policy failure (such as an invalid Ed25519 signature).
-    Explicit HTTP 403/404 responses on v4 (even if the legacy root probe
+    Explicit HTTP 403/404 responses on a versioned channel (even if the legacy root probe
     encounters a 5xx or transport error) or on root mean the channel pointer is
     unpublished and never fall back to npm dist-tags; region-ordered npm
     dist-tag fallback runs strictly on transport/DNS/timeout or HTTP 5xx CDN
@@ -235,12 +272,10 @@
     updates `active.json` and `computer.json`
     (`computerconfig.UpdateLocalModelsTool`), runs
     `kit migrate --base-dir <dir> --json` against the candidate kit before
-    exposing it on `ToolHandle`, and validates a single live `library status`
-    under `Library.refreshMu` before swapping `ToolHandle` and committing Pi
-    state (so total row-mapping failures, literal empty catalogs on previously
-    populated libraries, or concurrent refreshes never mutate Pi `models.json`
-    or `pi-catalog.json` or spawn duplicate status calls inside the verify
-    timeout) — rolling back automatically to the prior kit and recording
+    exposing it on `ToolHandle`. Under `Library.refreshMu`, verify status using
+    the candidate's own transport, including the supervised HTTP handshake
+    and loaded chat bindings when advertised. Commit the live Pi profile
+    with the new tool. Roll back to the prior Kit on failure and record
     `<version>:<sha256>` in `rejected.json` on confirmed `kit migrate` failure
     (non-zero exit, timeout, `ok: false`, or non-empty `errors`) or live
     verification failure (including a previously populated library silently
@@ -260,7 +295,8 @@
     installed per-engine runtime versions (`current_engines`, read from verified
     `active.json` manifest engines or passively from
     `<moduleDir>/localmodels/engine-families.json` / `catalog.json` +
-    `engines*.json` locks via `kit_engines.go`) only when
+    `engines*.json` locks via `kit_engines.go`, using only the adjacent
+    `engine-update-policy.json` for repository and version mappings) only when
     `local_models_kit_current_engines` is advertised, and includes silent
     auto-update preference/audit fields (`auto_update_enabled`,
     `auto_update_env_forced`, `auto_updated`, `auto_updated_at`,
@@ -274,8 +310,8 @@
     `MODEL_BUSY` refusals unless `runner.welcome.service_features` names
     `local_models_engine_upgrade`), gates `ActionUpgradeEngine` on kit capability
     (`engineUpgrade` in `tool.json` / `compatibility.json` or `cliContract >= 3.2`,
-    refusing older kits with `ENGINE_UPGRADE_UNSUPPORTED`), runs two-phase
-    `localmodels library upgrade --model <id> --stage-only` followed by an atomic
+    refusing older kits with `ENGINE_UPGRADE_UNSUPPORTED`), requests
+    `upgrade_engine` with `stage_only` followed by an atomic
     `activeLeases` re-check before swapping loaded models (or single-phase swap
     for `idle` models and `force_terminate: true`), overlays live `staging` /
     `waiting_for_idle` / `restarting` state while advancing `observed_at` and
@@ -283,16 +319,17 @@
     `activeLeases > 0` either initially (`defer_until_idle`) or if a Run arrives
     during staging (launching automatically when the final `AcquireUse` lease
     releases, and allowing `cancel` to clear a queued deferral), holds
-    `EnsureLoaded` during the `restarting` swap phase, invalidates
-    `concurrency_probe` and `prefix_warmup` caches, unconditionally calls
+    `EnsureLoaded` during the `restarting` swap phase, cancels
+    pending Kit probes and invalidates prefix warm-ups, unconditionally calls
     `Refresh` and `runtimeChanged()` on completion, and preserves
     `model.State = "loaded"` with `upgrade_state = "rolled_back"` on automatic
     rollback (clearing stale notices whenever `engine_update` is absent or no
     longer available).
   - Stateless `linger-computer-daemon localmodels setup-inspect`,
-    `setup-check`, and `prepare` serve pre-enrollment setup. `setup-inspect`
-    prefers one `setup inspect --include-models` fork and falls back to
-    `setup inspect` plus `library status` plus `stack hardware` on older kits.
+    `setup-check`, and `prepare` serve pre-enrollment setup. Each command
+    uses one temporary supervised server, including hardware inspection.
+    Only Kits predating HTTP management use their existing CLI paths.
+    Never rerun an HTTP operation through the CLI on failure.
     `prepare` downloads and loads under the offline lifecycle lock, waits
     read-only on a pre-existing `operation.sqlite`, never creates that file,
     and refuses with `DAEMON_OWNS_STATE` when `GET /localmodels/owner` reports
@@ -303,22 +340,25 @@
     make room. Fit, placement and recommendation come from `localmodels`.
 - When `runner.welcome`'s `service_features` includes `local_voice_asr` (the
   Agent Service names it only while `LINGER_LOCAL_SPEECH` is on), it
-  runs the parallel `localmodels speech` catalog and sidecar bridge
+  runs the speech catalog and transcription bridge
   (`internal/localmodels/speech.go`, `internal/daemon/local_speech.go`):
   reporting sanitized `runner.local_speech` snapshots (never sending `base_url`
   or `key_file` over the wire), handling `execute:local_speech_action`, and
-  relaying `execute:local_asr_transcribe` to the local loopback speech sidecar.
-  A download or load is answered once the kit prints its first line; one that
-  misses the answer deadline keeps running and is still supervised by tailing
-  its JSONL event file directly into the cached snapshot (throttled updates
-  with zero mid-flight `status` polls, followed by one final reconciliation
-  `Refresh` on process exit). Download progress across LLM, Speech, TTS, and
+  relaying `execute:local_asr_transcribe` to the selected audio deployment.
+  Starting with 0.82.0, relay an explicit `is_final` as `X-Linger-ASR-Final`
+  (0 for preview, 1 for final). Return `loop_detected` only for an explicitly
+  requested preview that hit the Qwen3-ASR repetition guard. Omit both fields
+  with legacy peers because their envelope decoders are strict.
+  A download or load is answered on its first Kit event. Missing the answer
+  deadline leaves the job and its HTTP event stream running. Reconnect only
+  the event read and skip events already delivered. Throttle snapshot updates
+  without polling status mid-job and reconcile on completion. Download progress across LLM, Speech, TTS, and
   engine-upgrade staging is merged monotonically in the Daemon (holding
   high-water bytes and download source across multi-file verification steps,
   throttling mid-download step flips, propagating `bytes_per_second: 0` once
   done bytes stop advancing for the stall grace window so stalls reach TeamHub
   and Web, preserving byte-bearing future progress phases under wire step
-  `"download"`, capturing non-JSON job stderr lines in a bounded redacted ring
+  `"download"`, capturing legacy non-JSON job stderr lines in a bounded redacted ring
   buffer with rate-limited `local_models.job_stderr` logs, and preserving active
   supervised download progress across concurrent `Refresh` and `phaseStarted`
   snapshots). `Tool`
@@ -340,13 +380,12 @@
   single-writer ownership (no shared multi-writer files with `localmodels`),
   additive-only schemas that accept minimal older payloads missing optional
   fields and newer payloads with extra unknown fields, and fail-closed read-only
-  disk fast paths that fall back to authoritative Python CLI `Refresh` on
-  unknown schema versions or parse errors. `SpeechLibrary` serializes `load`,
-  `unload`,
-  `configure`, and sidecar startup (`ensureSidecar`), terminates any superseded
-  in-flight `load` subprocess, and unloads a previously loaded distinct model
-  before loading the next one so switching speech models does not spawn
-  duplicate sidecars. When a live Speech or TTS sidecar is reachable over direct
+  legacy disk fast paths that fall back to authoritative `Refresh` on
+  unknown schema versions or parse errors. Speech and TTS share load
+  supervision and cancellation by Kit job ID. Kit owns model switching,
+  sidecar lifecycle and progress recovery via HTTP status.
+  Only older installations use the following direct sidecar and disk paths.
+  When a live Speech or TTS sidecar is reachable over direct
   loopback HTTP (`sidecar_http.go`, discovered from
   `$LOCALMODELS_STATE/runtime-index.json` with fallback to
   `<state>/{speech,tts}/runtime.json` and owner-only `api-key`, enforcing
@@ -368,7 +407,7 @@
   success each publish a fresh snapshot, so Settings shows the failure within
   seconds. If the installed `localmodels` build does not yet support `speech`, it
   reports `available: false` (`SPEECH_UNSUPPORTED`) without affecting LLM
-  `local_models`. On Windows it runs `localmodels speech` commands with
+  `local_models`. On Windows only the legacy path runs `localmodels speech` commands with
   temporary-file output and a private `speech-preload/sitecustomize.py` (plus a
   venv `.pth` when `frontends/speech-sv` exists) so Electron's inherited
   `PreferSystem32Images` policy does not load the older inbox
@@ -376,14 +415,14 @@
   sidecar HTTP requests directly without any ambient proxy.
 - When `runner.welcome`'s `service_features` includes `local_voice_tts` (named
   only for Daemons `>= 0.73.0` while `LINGER_LOCAL_SPEECH` is on), it runs the
-  parallel `localmodels tts` catalog and loopback synthesis bridge
+  TTS catalog and synthesis bridge
   (`internal/localmodels/tts.go`, `internal/daemon/local_tts.go`): reporting
   sanitized `runner.local_tts` snapshots (never sending `base_url` or
   `key_file`), handling `execute:local_tts_action`, relaying
   `execute:local_tts_synthesize` (batch WAV), and (from 0.74.0, the first
   release that decodes them) streaming raw mono PCM16 chunks over
   `execute:local_tts_stream` / `local_tts.stream_chunk` /
-  `cancel:local_tts_stream` to the loopback `/v1/audio/speech` sidecar
+  `cancel:local_tts_stream` via the selected deployment’s `/v1/audio/speech` endpoint
   without logging synthesis input text or instructions. Older `localmodels`
   kits lacking the `tts` subcommand degrade gracefully to `TTS_UNSUPPORTED`.
 
@@ -438,17 +477,22 @@
   refuses to rename a directory that is any process's cwd), waiting for the
   exiting Desktop PID, preserving
   `Uninstall Linger.exe` and `resources\stops-services`, swapping `installDir`
-  atomically with bounded retries and rollback, updating HKCU `DisplayVersion`
-  when `InstallLocation` matches, removing the empty `.Linger-update-*`
-  wrapper, and relaunching `Linger.exe` detached with that same folder as
-  its cwd; nothing else calls either.
+  atomically with bounded retries and rollback, logging Windows Restart
+  Manager (`RmGetList`) lock holders on metadata or rename failures, updating
+  HKCU `DisplayVersion` when `InstallLocation` matches, removing the empty
+  `.Linger-update-*` wrapper, and relaunching `Linger.exe` detached with that
+  same folder as its cwd; nothing else calls either.
 - Chrome invokes `linger-computer-daemon native-messaging` (or the sibling
   `linger-computer native-messaging` launcher) as the Native Messaging host
   `com.heylinger.computer`. Each running Daemon registers its control socket
   and computer identity under `~/.linger/browser-native-hosts/` (using
   `USERPROFILE` on Windows) and writes Chrome's `NativeMessagingHosts`
   manifest (and HKCU registry key on Windows) so multiple local Daemons share
-  one Native Messaging host registration.
+  one Native Messaging host registration. On Windows, `InstallNativeMessagingHost`
+  stages a content-addressed copy under
+  `%LOCALAPPDATA%\Linger\NativeMessagingHosts\bin\linger-native-host-<sha12>.exe`
+  (reusing matching digests and pruning stale unlocked copies) so browser
+  extensions never lock binaries inside the application install directory.
 - `scripts/` builds the development bundle, and `tests/` holds the Vitest
   checks of the bundle tools and the Runner Gateway wire against the Go
   Daemon. Do not add a second Runtime detector, Runtime executor, Gateway
@@ -489,29 +533,25 @@
   for non-workspace calls, and resident headless `ClaudeModelSessions` reuse for
   streaming/multi-turn `SessionKey` calls),
   Pi (`--model`, keeping `--system-prompt` purely static, injecting
-  `response_format: json_schema` via `before_provider_request` for managed local
-  `llama.cpp` models, capable PolyStrata deployments, and probed `openai-chat` BYOK endpoints that enforce it
-  — restricting streaming `stream_deltas: true` BYOK calls to endpoints verified
-  as `supported_streaming` so buffered servers keep low-TTFT token streaming,
-  promoting `reasoning_effort: "none"` to `"low"` on streaming `stream_deltas: true`
-  `openai-chat` BYOK endpoints verified as `reasoning_effort_none` when the
-  model allows `low`, or on private gateways explicitly listing `low` for the
-  model without a binary chat template, so compact reasoning stays out of
-  visible content and preserves silent tool-chaining rules,
-  adding `reasoning_budget_tokens: 16` only for this promotion when a private
-  endpoint accepted that combination with a streaming native schema,
-  and disabling thinking (`"none"`) on non-streaming `structured` calls where
-  native `json_schema` is active against probed llama.cpp thinking endpoints
-  (`reasoning_effort_none` or `qwen_chat_template`, gated on `"off"` being
-  allowed by the model's declared efforts) while leaving cloud BYOK
-  endpoints untouched, and falling back once to prompt-level schema instructions
-  (`PiNativeJSONSchema: false`) if a non-streaming native `json_schema` call
-  fails —
+  `response_format: json_schema` via `before_provider_request` for Kit-confirmed
+  managed deployments and probed `openai-chat` BYOK endpoints that enforce it.
+  Require streaming support for `stream_deltas: true` so buffered servers
+  keep low-TTFT token streaming. Use only provider-declared reasoning
+  parameters for BYOK. Non-streaming
+  structured calls can switch thinking off when the active profile permits
+  it and Pi enforces the native schema, leaving BYOK endpoints without a
+  saved thinking control untouched, and falling back once to prompt-level
+  schema instructions (`PiNativeJSONSchema: false`) if a non-streaming
+  native `json_schema` call fails —
   keeping prompt-level schema instructions when enforcement or requested
   streaming is unavailable, and resident `PiModelSessions` reuse over
   `pi --mode rpc --no-session --no-tools` for streaming/multi-turn `SessionKey`-scoped calls;
   `PiModelCall.Warmup` is excluded from the session signature so Turn 1 reuses
-  a warmed process, recoverable warm-up outcomes (empty text, `length`, or
+  a warmed process, a warm-up that starts a structured session on a local
+  or remote Kit model only reads the prompt (its one request is capped at one output token
+  and reports empty text). Only that intentional one-token `length` stop
+  skips Pi's automatic compaction and retry. Real overflow and normal turns
+  retain recovery. Recoverable warm-up outcomes (empty text, `length`, or
   `no_assistant`) retain the session only after verifying idle state, wiping
   Pi's in-memory transcript via `new_session`, re-verifying managed idle state
   via `get_state`, and re-applying any clamped `set_thinking_level` (retiring
@@ -583,7 +623,7 @@
 - For every completed Pi assistant turn with usage data, the managed extension
   (`tools/pi-mcp.mjs`) emits fire-and-forget `linger.kv_cache` status telemetry
   and the Daemon logs `pi.turn.kv_cache` (`operation_id`, 0-based `turn_index`,
-  `provider`, `model`, `engine` distinguishing `polystrata`, `mlx`, `llama.cpp`, and
+  `provider`, `model`, `engine` distinguishing `polystrata`, `mlx`, `llama.cpp`, `splash`, and
   cloud/provider IDs, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`,
   `prompt_tokens`, `output_tokens`, `kv_hit_ratio`, and `deferred_tools_loaded`)
   without mutating prompts, tool declarations, or request routing.
@@ -601,26 +641,19 @@
   cold prepare, upgrading an in-flight prepare, and already-parked Pi residents;
   read-only `parkedOnly` compose resolves never hold a runtime home claim and
   are canceled and skipped immediately with zero join wait on `operation.start`
-  or `session.compact`) for a single-Agent PolyStrata Meta Room with no
+  or `session.compact`) for a single-Agent Meta Room on a Kit-supported engine with no
   persisted Pi session history (`Executor.PiSessionHasHistory`, failing closed
   on errors). Source builds reporting `dev` follow the current wire contract
   (upgrading together with Agent Service), while released Daemons `< 0.80.0`
   never receive `warm_prefix`.
-  After a 300 ms debounce it probes loopback `GET /v1/status` fresh before each
-  eligible cold-Room warm-up (affirmative capability probes are never cached;
-  negative/skip decisions are cached for 30 s and cleared on
-  `InvalidateRoomPrefixWarmups`), requires explicit
-  `ephemeral_transactional=true` so older PolyStrata servers (including
-  `poly.16` advertising only `ephemeral_non_evicting=true`) and unsupported
-  engines remain on Layer-1, applies deterministic hardware/offload gating
-  (`ShouldRunRoomPrefixWarmup`: skips `all_cached=true` or
-  `prompt_per_second >= 600`; runs on offloaded, `< 500 tok/s`, or `<= 24.5 GiB`
-  fallback), executes one prefill-only Pi turn with
-  `strata_pin: {name: "linger-room-ephemeral", prefill_only: true, resident: "cache", require_transactional: true}`
-  (Layer-1 `ram`/`disk` pins omit `require_transactional`, while Layer-2
-  includes it so a backend swapped between `GET /v1/status` and `POST` refuses
-  or skips atomically with zero eviction), deduplicates the latest warmed
-  fingerprint per model for 5 minutes (a warmed-fingerprint cache hit still
+  After a 300 ms debounce the Daemon asks the Kit for a `room_warmup` plan.
+  The Daemon executes one bounded metadata GET on the matching loaded loopback
+  endpoint and keeps credentials local. The Kit owns engine eligibility,
+  transactional support, offload and speed thresholds, RAM fallback and all
+  prefill request options. Recheck the load identity and execute at most one
+  prefill-only Pi turn. Only conclusive skips are cached for 30 s. Invalidation
+  clears them. Never reuse approval or cache a failed probe.
+  The Daemon deduplicates the latest warmed fingerprint per model for 5 minutes (a warmed-fingerprint cache hit still
   establishes the newest compose sequence and cancels any pending older warm-up,
   pre-admission skips keep the prior cached fingerprint intact, and admitting a
   different prefix to prefill retires that model's prior cached fingerprint so
@@ -702,12 +735,14 @@
   booleans to `extensions/pi-mcp.mjs` and its sibling modules
   `pi-ui-obs-meta.mjs` / `pi-ui-compaction.mjs` / `pi-ui-masking.mjs` /
   `pi-think-gears.mjs`, default `"all"`) provides a
-  unified runtime rollback switch across the 11 CUA/Browser-Use optimization
+  unified runtime rollback switch across the CUA/Browser-Use optimization
   flags (`guide_v2`, `settle_v2`, `save_v2`, `ax_boost`, `browser_fast`, `mask`,
-  `think_gears`, `micro_prefix`, `app_hints`, `pip`, `human_page_bg`).
-  Prefix any flag with `-` to disable it individually (for example
-  `"-pip,-think_gears"`), or set `"off"` to restore legacy pre-overhaul
-  behavior across Daemon, QuickJS runtime, and Pi
+  `think_gears`, `micro_prefix`, `app_hints`, `pip`, `human_page_bg`,
+  `window_binding`). With `guide_v2`, `window_binding` directs Windows desktop
+  tasks to use the exact PID and window ID of a title match from
+  `list_windows`. It changes guidance only. Prefix any flag with `-` to disable
+  it individually (for example `"-pip,-think_gears"`), or set `"off"` to
+  restore legacy pre-overhaul behavior across Daemon, QuickJS runtime, and Pi
   extension (note: `micro_prefix` reverts the Daemon's local Pi skill-index
   cutoff from 32K (64K for managed local and BYOK models) to 16K; Agent
   Service's server-side minimal tier — 32K general, 64K for managed local and
@@ -769,13 +804,24 @@
 
 - Both Desktop Setup / Linger Installer (`linger-computer-daemon runtime-setup install|login --jsonl`)
   and Web Settings → Computers (`execute` `runtime_setup` over Runner Gateway)
-  run through one Go engine: `internal/runtimesetup` (`Manager`, `oauth_flows.go`)
-  and `internal/localmodels` (`Tool.InstallHarness`, `ResolveRuntimePathsWithBundled`).
-- Managed installs use pinned binary packages via `localmodels harness plan/apply --jsonl`
-  (real byte progress, SHA integrity verification, mirror fallback, cross-process
-  `.install.lock`). Official vendor scripts (`runOfficialInstaller` / `agy update`)
-  remain only as a fallback for standalone CLI Computers without a `localmodels`
-  kit or during rolling upgrades with an older kit.
+  use the same Go engine. `internal/runtimesetup` owns installation, pinned
+  artifacts and login. `internal/provider` resolves the executable from
+  configured, saved, managed, bundled and system candidates.
+  `internal/localmodels` reads the existing model-source overlay for callers.
+  `internal/platform/artifact` shares download, mirror and archive handling
+  between the subscription installer and the model Kit updater.
+- For subscription setup and updates the Daemon verifies and installs native
+  binaries under the instance's harness root. No Kit, Python or global
+  installer runs. Preserve byte progress, the installation lock, npm mirror
+  fallback and the previous installation on verification failure. Check the
+  staged binary's version before publishing a new version directory. Reuse
+  a matching owned runtime, including an existing Kit installation. Repair
+  a missing or broken executable only after verifying the replacement and
+  rechecking ownership. Preserve unknown directories and sibling files.
+  Accept legacy Kit flags without invoking Python. Standalone
+  Computers without a managed root can use the official installer.
+  Keep the harness layout and recognize both `linger-runtime.digest` and the
+  older `localmodels-runtime.json` ownership marker across upgrades.
 - Harness-installed binaries for all runtimes (`claude`, `codex`, `pi`,
   `antigravity`) live in the `ManagedPaths` discovery layer. Explicit
   `ConfiguredPaths` always win. Pi is strictly Linger-managed for Local Models
@@ -785,10 +831,9 @@
   `antigravity`), discovery compares compatible user `PATH`/app-bundle
   candidates against `ManagedPaths` and picks the higher semver (`PATH` wins
   ties), so user-upgraded newer `PATH` binaries automatically win and one-click
-  `update` actions (`Tool.UpdateHarness`, which forces `action: "install"` on
-  the locked version) immediately take effect without touching the user's global
+  `update` actions install the locked version without touching the user's global
   `PATH`.
-- When the installed `localmodels` kit's `runtime-lock.json` ships a version
+- When the embedded subscription lock ships a version
   strictly newer than an active subscription executable (`claude`, `codex`,
   `antigravity`) not pinned via `ConfiguredPaths`, discovery sets
   `available_version` on `RuntimeDiagnostic` (gated on `runner.welcome`'s
@@ -799,49 +844,43 @@
   `MODEL_SOURCE_UNSUPPORTED` to older Agent Services instead of a runtime value
   they would reject.
 
-### New Agent Runtime Sync Checklist
+### New Subscription Runtime Checklist
 
-When adding a new Agent Runtime (keep `simplex-localmodels` and `linger` in sync so
-Setup and Web Settings never diverge):
+Keep Desktop Setup and Web Settings aligned within Linger.
 
-1. **`simplex-localmodels` (pinned harness package)**:
-   - `localmodels/runtime-lock.json` (`versions`, `baselines`, platform `artifacts`)
-   - `localmodels/runtime_releases.py` (upstream manifest/artifact fetcher)
-   - `localmodels/runtime_install.py` (unpack/rename/permissions)
-   - `localmodels/runtime_discovery.py` (command name, platform paths, `tools/<rt>/<ver>/`)
-   - `localmodels/runtime_cli.py` & `localmodels/runtime_args.py` (`RUNTIMES`, auth, `loginCommand`)
-   - `contracts/linger-installer/v1.schema.json`, `scripts/stack_release.py`, `scripts/runtime_lock_update.py`
-2. **`linger` contracts**:
+1. **`linger` contracts**:
    - `contracts/openapi/components/runtime-setup.yaml` (`ManagedSetupRuntime`)
    - `contracts/openapi/linger-installer/openapi.yaml` (`SetupChoice`, `linkedRuntimes`, `preparation`, `action.runtime`)
    - `contracts/runner-gateway/envelope.schema.json` + regenerate (`pnpm contracts:generate && pnpm contracts:verify`)
-3. **`linger` Local Computer Daemon (`apps/computer/local-daemon/`)**:
+2. **`linger` Local Computer Daemon (`apps/computer/local-daemon/`)**:
    - `internal/provider/native/version.go` (`MinimumVersions`), `internal/provider/discovery.go`
    - `internal/computerconfig/runtime_discovery.go` (`allRuntimeTypes`, `SelectedRuntimePath`) + `scripts/env-inventory.json` (`LINGER_<RT>_PATH`)
-   - `internal/localmodels/source.go` (`managedRuntimeNames`, `runtimeBinaryName`, `harnessVersionExecutable`, `ReadOverlay`)
+   - `internal/provider/managed_paths.go` and `internal/runtimesetup/subscription-lock.json`
    - `internal/runtimesetup/oauth_flows.go` (`isSupportedRuntime`, `startOAuthFlow`, `validAuthURL`) & `manager.go`
    - `cmd/linger-computer-daemon/probe_runtimes.go` & `internal/computercli/`
-4. **`linger` Setup & Installer**:
-   - `packages/local-installation/src/` (`daemon-runtime-probe.ts`, `managed-runtimes.ts`, `dependencies.ts`, `setup-plan.ts`, `setup-selection.ts`, `localmodels-tool.ts`, `computer.ts`, `source-checkout.ts`)
+3. **`linger` Setup & Installer**:
+   - `packages/local-installation/src/` (`daemon-runtime-probe.ts`, `managed-runtimes.ts`, `dependencies.ts`, `setup-plan.ts`, `setup-selection.ts`, `computer.ts`, `source-checkout.ts`)
    - `apps/linger-installer/src/` (`setup-commands.ts`, `runtime-login.ts`, `validation.ts`, `jobs.ts`, `SetupChoicePanel.tsx`, `RuntimeSignIn.tsx`)
    - `apps/desktop/src/` (`shared/setup.ts`, `main/setup-command.ts`, `main/setup-sources.ts`, `main/local-server.ts`, `main/config.ts`, `main/setup-window.ts`, `resources/harnesses/<rt>.svg`, `shell/setup.html`, `shell/setup.messages.ts`, `i18n/locales/*.json`)
-5. **`linger` Web Settings & Services**:
+4. **`linger` Web Settings & Services**:
    - `apps/web/src/features/local-computer/` (`computer-readiness.ts`, `computer-runtime-setup-api.ts`, `computer-app-brand-icon.tsx`, `local-runtime-commands.ts`)
    - `apps/node-services/src/agent/runner-gateway/local-computer-management.ts` & `apps/teamhub/internal/roomagent/runtime_setup.go`
 
-### Locked Runtime Version Release Flow
+### Subscription CLI Updates
 
-To bump a pinned runtime version (e.g., Codex, Claude Code, or Antigravity):
-
-1. In `simplex-localmodels`, run `python3 scripts/runtime_lock_update.py --runtime <name>`
-   (refreshes `localmodels/runtime-lock.json` versions, URLs, SHA-256/SHA-512, and
-   `maxBytes`) and publish a new `localmodels` release kit (updates `stack-release` manifest).
-2. In `linger`, update the pinned `localmodels` kit commit/checksum (`runtimeBaselines`
-   if the minimum compatible floor also changed) and `internal/provider/native/version.go`
-   (`MinimumVersions`) when raising the minimum version floor.
-3. Users with a compatible newer binary already on `PATH` automatically use it without
-   waiting for a Linger kit bump; users without one receive the new pinned binary on
-   their next install or update.
+1. Update the selected CLI in `internal/runtimesetup/subscription-lock.json`
+   in the daemon. Review the version, platform URLs, digests, size limits,
+   archive formats and executable paths for all six targets. Use the upstream
+   platform package metadata for Codex (npm integrity), Claude Code (release
+   manifest), or Antigravity (platform manifests). Verify downloads against
+   the upstream checksums before accepting the change.
+2. Change `internal/provider/native/version.go` only when the daemon requires
+   new capabilities. Run `go test ./internal/runtimesetup ./internal/provider`
+   from `apps/computer/local-daemon`. `TestSubscriptionLock` validates the
+   complete platform matrix and minimum versions offline.
+3. Ship the daemon with Linger. Compatible newer user binaries remain eligible.
+   Kit releases and launcher pins are independent. Kit compatibility checks
+   apply only to Pi, which still has a local-model harness fallback.
 
 ## Release Versioning
 

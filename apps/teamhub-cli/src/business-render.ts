@@ -248,6 +248,26 @@ export function renderBusinessResult(command: string, result: Json): string {
       result.next_cursor,
     );
   }
+  if (command === "meetings list")
+    return list(
+      "meeting",
+      (result.items as Json[]).map((item) => ({
+        ...item,
+        regenerable: item.can_regenerate ? "yes" : "no",
+      })),
+      [
+        ["CAPTURE ID", "capture_id"],
+        ["DATE", "date"],
+        ["STATUS", "summary_status"],
+        ["CAN REGENERATE", "regenerable"],
+        ["TITLE", "title"],
+      ],
+      result.next_cursor,
+    );
+  if (command === "meetings regenerate")
+    return result.summary_status === "ready"
+      ? `Meeting ${singleLine(result.capture_id)} summary is already ready.`
+      : `Queued summary regeneration for meeting ${singleLine(result.capture_id)} (status: ${singleLine(result.summary_status)}).`;
   if (command === "tracking-items list")
     return list(
       "tracking item",

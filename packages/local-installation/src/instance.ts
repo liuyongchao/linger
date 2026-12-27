@@ -9,11 +9,20 @@ import {
 } from "./private-files.js";
 import { LEGACY_PROJECT_PREFIX, lingerHome } from "./home.js";
 import { freePort, portFree } from "./ports.js";
+import { readDocumentPreviewSettings } from "./native-document-preview.js";
 import { readLiveKitSettings } from "./native-livekit.js";
 import { readRustXNGSettings } from "./native-rustxng.js";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseEnv } from "node:util";
+
+export interface InstanceSourcePorts {
+  web: number;
+  teamhub: number;
+  nodeServices: number;
+  document: number;
+  postgres: number;
+}
 
 export interface Instance {
   schemaVersion: 1;
@@ -31,10 +40,7 @@ export interface Instance {
   computerName?: string;
   source?: {
     repo: string;
-    ports: Record<
-      "web" | "teamhub" | "nodeServices" | "document" | "postgres",
-      number
-    >;
+    ports: InstanceSourcePorts;
   };
   model?: { baseUrl: string; keyFile: string; model: string };
 }
@@ -138,28 +144,31 @@ export async function loadInstance(options: {
 }
 export function validSourceDescriptor(instance: Instance): boolean {
   const source = instance.source;
-  const names = [
+  const keys = [
     "web",
     "teamhub",
     "nodeServices",
     "document",
     "postgres",
   ] as const;
-  return Boolean(
-    source &&
-    typeof source.repo === "string" &&
-    path.isAbsolute(source.repo) &&
-    source.repo === instance.releaseDir &&
-    source.ports &&
-    Object.keys(source.ports).length === names.length &&
-    names.every(
-      (name) =>
-        Number.isSafeInteger(source.ports[name]) &&
-        source.ports[name] >= 1024 &&
-        source.ports[name] <= 65535,
+  if (
+    !source ||
+    typeof source.repo !== "string" ||
+    !path.isAbsolute(source.repo) ||
+    source.repo !== instance.releaseDir ||
+    !source.ports ||
+    typeof source.ports !== "object" ||
+    Object.keys(source.ports).length !== keys.length ||
+    !keys.every((key) => Object.hasOwn(source.ports, key))
+  )
+    return false;
+  const values = keys.map((key) => source.ports[key]);
+  return (
+    values.every(
+      (port) => Number.isSafeInteger(port) && port >= 1024 && port <= 65535,
     ) &&
-    new Set(Object.values(source.ports)).size === names.length &&
-    source.ports.web === instance.port,
+    new Set(values).size === values.length &&
+    source.ports.web === instance.port
   );
 }
 export async function initializeInstance(
@@ -210,6 +219,10 @@ export async function initializeInstance(
             reserved.add(other.port);
             for (const port of Object.values(other.source?.ports ?? {}))
               reserved.add(port);
+            const preview = await readDocumentPreviewSettings(other.root).catch(
+              () => undefined,
+            );
+            if (preview) reserved.add(preview.httpPort);
             const livekit = await readLiveKitSettings(other.root).catch(
               () => undefined,
             );

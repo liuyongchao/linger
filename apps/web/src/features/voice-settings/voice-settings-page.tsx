@@ -66,6 +66,7 @@ import { voiceSettingsMessages as m } from "./voice-settings.messages";
 import {
   configureLocalComputerSpeech,
   DEFAULT_VOICE_SETTINGS,
+  isRemoteAudio,
   localSpeechQueryKey,
   localSpeechQueryOptions,
   localTtsQueryKey,
@@ -190,7 +191,8 @@ export function VoiceSettingsPage() {
       visiblePanel === "local" &&
       computerId &&
       computerOnline &&
-      speechQuery.data?.viewer_is_owner,
+      speechQuery.data?.viewer_is_owner &&
+      !speechQuery.data.remote,
     ),
     tenantId,
   });
@@ -223,7 +225,8 @@ export function VoiceSettingsPage() {
         computerId &&
         computerOnline &&
         speechView?.available &&
-        speechView.viewer_is_owner,
+        speechView.viewer_is_owner &&
+        !speechView.remote,
       );
       if (shouldForward && computerId) {
         await configureLocalComputerSpeech(
@@ -234,7 +237,11 @@ export function VoiceSettingsPage() {
         );
       }
       const shouldForwardTts = Boolean(
-        forwardTtsConfigure && localSpeech && computerId && computerOnline,
+        forwardTtsConfigure &&
+        localSpeech &&
+        computerId &&
+        computerOnline &&
+        !isRemoteAudio(queryClient, localTtsQueryKey(tenantId, computerId)),
       );
       if (shouldForwardTts && computerId) {
         await configureLocalComputerTts(client, tenantId, computerId, updated);
@@ -521,6 +528,7 @@ function VoiceProviderKeyRow({
   return (
     <>
       <ProviderKeySettingRow
+        appKey={provider}
         canSave={canSave}
         dataProvider={provider}
         detail={detail}
@@ -548,7 +556,7 @@ function VoiceProviderKeyRow({
               <input
                 aria-label={`${details.name} ${model}`}
                 checked={checked}
-                className="relative z-10 size-4 cursor-pointer appearance-none rounded-full border-[1.5px] border-border transition-colors duration-150 checked:border-[5px] checked:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default motion-reduce:transition-none"
+                className="relative z-10 size-4 cursor-pointer appearance-none rounded-full border-[1.5px] border-muted-foreground transition-colors duration-150 checked:border-[5px] checked:border-app-active focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default motion-reduce:transition-none"
                 disabled={!keyStatus || keyStatus.source === "none"}
                 name="cloud-live-provider"
                 onChange={onSelect}
@@ -638,7 +646,12 @@ function VoiceProviderKeyDialog({
       size="sm"
       title={
         <span className="flex items-center gap-2.5">
-          <AppLogoTile name={details.name} small url={logoUrl} />
+          <AppLogoTile
+            appKey={provider}
+            name={details.name}
+            small
+            url={logoUrl}
+          />
           {t(accountSettingsMessages.providerKey, { provider: details.name })}
         </span>
       }

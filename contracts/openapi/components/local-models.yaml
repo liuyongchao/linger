@@ -50,11 +50,11 @@ components:
         - UNKNOWN_ERROR
     LocalModelsUnavailableCode:
       description: >-
-        Why a Computer reports no model library. TOOL_NOT_INSTALLED: its
-        Computer config names no localmodels tool. TOOL_FAILED: the tool did
-        not answer library status.
+        TOOL_NOT_INSTALLED means there is no Kit. TOOL_INACTIVE means an
+        installed Kit is idle until requested. TOOL_FAILED means setup or
+        library status failed.
       type: string
-      enum: [TOOL_NOT_INSTALLED, TOOL_FAILED]
+      enum: [TOOL_NOT_INSTALLED, TOOL_INACTIVE, TOOL_FAILED]
     LocalModelActionRefusalCode:
       description: >-
         Why the Computer refused an action before starting it: a localmodels
@@ -1482,10 +1482,11 @@ components:
             NOT_REPORTED: the Computer never sent a snapshot. Otherwise the
             reason from its last snapshot.
           type: string
-          enum: [TOOL_NOT_INSTALLED, TOOL_FAILED, NOT_REPORTED]
+          enum: [TOOL_NOT_INSTALLED, TOOL_INACTIVE, TOOL_FAILED, NOT_REPORTED]
           x-enum-varnames:
             [
               LocalModelsViewToolNotInstalled,
+              LocalModelsViewToolInactive,
               LocalModelsViewToolFailed,
               LocalModelsViewNotReported,
             ]

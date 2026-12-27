@@ -17,6 +17,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 export function checkReleaseRuntimes(rawRelease, manifest, errors) {
   for (const field of ["runtimeVersions", "runtimeBaselines"]) {
     const raw = rawRelease[field];
+    if (raw === undefined && !Object.keys(manifest[field]).length) continue;
     if (!isPlainObject(raw)) {
       errors.push(`release.json ${field} must be an object`);
       continue;

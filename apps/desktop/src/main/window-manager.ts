@@ -29,10 +29,13 @@ import { titlebarMessages } from "../shell/titlebar.messages.js";
 import {
   SHELL_IPC,
   type ShellCommand,
-  type ShellPlatform,
   type TitlebarState,
 } from "../shared/shell.js";
-import { IPC, type VoiceWindowBoundsResult } from "../shared/api.js";
+import {
+  CAPTION_BUTTONS,
+  IPC,
+  type VoiceWindowBoundsResult,
+} from "../shared/api.js";
 import { attachContentContextMenu } from "./context-menu.js";
 import type { DiagnosticsModule } from "./diagnostics.js";
 import { diagnosticsDialogs } from "./diagnostics-dialogs.js";
@@ -233,9 +236,10 @@ const chrome = (platform: NodeJS.Platform): BaseWindowConstructorOptions => {
     return {
       titleBarStyle: "hidden",
       titleBarOverlay: {
-        color: CANVAS,
-        symbolColor: "#404040",
-        height: TITLEBAR_HEIGHT - 1,
+        // The page shows through; this grey reads on its light and dark frames.
+        color: "#00000000",
+        symbolColor: "#808080",
+        height: CAPTION_BUTTONS.height,
       },
     };
   return { frame: false };
@@ -249,11 +253,11 @@ const html = (body: string): Response =>
     headers: { "content-type": "text/html; charset=utf-8" },
   });
 
-// macOS keeps the native traffic lights over a full-height SPA, which leaves
-// room for them (see the preload); elsewhere a desktop-owned title bar sits on
-// top of the SPA.
+// macOS and Windows keep their native window buttons over a full-height SPA,
+// which leaves room for them (see the preload); on Linux a desktop-owned title
+// bar sits on top of the SPA.
 const drawsTitlebar = (platform: NodeJS.Platform): boolean =>
-  platform !== "darwin";
+  platform === "linux";
 
 // Strip query and hash so tokens or room fragments never reach logs.
 const sanitizeTargetUrl = (rawUrl: string): string => {
@@ -1218,7 +1222,6 @@ export class WindowManagerModule implements Module {
   #titlebarState(): TitlebarState {
     const window = this.#window;
     return {
-      platform: process.platform as ShellPlatform,
       maximized: window?.isMaximized() ?? false,
       focused: window?.isFocused() ?? false,
     };

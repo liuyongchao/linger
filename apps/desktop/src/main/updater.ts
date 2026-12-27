@@ -1,5 +1,5 @@
 import { execFile, spawn as spawnProcess } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import {
   access,
@@ -14,7 +14,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import type { Readable } from "node:stream";
 import { promisify } from "node:util";
 
 import type { ComputerDaemonModule } from "./computer-daemon.js";
@@ -22,11 +21,37 @@ import { allowLoopbackUpdateFeed, configuredUpdateFeedUrl } from "./config.js";
 import { unpackArchive } from "./local-server.js";
 import type { Module, ModuleContext } from "./modules.js";
 import {
+  applyWaitingStagedUpdateOnQuit,
+  waitingApplyVersionForStaged,
+  type QuitApplyResult,
+} from "./quit-update-apply.js";
+import {
+  STAGED_METADATA_FILE,
+  STAGED_PREFIX,
+  clearStagedMetadata,
+  normalizeCleanupPath,
+  restorePersistedStagedUpdate,
+  rmOptionsForPlatform,
+  stagedMetadataPath,
+  stagedRootPath,
+  verifyPackageStream,
+  verifyStagedWindowsApp,
+  writeStagedMetadata,
+  type StagedUpdate,
+} from "./staged-update-store.js";
+import {
   UpdateError,
+  RequiredKitUpdateError,
   downloadUpdatePackage,
   partFilePath,
   type ShellDownloadProgress,
 } from "./update-download.js";
+import {
+  classifyUpdateError,
+  wrapFetchError,
+  type UpdateFailureCode,
+  type UpdateFailurePhase,
+} from "./update-error.js";
 import { updateFetch } from "./update-fetch.js";
 import {
   DEFAULT_FEED_URL,
@@ -61,7 +86,12 @@ export type UpdateState =
       readonly version: string;
       readonly url: string;
     }
-  | { readonly kind: "failed"; readonly error: string };
+  | {
+      readonly kind: "failed";
+      readonly error: string;
+      readonly phase?: UpdateFailurePhase;
+      readonly errorCode?: UpdateFailureCode;
+    };
 
 export type AnnouncedUpdate = Extract<
   UpdateState,
@@ -104,7 +134,7 @@ export interface UpdaterOptions {
   // Tells the person once per version that an update is ready or available.
   readonly announce?: (state: AnnouncedUpdate) => void;
   // Pre-stages update runtime assets (such as localmodelsTool) from an
-  // unpacked bundle before announcing the update ready; errors never block ready.
+  // unpacked bundle before announcing the update ready; only an unmet local inference prerequisite blocks ready.
   readonly prepareUpdate?: (
     stagedPath: string,
     signal: AbortSignal,
@@ -149,26 +179,7 @@ export type SpawnSetup = (
 // a locked file, then closes; /relaunch starts Linger after.
 export const SETUP_ARGS = ["/update", "/relaunch"] as const;
 
-type StagedUpdate =
-  | {
-      readonly mode: "app-bundle";
-      readonly path: string;
-      readonly version: string;
-      readonly pkg: UpdatePackage;
-    }
-  | {
-      readonly mode: "windows-archive";
-      readonly path: string;
-      readonly installDir: string;
-      readonly version: string;
-      readonly pkg: UpdatePackage;
-    }
-  | {
-      readonly mode: "windows-setup";
-      readonly path: string;
-      readonly version: string;
-      readonly pkg: UpdatePackage;
-    };
+export { STAGED_METADATA_FILE, type QuitApplyResult };
 
 const CHECK_DELAY_MS = 60_000;
 const CHECK_INTERVAL_MS = 60 * 60_000;
@@ -176,10 +187,8 @@ const CHECK_INTERVAL_MS = 60 * 60_000;
 const RETRY_DELAY_MS = 5 * 60_000;
 const CLEANUP_DELAY_MS = 60_000;
 const POST_BUSY_CLEANUP_DELAY_MS = 5_000;
-const STAGED_PREFIX = ".Linger-update-";
 const OLD_PREFIX = ".Linger-old-";
 const WINDOWS_APPLY_COMMAND = "apply-windows-update";
-const WINDOWS_RM_RETRY = { maxRetries: 10, retryDelay: 200 } as const;
 const SPAWN_RETRY_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
 const SPAWN_MAX_ATTEMPTS = 10;
 const SPAWN_RETRY_DELAY_MS = 200;
@@ -202,28 +211,6 @@ const unpackWindowsApp = (
   unpackArchive(archive, directory, new AbortController().signal, {
     platform: platform as NodeJS.Platform,
   });
-
-const verifyStagedWindowsApp = async (appDir: string): Promise<void> => {
-  const resourcesDir = path.join(appDir, "resources");
-  const computerDir = path.join(resourcesDir, "computer");
-  const exePath = path.join(appDir, "Linger.exe");
-  const helperPath = path.join(computerDir, "linger-computer-daemon.exe");
-  const [appStat, resStat, compStat, exeStat, helperStat] = await Promise.all([
-    lstat(appDir).catch(() => undefined),
-    lstat(resourcesDir).catch(() => undefined),
-    lstat(computerDir).catch(() => undefined),
-    lstat(exePath).catch(() => undefined),
-    lstat(helperPath).catch(() => undefined),
-  ]);
-  if (!appStat?.isDirectory())
-    throw new UpdateError("Update package has no Linger folder");
-  if (!resStat?.isDirectory() || !compStat?.isDirectory())
-    throw new UpdateError("Update package has an invalid helper directory");
-  if (!exeStat?.isFile())
-    throw new UpdateError("Update package has no Linger.exe");
-  if (!helperStat?.isFile())
-    throw new UpdateError("Update package has no update helper");
-};
 
 function isExdev(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "EXDEV";
@@ -273,7 +260,10 @@ export class UpdaterModule implements Module {
   #cleanupTimer: NodeJS.Timeout | undefined;
   #cleanupOnce: Promise<void> | undefined;
   #cleanupRunning = false;
+  #restorePromise: Promise<void> | undefined;
   #checking: Promise<void> | undefined;
+  #activeCheckBackground = false;
+  #manualPromotionSeq = 0;
   #downloadAbort: AbortController | undefined;
   #prepareAbort: AbortController | undefined;
   #downloadProgress: ShellDownloadProgress | undefined;
@@ -307,6 +297,16 @@ export class UpdaterModule implements Module {
     if (!this.#cleanupRunning) this.#cleanupOnce = undefined;
     for (const off of this.#unsubscribe.splice(0)) off();
     if (!this.#options.install) return;
+    if (!this.#staged && this.#state.kind === "idle") {
+      const restore = this.#restoreStaged(generation);
+      this.#restorePromise = restore;
+      try {
+        await restore;
+      } finally {
+        if (this.#restorePromise === restore) this.#restorePromise = undefined;
+      }
+      if (this.#generation !== generation) return;
+    }
     const fallbackDelay = Math.max(
       0,
       this.#options.cleanupDelayMs ?? CLEANUP_DELAY_MS,
@@ -354,7 +354,10 @@ export class UpdaterModule implements Module {
     await this.#runCheck(true);
   }
 
-  async stop(): Promise<void> {
+  // Stops timers, background downloads, and runtime.activity listeners at the
+  // start of `before-quit` so tasks finishing during shutdown cannot race
+  // `applyWaitingOnQuit()` by triggering an automatic restart-install.
+  prepareQuit(): void {
     this.#generation += 1;
     clearTimeout(this.#timer);
     this.#timer = undefined;
@@ -363,14 +366,35 @@ export class UpdaterModule implements Module {
     this.#downloadAbort?.abort();
     this.#downloadAbort = undefined;
     this.#checking = undefined;
+    this.#activeCheckBackground = false;
     this.#downloadProgress = undefined;
     this.#prepareAbort?.abort();
     this.#prepareAbort = undefined;
     for (const off of this.#unsubscribe.splice(0)) off();
   }
 
+  async stop(): Promise<void> {
+    this.prepareQuit();
+  }
+
   state(): UpdateState {
     return this.#state;
+  }
+
+  lastCheckFailed(): boolean {
+    return this.#consecutiveCheckFailures > 0;
+  }
+
+  /**
+   * Promotes an already in-flight background check to manual so a caller that
+   * joined after delegation started surfaces check failures instead of staying
+   * silent.
+   */
+  promoteActiveCheck(): void {
+    this.#manualPromotionSeq += 1;
+    if (this.#checking && this.#activeCheckBackground) {
+      this.#activeCheckBackground = false;
+    }
   }
 
   canSelfUpdate(): boolean {
@@ -388,8 +412,8 @@ export class UpdaterModule implements Module {
   // one check runs at a time. When an update is already staged (`ready`), a
   // background re-check still inspects the feed so users who delay restarting
   // jump straight to the newest release without losing the staged build.
-  check(): Promise<void> {
-    return this.#runCheck(false);
+  check(options?: { readonly background?: boolean }): Promise<void> {
+    return this.#runCheck(options?.background ?? false);
   }
 
   // Downloads and stages (or marks available for download-only installs) a
@@ -404,6 +428,7 @@ export class UpdaterModule implements Module {
   ): Promise<void> {
     if (!this.#options.install) return;
     const generation = this.#generation;
+    const promotionSeqAtEntry = this.#manualPromotionSeq;
     while (this.#checking) {
       const pending = this.#checking;
       await pending;
@@ -420,8 +445,11 @@ export class UpdaterModule implements Module {
       }
       if (this.#checking === pending) break;
     }
-    return this.#enqueueCheck(() =>
-      this.#runSingleCheck(options.background ?? false, async (scope) => {
+    const isBackground =
+      (options.background ?? false) &&
+      this.#manualPromotionSeq === promotionSeqAtEntry;
+    return this.#enqueueCheck(isBackground, () =>
+      this.#runSingleCheck(isBackground, async (scope) => {
         const { feed, install } = scope;
         const pkg = shellPackageFor(
           shell,
@@ -479,7 +507,7 @@ export class UpdaterModule implements Module {
   }
 
   #runCheck(background: boolean): Promise<void> {
-    return this.#enqueueCheck(() =>
+    return this.#enqueueCheck(background, () =>
       this.#runSingleCheck(background, async (scope) => {
         const {
           ctx,
@@ -513,7 +541,9 @@ export class UpdaterModule implements Module {
             return;
           }
           if (checkStopped()) return;
+          const hadStaged = this.#staged !== undefined;
           this.#staged = undefined;
+          if (hadStaged) await this.#clearStagedMetadata();
           this.#setState({ kind: "idle" });
           return;
         }
@@ -554,20 +584,44 @@ export class UpdaterModule implements Module {
     );
   }
 
-  #enqueueCheck(run: () => Promise<void>): Promise<void> {
+  #enqueueCheck(background: boolean, run: () => Promise<void>): Promise<void> {
     if (!this.#options.install) return Promise.resolve();
-    if (this.#checking) return this.#checking;
+    if (this.#checking) {
+      if (!background && this.#activeCheckBackground) {
+        this.#activeCheckBackground = false;
+      }
+      return this.#checking;
+    }
+    const generation = this.#generation;
+    const runAfterRestore = async (): Promise<void> => {
+      if (this.#restorePromise) {
+        await this.#restorePromise;
+        if (this.#generation !== generation) return;
+      }
+      const state = this.#state;
+      const settled =
+        state.kind === "idle" ||
+        state.kind === "failed" ||
+        state.kind === "available" ||
+        state.kind === "ready";
+      if (!settled) return;
+      await run();
+    };
     const state = this.#state;
     const settled =
       state.kind === "idle" ||
       state.kind === "failed" ||
       state.kind === "available" ||
       state.kind === "ready";
-    if (!settled) return Promise.resolve();
-    const checking = run();
+    if (!this.#restorePromise && !settled) return Promise.resolve();
+    this.#activeCheckBackground = background;
+    const checking = runAfterRestore();
     this.#checking = checking;
     void checking.finally(() => {
-      if (this.#checking === checking) this.#checking = undefined;
+      if (this.#checking === checking) {
+        this.#checking = undefined;
+        this.#activeCheckBackground = false;
+      }
     });
     return checking;
   }
@@ -633,6 +687,27 @@ export class UpdaterModule implements Module {
     }
   }
 
+  waitingApplyVersionOnQuit(): string | undefined {
+    return waitingApplyVersionForStaged(this.#state.kind, this.#staged);
+  }
+
+  applyWaitingOnQuit(
+    options: { readonly relaunch?: boolean } = {},
+  ): Promise<QuitApplyResult> {
+    return applyWaitingStagedUpdateOnQuit({
+      stateKind: this.#state.kind,
+      staged: this.#staged,
+      ...(options.relaunch !== undefined ? { relaunch: options.relaunch } : {}),
+      applyMacBundle: () => this.#swap(),
+      applyWindowsArchive: (opts) => this.#runWindowsArchiveApply(opts),
+      getCurrentStaged: () => this.#staged,
+      setState: (next) => {
+        this.#state = next;
+      },
+      ...(this.#ctx?.log ? { log: this.#ctx.log } : {}),
+    });
+  }
+
   async #runSingleCheck(
     background: boolean,
     fn: (scope: {
@@ -651,6 +726,7 @@ export class UpdaterModule implements Module {
     const ctx = this.#ctx!;
     const install = this.#options.install!;
     const feed = configuredUpdateFeedUrl(ctx.config.get()) ?? DEFAULT_FEED_URL;
+    const previousState = this.#state;
     const priorStagedRef: { current: StagedUpdate | undefined } = {
       current: this.#state.kind === "ready" ? this.#staged : undefined,
     };
@@ -661,12 +737,14 @@ export class UpdaterModule implements Module {
       priorStagedRef.current !== undefined &&
       this.#state.kind === "ready" &&
       this.#staged === priorStagedRef.current;
-    // Periodic polls keep an available shell update steady instead of
-    // flickering through transient `checking` while refreshing the manifest.
-    if (
-      !priorStagedRef.current &&
-      !(background && this.#state.kind === "available")
-    ) {
+    // Periodic polls keep an available or previously failed state steady
+    // instead of flickering through transient `checking` while refreshing.
+    const preserveDuringPoll =
+      background &&
+      (previousState.kind === "available" ||
+        previousState.kind === "ready" ||
+        previousState.kind === "failed");
+    if (!priorStagedRef.current && !preserveDuringPoll) {
       this.#setState({ kind: "checking" });
     }
     this.#downloadAbort?.abort();
@@ -690,7 +768,14 @@ export class UpdaterModule implements Module {
       });
     } catch (error) {
       if (checkStopped()) return;
-      this.#failCheck(error, keepPriorReady());
+      const phase: UpdateFailurePhase =
+        this.#state.kind === "downloading" ? "install" : "check";
+      this.#failCheck(error, {
+        preserveReady: keepPriorReady(),
+        silent: this.#activeCheckBackground,
+        previousState,
+        phase,
+      });
     } finally {
       if (this.#downloadAbort === downloadAbort) {
         this.#downloadAbort = undefined;
@@ -728,16 +813,35 @@ export class UpdaterModule implements Module {
     if (priorStagedRef.current) {
       const stillPresent = await this.#stagedExists(priorStagedRef.current);
       if (this.#generation !== generation || installTookOver()) return;
+      const versionCmp = compareVersions(
+        version,
+        priorStagedRef.current.version,
+      );
+      const digestMatches =
+        !selectedPkg ||
+        (selectedPkg.sha256 === priorStagedRef.current.pkg.sha256 &&
+          selectedPkg.size === priorStagedRef.current.pkg.size);
       if (!stillPresent) {
         this.#staged = undefined;
         priorStagedRef.current = undefined;
         this.#setState({ kind: "checking" });
+        await this.#clearStagedMetadata();
+        if (this.#generation !== generation) return;
       } else if (
         !selectedPkg ||
-        compareVersions(version, priorStagedRef.current.version) <= 0
+        versionCmp < 0 ||
+        (versionCmp === 0 && digestMatches)
       ) {
         this.#clearCheckFailures();
         return;
+      } else if (versionCmp === 0 && !digestMatches) {
+        const mismatched = priorStagedRef.current;
+        this.#staged = undefined;
+        priorStagedRef.current = undefined;
+        this.#setState({ kind: "checking" });
+        await this.#clearStagedMetadata();
+        await this.#removeStaged(mismatched);
+        if (this.#generation !== generation) return;
       }
     }
     const priorStaged = priorStagedRef.current;
@@ -889,6 +993,11 @@ export class UpdaterModule implements Module {
         try {
           await this.#options.prepareUpdate(staged.path, prepareAbort.signal);
         } catch (error) {
+          if (
+            error instanceof RequiredKitUpdateError &&
+            !prepareAbort.signal.aborted
+          )
+            throw error;
           if (!prepareAbort.signal.aborted)
             ctx.log.warn("update.prepare_failed", {
               version,
@@ -905,6 +1014,11 @@ export class UpdaterModule implements Module {
         )
           return;
       }
+      await this.#writeStagedMetadata(
+        staged,
+        () => this.#generation === generation && !installTookOver(),
+      );
+      if (this.#generation !== generation || installTookOver()) return;
       replaced = priorStaged;
       this.#staged = staged;
       committed = true;
@@ -914,6 +1028,7 @@ export class UpdaterModule implements Module {
       }
       for (const untrack of checkActiveUntrackers) untrack();
     }
+    if (this.#generation !== generation || this.#staged !== staged) return;
     this.#clearCheckFailures();
     ctx.log.info(
       "update.ready",
@@ -929,12 +1044,20 @@ export class UpdaterModule implements Module {
   // signature and the checksums, not the host, decide what is trusted.
   // Undefined when the file does not exist.
   async #get(url: URL, signal: AbortSignal): Promise<Buffer | undefined> {
-    const response = await (this.#options.fetch ?? updateFetch)(url, {
-      signal,
-    });
+    let response: Response;
+    try {
+      response = await (this.#options.fetch ?? updateFetch)(url, {
+        signal,
+      });
+    } catch (error) {
+      throw wrapFetchError(error);
+    }
     if (response.status === 404) return undefined;
     if (!response.ok)
-      throw new UpdateError(`${url.pathname} returned ${response.status}`);
+      throw new UpdateError(`${url.pathname} returned ${response.status}`, {
+        status: response.status,
+        failureCode: "server",
+      });
     return Buffer.from(await response.arrayBuffer());
   }
 
@@ -979,26 +1102,20 @@ export class UpdaterModule implements Module {
     }
   }
 
-  async #verify(source: Readable, pkg: UpdatePackage): Promise<void> {
-    const hash = createHash("sha256");
-    let received = 0;
-    for await (const chunk of source) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      received += buf.length;
-      if (received > pkg.size)
-        throw new UpdateError("Update package is larger than announced");
-      hash.update(buf);
-    }
-    if (received !== pkg.size || hash.digest("hex") !== pkg.sha256)
-      throw new UpdateError("Update package does not match its checksum");
-  }
-
   // Checks the setup program again, since it waited on disk, then starts it
-  // detached so it outlives this app, which it replaces.
+  // detached so it outlives this app, which it replaces. Keep persisted staged
+  // metadata on disk until the new version boots so a failed or canceled setup
+  // recovers on next launch without forcing a full re-download.
   async #runSetup(): Promise<void> {
     const staged = this.#staged;
     if (!staged) throw new UpdateError("No update is ready");
-    await this.#verify(createReadStream(staged.path), staged.pkg);
+    try {
+      await verifyPackageStream(createReadStream(staged.path), staged.pkg);
+    } catch (error) {
+      this.#staged = undefined;
+      await this.#clearStagedMetadata();
+      throw error;
+    }
     const child = (this.#options.spawn ?? (spawnProcess as SpawnSetup))(
       staged.path,
       SETUP_ARGS,
@@ -1014,7 +1131,9 @@ export class UpdaterModule implements Module {
 
   // Copies the staged daemon binary outside both installDir and stagedDir so
   // the helper holds no handle inside either directory while swapping them.
-  async #runWindowsArchiveApply(): Promise<void> {
+  async #runWindowsArchiveApply(
+    options: { readonly relaunch?: boolean } = {},
+  ): Promise<void> {
     const staged = this.#staged;
     if (staged?.mode !== "windows-archive")
       throw new UpdateError("No update is ready");
@@ -1047,7 +1166,13 @@ export class UpdaterModule implements Module {
         mode: 0o700,
       });
       await mkdir(logDirectory, { recursive: true, mode: 0o700 });
-      await verifyStagedWindowsApp(staged.path);
+      try {
+        await verifyStagedWindowsApp(staged.path);
+      } catch (error) {
+        this.#staged = undefined;
+        await this.#clearStagedMetadata();
+        throw error;
+      }
       await copyFile(sourceHelper, helperPath);
       await writeFile(
         configPath,
@@ -1057,6 +1182,9 @@ export class UpdaterModule implements Module {
           stagedDir: staged.path,
           version: staged.version,
           logPath,
+          ...(options.relaunch !== undefined
+            ? { relaunch: options.relaunch }
+            : {}),
         }),
         { mode: 0o600 },
       );
@@ -1107,6 +1235,11 @@ export class UpdaterModule implements Module {
         untrackConfig();
       }
     }
+    // Keep persisted staged metadata on disk after spawning the detached helper:
+    // if the helper succeeds, the upgraded app discards the obsolete metadata on
+    // startup; if the helper fails or rolls back after this process exits, the
+    // old version recovers the intact staged folder on next launch without
+    // re-downloading.
     this.#staged = undefined;
   }
 
@@ -1208,6 +1341,7 @@ export class UpdaterModule implements Module {
     ]);
     if (!wrapperStat?.isDirectory() || !stagedStat?.isDirectory()) {
       this.#staged = undefined;
+      await this.#clearStagedMetadata();
       throw new UpdateError(
         "Staged update is missing; check for updates again.",
       );
@@ -1234,6 +1368,7 @@ export class UpdaterModule implements Module {
       }
     }
     this.#staged = undefined;
+    await this.#clearStagedMetadata();
     await rm(stagedWrapper, { recursive: true, force: true }).catch(
       (cleanupError) => {
         this.#ctx?.log.warn("update.cleanup_failed", {
@@ -1318,10 +1453,7 @@ export class UpdaterModule implements Module {
   }
 
   #normalizeCleanupPath(target: string): string {
-    const resolved = path.resolve(target);
-    return this.#options.platform === "win32"
-      ? resolved.toLowerCase()
-      : resolved;
+    return normalizeCleanupPath(this.#options.platform, target);
   }
 
   #trackActivePath(target: string): () => void {
@@ -1330,12 +1462,6 @@ export class UpdaterModule implements Module {
     return () => {
       this.#activePaths.delete(normalized);
     };
-  }
-
-  #stagedRootPath(staged: StagedUpdate): string {
-    return staged.mode === "windows-setup"
-      ? staged.path
-      : path.dirname(staged.path);
   }
 
   async #stagedExists(staged: StagedUpdate): Promise<boolean> {
@@ -1349,10 +1475,10 @@ export class UpdaterModule implements Module {
     staged: StagedUpdate,
     keep?: StagedUpdate,
   ): Promise<void> {
-    const target = this.#stagedRootPath(staged);
+    const target = stagedRootPath(staged);
     if (
       keep &&
-      this.#normalizeCleanupPath(this.#stagedRootPath(keep)) ===
+      this.#normalizeCleanupPath(stagedRootPath(keep)) ===
         this.#normalizeCleanupPath(target)
     ) {
       return;
@@ -1364,13 +1490,53 @@ export class UpdaterModule implements Module {
     );
   }
 
+  #writeStagedMetadata(
+    staged: StagedUpdate,
+    isCurrent: () => boolean = () => this.#staged === staged,
+  ): Promise<void> {
+    return writeStagedMetadata({
+      downloadDirectory: this.#options.downloadDirectory,
+      platform: this.#options.platform,
+      staged,
+      ...(staged.mode === "app-bundle"
+        ? { targetBundle: this.#appBundle() }
+        : {}),
+      isCurrent,
+      trackActivePath: (target) => this.#trackActivePath(target),
+      ...(this.#ctx?.log ? { log: this.#ctx.log } : {}),
+    });
+  }
+
+  #clearStagedMetadata(): Promise<void> {
+    return clearStagedMetadata({
+      downloadDirectory: this.#options.downloadDirectory,
+      platform: this.#options.platform,
+    });
+  }
+
+  async #restoreStaged(generation: number): Promise<void> {
+    const restored = await restorePersistedStagedUpdate({
+      currentVersion: this.#options.version,
+      downloadDirectory: this.#options.downloadDirectory,
+      platform: this.#options.platform,
+      install: this.#options.install,
+      ...(this.#ctx?.log ? { log: this.#ctx.log } : {}),
+    });
+    if (!restored || this.#generation !== generation || this.#staged) return;
+    this.#staged = restored;
+    this.#setState({ kind: "ready", version: restored.version });
+  }
+
   #protectedCleanupPaths(): Set<string> {
     const protectedPaths = new Set<string>(this.#activePaths);
     const staged = this.#staged;
     if (staged) {
       protectedPaths.add(this.#normalizeCleanupPath(staged.path));
+      protectedPaths.add(this.#normalizeCleanupPath(stagedRootPath(staged)));
       protectedPaths.add(
-        this.#normalizeCleanupPath(this.#stagedRootPath(staged)),
+        this.#normalizeCleanupPath(
+          stagedMetadataPath(this.#options.downloadDirectory),
+        ),
       );
     }
     return protectedPaths;
@@ -1413,7 +1579,10 @@ export class UpdaterModule implements Module {
     this.#cleanupTimer = undefined;
     if (!this.#cleanupOnce) {
       this.#cleanupRunning = true;
-      this.#cleanupOnce = this.#cleanup().finally(() => {
+      this.#cleanupOnce = (async () => {
+        if (this.#restorePromise) await this.#restorePromise;
+        await this.#cleanup();
+      })().finally(() => {
         this.#cleanupRunning = false;
       });
     }
@@ -1426,11 +1595,7 @@ export class UpdaterModule implements Module {
     readonly maxRetries?: number;
     readonly retryDelay?: number;
   } {
-    return {
-      force: true,
-      ...(recursive ? { recursive: true } : {}),
-      ...(this.#options.platform === "win32" ? WINDOWS_RM_RETRY : {}),
-    };
+    return rmOptionsForPlatform(this.#options.platform, recursive);
   }
 
   // Leftovers from an earlier update: downloads, the replaced bundle and
@@ -1525,8 +1690,18 @@ export class UpdaterModule implements Module {
   }
 
   // Deduplicates repeated identical check errors so an offline or blocked
-  // environment does not flood desktop logs across backoff retries.
-  #failCheck(error: unknown, preserveReady = false): void {
+  // environment does not flood desktop logs across backoff retries. Background
+  // checks stay completely silent in UI/tray state and preserve the last known
+  // state while backing off.
+  #failCheck(
+    error: unknown,
+    options: {
+      readonly preserveReady: boolean;
+      readonly silent: boolean;
+      readonly previousState: UpdateState;
+      readonly phase: UpdateFailurePhase;
+    },
+  ): void {
     const message =
       error instanceof UpdateError || error instanceof ManifestError
         ? error.message
@@ -1545,9 +1720,28 @@ export class UpdaterModule implements Module {
     } else {
       this.#suppressedCheckFailures += 1;
     }
-    if (!preserveReady) {
-      this.#setState({ kind: "failed", error: message });
+    if (options.preserveReady) return;
+    if (options.silent) {
+      // Valid ready stages are preserved above via `options.preserveReady`; if
+      // the staged installer vanished and cleared `#staged`, never resurrect a
+      // stale `ready` state.
+      const restored: UpdateState =
+        options.previousState.kind === "checking" ||
+        options.previousState.kind === "downloading" ||
+        options.previousState.kind === "ready"
+          ? { kind: "idle" }
+          : options.previousState;
+      if (this.#state !== restored) {
+        this.#setState(restored);
+      }
+      return;
     }
+    this.#setState({
+      kind: "failed",
+      error: message,
+      phase: options.phase,
+      errorCode: classifyUpdateError(error),
+    });
   }
 
   #fail(event: string, error: unknown): void {
@@ -1556,7 +1750,12 @@ export class UpdaterModule implements Module {
         ? error.message
         : String(error);
     this.#ctx!.log.warn(event, { error: message });
-    this.#setState({ kind: "failed", error: message });
+    this.#setState({
+      kind: "failed",
+      error: message,
+      phase: "install",
+      errorCode: classifyUpdateError(error),
+    });
   }
 
   #setState(state: UpdateState): void {

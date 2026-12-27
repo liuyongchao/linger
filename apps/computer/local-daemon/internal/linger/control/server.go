@@ -40,9 +40,10 @@ type LocalModelsKitUpdateController interface {
 	LocalModelsKitUpdateAction(context.Context, LocalModelsKitUpdateRequest) (any, error)
 }
 
-// ShutdownOptions configures optional local-model teardown during Daemon shutdown.
+// ShutdownOptions configures optional teardown actions during Daemon shutdown.
 type ShutdownOptions struct {
-	StopLocalModels bool `json:"stop_localmodels,omitempty"`
+	StopLocalModels     bool `json:"stop_localmodels,omitempty"`
+	StopManagedServices bool `json:"stop_managed_services,omitempty"`
 }
 
 // LocalModelsStopOptions configures one POST /localmodels/stop request.

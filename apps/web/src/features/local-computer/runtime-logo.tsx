@@ -34,6 +34,7 @@ export function RuntimeLogo({
       className={cn(
         "shrink-0 object-contain transition-[filter,opacity] duration-150",
         !active && "opacity-45 grayscale",
+        type === "pi" && "[:root[data-theme=dark]_&]:invert",
         className,
       )}
       height={size}

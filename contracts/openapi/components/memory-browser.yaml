@@ -3,6 +3,17 @@ components:
     MemoryEntryKind:
       type: string
       enum: [daily, weekly, meeting]
+    MeetingSummaryStatus:
+      type: string
+      enum: [ready, pending, unavailable]
+      # Explicit names keep oapi-codegen from renaming other enums' constants
+      # that share common values such as ready, pending, or unavailable.
+      x-enum-varnames:
+        [
+          MeetingSummaryStatusReady,
+          MeetingSummaryStatusPending,
+          MeetingSummaryStatusUnavailable,
+        ]
     MeetingFiles:
       type: object
       additionalProperties: false
@@ -35,6 +46,12 @@ components:
           type: string
         summary_ready:
           type: boolean
+        summary_status:
+          $ref: "#/components/schemas/MeetingSummaryStatus"
+          description: "Lifecycle state of the personal meeting summary: ready once readable, pending while Memory still expects to write it, or unavailable when no active work will produce it."
+        can_regenerate:
+          type: boolean
+          description: "True when summary_status is unavailable and the authenticated Human has an eligible recording and active Another Me that can regenerate the summary."
         summary_path:
           type: string
           description: Reader-facing Markdown path under timeline/meetings in the personal memory tree.
@@ -43,6 +60,17 @@ components:
           minLength: 1
           maxLength: 240
           description: Generated meeting title from ready quick notes when available.
+    MeetingSummaryRegenerateResult:
+      type: object
+      additionalProperties: false
+      required: [capture_id, summary_status]
+      properties:
+        capture_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        summary_status:
+          $ref: "#/components/schemas/MeetingSummaryStatus"
     MemoryEntry:
       type: object
       additionalProperties: false

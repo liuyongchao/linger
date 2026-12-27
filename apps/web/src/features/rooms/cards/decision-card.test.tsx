@@ -579,9 +579,6 @@ describe("RoomMessageCard", () => {
 
   it("sends through the decision route", async () => {
     const { onDecision } = await renderCard(connectorCard());
-    expect(screen.getByRole("button", { name: "Send" })).toHaveClass(
-      "bg-primary",
-    );
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onDecision).toHaveBeenCalledWith({
       decision: "approve",

@@ -129,7 +129,7 @@ describe("Browser connection card", () => {
     expect(box).toHaveTextContent("Chrome");
     expect(
       screen.getByRole("button", { name: "Skip just this time" }),
-    ).toHaveClass("bg-secondary");
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Connect Chrome" }));
     expect(await screen.findByText("Alice's Mac")).toBeVisible();
     expect(

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
 // ccdtACPClient speaks ACP to one `ccdt acp` process. It reuses only ACP
@@ -55,6 +56,16 @@ type ccdtCheckpoint struct {
 	SessionID  string `json:"session_id"`
 }
 
+// How long ccdt may take to answer each request that comes before the message.
+// `ccdt acp` itself waits without limit for its service and for an old session.
+var (
+	ccdtRequestLimit = time.Minute
+	ccdtLoadLimit    = 2 * time.Minute
+)
+
+// ErrCCDTUnresponsive reports a request ccdt did not answer in time.
+var ErrCCDTUnresponsive = errors.New("no answer")
+
 type ccdtWireError struct {
 	operation string
 	cause     error
@@ -72,6 +83,18 @@ func (e *ccdtWireError) Error() string {
 }
 
 func (e *ccdtWireError) Unwrap() error { return e.cause }
+
+// callWithin sends one request that comes before the message and gives up when
+// ccdt has not answered within limit.
+func (c *ccdtACPClient) callWithin(ctx context.Context, limit time.Duration, method string, params any) (json.RawMessage, error) {
+	bounded, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	raw, err := c.conn.call(bounded, method, params)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return nil, fmt.Errorf("%w within %s", ErrCCDTUnresponsive, limit)
+	}
+	return raw, err
+}
 
 func newCCDTACPClient(writer io.Writer, agentID, contextKey string) *ccdtACPClient {
 	c := &ccdtACPClient{agentID: agentID, contextKey: contextKey}
@@ -100,7 +123,7 @@ func (c *ccdtACPClient) open(ctx context.Context, cwd string, saved *ccdtCheckpo
 	c.mu.Lock()
 	c.sessionID = ""
 	c.mu.Unlock()
-	raw, err := c.conn.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
+	raw, err := c.callWithin(ctx, ccdtRequestLimit, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
 	if err != nil {
 		return empty, &ccdtWireError{operation: "initialize", cause: err}
 	}
@@ -113,7 +136,7 @@ func (c *ccdtACPClient) open(ctx context.Context, cwd string, saved *ccdtCheckpo
 	if err := json.Unmarshal(raw, &handshake); err != nil || handshake.ProtocolVersion != 1 {
 		return empty, errors.New("CCDT unsupported ACP handshake")
 	}
-	method := "session/new"
+	method, limit := "session/new", ccdtRequestLimit
 	servers := []any{}
 	if len(mcpServers) > 0 && mcpServers[0] != nil {
 		servers = mcpServers[0]
@@ -123,12 +146,18 @@ func (c *ccdtACPClient) open(ctx context.Context, cwd string, saved *ccdtCheckpo
 		if !handshake.AgentCapabilities.LoadSession {
 			return empty, errors.New("CCDT does not support loading sessions")
 		}
-		method = "session/load"
+		method, limit = "session/load", ccdtLoadLimit
 		params["sessionId"] = saved.SessionID
 	}
-	raw, err = c.conn.call(ctx, method, params)
+	raw, err = c.callWithin(ctx, limit, method, params)
 	if err != nil {
-		return empty, &ccdtWireError{operation: method, cause: err}
+		failure := &ccdtWireError{operation: method, cause: err}
+		if saved != nil && errors.Is(err, ErrCCDTUnresponsive) {
+			// A session that never loads would hold every later message, and
+			// the Agent Service replaces a lost session with a new one.
+			return empty, fmt.Errorf("%w: %w", ErrSessionNotFound, failure)
+		}
+		return empty, failure
 	}
 	var response struct {
 		SessionID     string             `json:"sessionId"`
@@ -175,7 +204,7 @@ func (c *ccdtACPClient) setOption(ctx context.Context, id, value string) error {
 	if session == "" {
 		return errors.New("CCDT session is not open")
 	}
-	raw, err := c.conn.call(ctx, "session/set_config_option", map[string]any{"sessionId": session, "configId": id, "value": value})
+	raw, err := c.callWithin(ctx, ccdtRequestLimit, "session/set_config_option", map[string]any{"sessionId": session, "configId": id, "value": value})
 	if err != nil {
 		return &ccdtWireError{operation: "set " + id, cause: err}
 	}

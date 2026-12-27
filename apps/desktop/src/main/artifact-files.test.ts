@@ -357,6 +357,524 @@ describe("ArtifactFiles", () => {
       }),
     ).toEqual({ ok: false, code: "INVALID_REQUEST" });
   });
+
+  it("opens HTML artifacts directly on the preview origin in the system browser using authoritative version metadata", async () => {
+    const root = await makeTempDir("linger-artifact-files-html-");
+    const openPath = vi.fn(async () => "");
+    const openExternal = vi.fn(async () => {});
+    const fetchFile = vi.fn(
+      async (
+        url: string,
+        _signal: AbortSignal,
+        init?: { readonly method?: "GET" | "POST" },
+      ) => {
+        // Real GET /v0/documents/{id} shape: current_version only carries id, version_number, sha256.
+        if (url === "http://localhost:3000/v0/documents/doc_html") {
+          expect(init?.method).toBe("GET");
+          return new Response(
+            JSON.stringify({
+              id: "doc_html",
+              current_version: {
+                id: "ver_html_2",
+                version_number: 2,
+                sha256: "a".repeat(64),
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "http://localhost:3000/v0/document-versions/ver_html_2") {
+          expect(init?.method).toBe("GET");
+          return new Response(
+            JSON.stringify({
+              id: "ver_html_2",
+              document_id: "doc_html",
+              filename: "index.html",
+              media_type: "text/html",
+              size_bytes: 42,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "http://localhost:3000/v0/document-versions/ver_html_1") {
+          expect(init?.method).toBe("GET");
+          return new Response(
+            JSON.stringify({
+              id: "ver_html_1",
+              document_id: "doc_html",
+              filename: "index.html",
+              media_type: "text/html",
+              size_bytes: 32,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          url ===
+          "http://localhost:3000/v0/document-versions/ver_html_2/preview-sessions"
+        ) {
+          expect(init?.method).toBe("POST");
+          return new Response(
+            JSON.stringify({
+              preview_url:
+                "http://127.0.0.1:41234/v0/document-previews/tok-latest/index.html",
+              expires_at: "2026-12-30T00:00:00Z",
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          url ===
+          "http://localhost:3000/v0/document-versions/ver_html_1/preview-sessions"
+        ) {
+          expect(init?.method).toBe("POST");
+          return new Response(
+            JSON.stringify({
+              preview_url:
+                "http://127.0.0.1:41234/v0/document-previews/tok-hist/index.html",
+              expires_at: "2026-12-30T00:00:00Z",
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          url ===
+          "http://localhost:3000/v0/document-versions/ver_html_1/content"
+        ) {
+          return new Response("<h1>downloaded</h1>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    );
+
+    const host = new ArtifactFiles({
+      cacheRoot: path.join(root, "cache"),
+      downloadsDir: path.join(root, "downloads"),
+      platform: "darwin",
+      resolveServerUrl: () => "http://localhost:3000",
+      fetchFile,
+      openPath,
+      openExternal,
+      showItemInFolder: vi.fn(),
+    });
+
+    // Even if the HTML file was previously downloaded locally, opening it still
+    // uses the live preview origin URL instead of file://.
+    const downloaded = await host.downloadFile({
+      documentId: "doc_html",
+      versionId: "ver_html_1",
+      filename: "index.html",
+      mediaType: "text/html",
+    });
+    expect(downloaded.ok).toBe(true);
+
+    const historical = await host.openWithDefaultApp({
+      documentId: "doc_html",
+      versionId: "ver_html_1",
+      filename: "index.html",
+      mediaType: "text/html",
+    });
+    expect(historical).toEqual({
+      ok: true,
+      path: "http://127.0.0.1:41234/v0/document-previews/tok-hist/index.html",
+    });
+    expect(openExternal).toHaveBeenLastCalledWith(
+      "http://127.0.0.1:41234/v0/document-previews/tok-hist/index.html",
+    );
+    expect(openPath).not.toHaveBeenCalled();
+
+    // Opening the already-downloaded HTML version under an alternate non-HTML
+    // filename must still check authoritative version metadata and route via
+    // the HTTP preview origin rather than launching the cached file locally.
+    const aliasedVersion = await host.openWithDefaultApp({
+      documentId: "doc_html",
+      versionId: "ver_html_1",
+      filename: "notes.txt",
+      mediaType: "text/plain",
+    });
+    expect(aliasedVersion).toEqual({
+      ok: true,
+      path: "http://127.0.0.1:41234/v0/document-previews/tok-hist/index.html",
+    });
+    expect(openPath).not.toHaveBeenCalled();
+
+    // Opening that same version with a mismatched documentId under a non-HTML
+    // filename must still enforce document_id validation and return NOT_FOUND.
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_other",
+        versionId: "ver_html_1",
+        filename: "notes.txt",
+        mediaType: "text/plain",
+      }),
+    ).toEqual({ ok: false, code: "NOT_FOUND" });
+    expect(openPath).not.toHaveBeenCalled();
+
+    // Unversioned latest-document opens resolve current_version.id and verify
+    // authoritative metadata via GET /v0/document-versions/{id}.
+    const latest = await host.openWithDefaultApp({
+      documentId: "doc_html",
+      filename: "index.html",
+      mediaType: "text/html",
+    });
+    expect(latest).toEqual({
+      ok: true,
+      path: "http://127.0.0.1:41234/v0/document-previews/tok-latest/index.html",
+    });
+    expect(openExternal).toHaveBeenLastCalledWith(
+      "http://127.0.0.1:41234/v0/document-previews/tok-latest/index.html",
+    );
+    expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it("blocks spoofed HTML requests for executable/mismatched versions, falls back when MIME changed, and rejects invalid preview URLs", async () => {
+    const root = await makeTempDir("linger-artifact-files-html-sec-");
+    const openPath = vi.fn(async () => "");
+    const openExternal = vi.fn(async () => {});
+    const fetchFile = vi.fn(async (url: string) => {
+      if (url.endsWith("/v0/documents/doc_exec_spoof")) {
+        return new Response(
+          JSON.stringify({
+            id: "doc_exec_spoof",
+            current_version: {
+              id: "ver_exec_1",
+              version_number: 1,
+              sha256: "b".repeat(64),
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_exec_1")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_exec_1",
+            document_id: "doc_exec_spoof",
+            filename: "payload.command",
+            media_type: "application/x-shellscript",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/documents/doc_mime_changed")) {
+        return new Response(
+          JSON.stringify({
+            id: "doc_mime_changed",
+            current_version: {
+              id: "ver_plain_2",
+              version_number: 2,
+              sha256: "c".repeat(64),
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_plain_2")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_plain_2",
+            document_id: "doc_mime_changed",
+            filename: "index.html",
+            media_type: "text/plain",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/documents/doc_mime_changed/downloads")) {
+        return new Response("plain text body", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      if (url.endsWith("/v0/document-versions/ver_wrong_doc")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_wrong_doc",
+            document_id: "doc_other",
+            filename: "index.html",
+            media_type: "text/html",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_exec_leaf")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_exec_leaf",
+            document_id: "doc_any",
+            filename: "index.html",
+            media_type: "text/html",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (
+        url.endsWith("/v0/document-versions/ver_exec_leaf/preview-sessions")
+      ) {
+        return new Response(
+          JSON.stringify({
+            preview_url:
+              "http://127.0.0.1:41234/v0/document-previews/tok/run.sh",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_bad_scheme")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_bad_scheme",
+            document_id: "doc_any",
+            filename: "index.html",
+            media_type: "text/html",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (
+        url.endsWith("/v0/document-versions/ver_bad_scheme/preview-sessions")
+      ) {
+        return new Response(
+          JSON.stringify({ preview_url: "file:///etc/passwd" }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_conflict")) {
+        return new Response(
+          JSON.stringify({
+            id: "ver_conflict",
+            document_id: "doc_conflict",
+            filename: "bad%2epath.html",
+            media_type: "text/html",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v0/document-versions/ver_conflict/preview-sessions")) {
+        return new Response("conflict", { status: 409 });
+      }
+      if (url.endsWith("/v0/document-versions/ver_conflict/content")) {
+        return new Response("<h1>fallback</h1>", {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const host = new ArtifactFiles({
+      cacheRoot: path.join(root, "cache"),
+      downloadsDir: path.join(root, "downloads"),
+      platform: "darwin",
+      resolveServerUrl: () => "http://localhost:3000",
+      fetchFile,
+      openPath,
+      openExternal,
+      showItemInFolder: vi.fn(),
+    });
+
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_exec_spoof",
+        filename: "index.html",
+      }),
+    ).toEqual({ ok: false, code: "EXECUTABLE_BLOCKED" });
+
+    // Explicit version belonging to another document is rejected.
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_any",
+        versionId: "ver_wrong_doc",
+        filename: "index.html",
+        mediaType: "text/html",
+      }),
+    ).toEqual({ ok: false, code: "NOT_FOUND" });
+
+    // Stale renderer HTML MIME where newer server version is index.html with
+    // text/plain must NEVER launch an HTML file locally via file://; it fails
+    // closed while explicit manual download remains available.
+    const mimeChanged = await host.openWithDefaultApp({
+      documentId: "doc_mime_changed",
+      filename: "index.html",
+      mediaType: "text/html",
+    });
+    expect(mimeChanged).toEqual({
+      ok: false,
+      code: "OPEN_FAILED",
+      message: "HTML files must be opened through the preview server",
+    });
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(openPath).not.toHaveBeenCalled();
+
+    const plainHtmlDownload = await host.downloadFile({
+      documentId: "doc_mime_changed",
+      filename: "index.html",
+      mediaType: "text/plain",
+    });
+    expect(plainHtmlDownload.ok).toBe(true);
+
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_any",
+        versionId: "ver_exec_leaf",
+        filename: "index.html",
+      }),
+    ).toEqual({ ok: false, code: "EXECUTABLE_BLOCKED" });
+
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_any",
+        versionId: "ver_bad_scheme",
+        filename: "index.html",
+      }),
+    ).toEqual({
+      ok: false,
+      code: "OPEN_FAILED",
+      message: "Invalid preview URL",
+    });
+
+    expect(openExternal).not.toHaveBeenCalled();
+
+    // 409 DOCUMENT_PREVIEW_INVALID_PATH on an authoritative HTML artifact fails
+    // closed instead of launching the HTML file locally via file://, while
+    // explicit manual download remains available.
+    const invalidPath = await host.openWithDefaultApp({
+      documentId: "doc_conflict",
+      versionId: "ver_conflict",
+      filename: "bad%2epath.html",
+      mediaType: "text/html",
+    });
+    expect(invalidPath).toEqual({
+      ok: false,
+      code: "OPEN_FAILED",
+      message: "Unsupported HTML preview path",
+    });
+    expect(openPath).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+
+    const manualDownload = await host.downloadFile({
+      documentId: "doc_conflict",
+      versionId: "ver_conflict",
+      filename: "bad%2epath.html",
+      mediaType: "text/html",
+    });
+    expect(manualDownload.ok).toBe(true);
+  });
+
+  it("opens HTTP preview when stale attachment text/plain was replaced by text/html and accepts canonical multi-segment preview URLs", async () => {
+    const root = await makeTempDir("linger-artifact-files-html-upgrade-");
+    const openPath = vi.fn(async () => "");
+    const openExternal = vi.fn(async () => {});
+    const fetchFile = vi.fn(
+      async (url: string, _signal: AbortSignal, init?: { method?: string }) => {
+        if (url.endsWith("/v0/documents/doc_upgraded")) {
+          return new Response(
+            JSON.stringify({
+              id: "doc_upgraded",
+              current_version: {
+                id: "ver_html_upgraded",
+                version_number: 2,
+                sha256: "d".repeat(64),
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/v0/document-versions/ver_html_upgraded")) {
+          return new Response(
+            JSON.stringify({
+              id: "ver_html_upgraded",
+              document_id: "doc_upgraded",
+              filename: "site/index.html",
+              media_type: "text/html",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          init?.method === "POST" &&
+          url.endsWith(
+            "/v0/document-versions/ver_html_upgraded/preview-sessions",
+          )
+        ) {
+          return new Response(
+            JSON.stringify({
+              preview_url:
+                "http://127.0.0.1:41234/v0/document-previews/tok-nested/site%2Findex.html",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url.endsWith("/v0/document-versions/ver_traversal")) {
+          return new Response(
+            JSON.stringify({
+              id: "ver_traversal",
+              document_id: "doc_upgraded",
+              filename: "site/index.html",
+              media_type: "text/html",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (
+          init?.method === "POST" &&
+          url.endsWith("/v0/document-versions/ver_traversal/preview-sessions")
+        ) {
+          return new Response(
+            JSON.stringify({
+              preview_url:
+                "http://127.0.0.1:41234/v0/document-previews/tok-bad/site%2F..%2Fsecret.html",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    );
+
+    const host = new ArtifactFiles({
+      cacheRoot: path.join(root, "cache"),
+      downloadsDir: path.join(root, "downloads"),
+      platform: "darwin",
+      resolveServerUrl: () => "http://localhost:3000",
+      fetchFile,
+      openPath,
+      openExternal,
+      showItemInFolder: vi.fn(),
+    });
+
+    // Attachment still carries original stale mediaType `text/plain`, while
+    // latest version on TeamHub is `text/html` at `site/index.html`.
+    const opened = await host.openWithDefaultApp({
+      documentId: "doc_upgraded",
+      filename: "index.html",
+      mediaType: "text/plain",
+    });
+    expect(opened).toEqual({
+      ok: true,
+      path: "http://127.0.0.1:41234/v0/document-previews/tok-nested/site%2Findex.html",
+    });
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(
+      "http://127.0.0.1:41234/v0/document-previews/tok-nested/site%2Findex.html",
+    );
+    expect(openPath).not.toHaveBeenCalled();
+
+    // Encoded traversal segments remain strictly rejected.
+    expect(
+      await host.openWithDefaultApp({
+        documentId: "doc_upgraded",
+        versionId: "ver_traversal",
+        filename: "index.html",
+        mediaType: "text/html",
+      }),
+    ).toEqual({
+      ok: false,
+      code: "OPEN_FAILED",
+      message: "Invalid preview URL",
+    });
+  });
 });
 
 describe("ArtifactFolders ZIP download & reveal", () => {

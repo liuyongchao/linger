@@ -51,9 +51,6 @@
       body.blurred .dim-when-blurred {
         opacity: 0.55;
       }
-      body[data-platform="win32"] {
-        padding-right: 146px;
-      }
       button {
         -webkit-app-region: no-drag;
         display: inline-grid;
@@ -88,8 +85,8 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
-      /* Only the app name, centred on the whole window whatever sits at
-         the right edge (the Windows caption buttons or the Linux controls). */
+      /* Only the app name, centred on the whole window whatever the controls
+         take at the right edge. */
       .title {
         position: absolute;
         inset: 0;
@@ -106,12 +103,9 @@
       }
       .controls {
         position: relative;
-        display: none;
+        display: flex;
         margin-left: auto;
         gap: 2px;
-      }
-      body[data-platform="linux"] .controls {
-        display: flex;
       }
       .controls button {
         width: 32px;
@@ -128,7 +122,7 @@
       }
     </style>
   </head>
-  <body data-platform="linux">
+  <body>
     <div class="title dim-when-blurred">
       <strong>Linger</strong>
     </div>
@@ -167,9 +161,7 @@
         '<rect x="5" y="5" width="14" height="14" rx="1.5"/>';
 
       const render = (state) => {
-        const body = document.body;
-        body.dataset.platform = state.platform;
-        body.classList.toggle("blurred", !state.focused);
+        document.body.classList.toggle("blurred", !state.focused);
         const maximize = t(state.maximized ? "restore" : "maximize");
         $("maximize").title = maximize;
         $("maximize").setAttribute("aria-label", maximize);
@@ -181,11 +173,7 @@
         $(name).addEventListener("click", () => shell.command(name));
       $("maximize").addEventListener("click", () => shell.command("maximize"));
       document.body.addEventListener("dblclick", (event) => {
-        if (
-          event.target === document.body &&
-          document.body.dataset.platform === "linux"
-        )
-          shell.command("maximize");
+        if (event.target === document.body) shell.command("maximize");
       });
       shell.onState(render);
       shell.getState().then(render);

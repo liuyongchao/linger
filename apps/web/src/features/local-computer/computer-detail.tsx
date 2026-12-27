@@ -188,7 +188,7 @@ export function ComputerDetail({
                   </span>
                 </span>
                 <Icon
-                  className="shrink-0 text-muted-foreground/45 transition-transform duration-150 group-hover/row:translate-x-0.5 group-hover/row:text-muted-foreground motion-reduce:transition-none"
+                  className="shrink-0 text-muted-foreground transition-transform duration-150 group-hover/row:translate-x-0.5 motion-reduce:transition-none"
                   icon={ArrowRight01Icon}
                   size={15}
                 />
@@ -448,7 +448,7 @@ function OfflineSteps({
         {cliInstallAvailable ? (
           <>
             <Icon
-              className="text-muted-foreground/45"
+              className="text-muted-foreground"
               icon={ArrowRight01Icon}
               size={12}
             />
@@ -478,7 +478,7 @@ function OfflineSteps({
         {onConnect ? (
           <>
             <Icon
-              className="text-muted-foreground/45"
+              className="text-muted-foreground"
               icon={ArrowRight01Icon}
               size={12}
             />
@@ -541,7 +541,6 @@ function HarnessRailItems({
     <>
       {tiles.map((app) => (
         <HarnessTile
-          active={app === activeReadyApp}
           app={app}
           ccdtHref={ccdtHref}
           cliInstallAvailable={cliInstallAvailable}
@@ -557,7 +556,6 @@ function HarnessRailItems({
 }
 
 function HarnessTile({
-  active,
   app,
   ccdtHref,
   cliInstallAvailable,
@@ -566,7 +564,6 @@ function HarnessTile({
   onSetUp,
   online,
 }: {
-  active: boolean;
   app: TeamHubLocalRuntimeType;
   ccdtHref: string;
   cliInstallAvailable: boolean;
@@ -726,9 +723,7 @@ function HarnessTile({
             ? "bg-muted/45 hover:bg-muted/75"
             : needsAction
               ? "bg-[var(--app-status-warning-surface)]/55"
-              : active && online
-                ? "bg-card shadow-sm"
-                : "bg-card shadow-outline hover:shadow-sm",
+              : "bg-app-raised",
       )}
     >
       <div className="flex items-center justify-between gap-2">

@@ -7,10 +7,11 @@ import {
   type ExecutionContextRef,
 } from "./context-ref.js";
 import { materializeGhostResources, type SkillDescriptor } from "./ghost.js";
-import type {
-  PreviousRuntimeSession,
-  RuntimeExecutionFailure,
-  RuntimeSession as ProviderRuntimeSession,
+import {
+  runtimeSessionStartsFresh,
+  type PreviousRuntimeSession,
+  type RuntimeExecutionFailure,
+  type RuntimeSession as ProviderRuntimeSession,
 } from "./provider.js";
 import type {
   LocalTurnStatus,
@@ -59,6 +60,13 @@ export interface ClaimedLocalRun {
   messages: NonEmptyReadonlyArray<Message>;
   /** Confirmed applied steers returned by TeamHub on fresh-session recovery, separate from initial inputs so status provenance stays aligned with initial_source_ids. */
   readonly appliedSteerMessages?: readonly Message[];
+}
+
+type PromptProfile = Pick<ProfileUpdate, "name" | "instructions">;
+
+interface PiSessionProfile extends PromptProfile {
+  /** Configuration revision of the update the native history already holds. */
+  readonly deliveredRevision?: number;
 }
 
 export interface ProfileUpdate {
@@ -178,10 +186,16 @@ export interface ContextRuntimeStatePort {
   acceptedInputPending?(): boolean;
   earliestAcceptedInputMs?(): number | undefined;
   getRuntimeSession(): RuntimeStateAwaitable<ProviderRuntimeSession>;
+  /** Bind only the mutable identity part of a Pi Room's system prompt. */
+  bindPiPromptProfile?(
+    current: PromptProfile,
+    previousSession: ProviderRuntimeSession,
+  ): PromptProfile | undefined;
   setRuntimeSession(
     session: ProviderRuntimeSession,
     executionResources?: ExecutionResources | null,
   ): RuntimeStateAwaitable<void>;
+  onSessionCompacted?(): void;
   getExecutionResources(): RuntimeStateAwaitable<ExecutionResources | null>;
   setExecutionResources(
     resources: ExecutionResources,
@@ -279,6 +293,30 @@ export const parseExecutionResources = (value: unknown): ExecutionResources => {
   return Object.freeze(resources);
 };
 
+// Agent Service owns this checkpoint field. Never forward it to the Computer
+// or accept it back from a provider as a system instruction.
+function unpackNativeSession(session: Record<string, unknown> | null) {
+  if (!session || !Object.hasOwn(session, "lingerPiProfile"))
+    return { nativeSession: session };
+  const { lingerPiProfile: profile, ...nativeSession } = session;
+  if (
+    !isRecord(profile) ||
+    typeof profile.name !== "string" ||
+    typeof profile.instructions !== "string"
+  )
+    return { nativeSession };
+  return {
+    nativeSession,
+    piProfile: {
+      name: profile.name,
+      instructions: profile.instructions,
+      ...(typeof profile.deliveredRevision === "number"
+        ? { deliveredRevision: profile.deliveredRevision }
+        : {}),
+    },
+  };
+}
+
 /** The provider receives only its native object; schema 1 remains readable. */
 export const readRuntimeSessionCheckpoint = (checkpoint: {
   readonly schema_version: string;
@@ -286,10 +324,14 @@ export const readRuntimeSessionCheckpoint = (checkpoint: {
   readonly thread_id?: string;
 }): {
   nativeSession: Record<string, unknown> | null;
+  piProfile?: PiSessionProfile;
   executionResources: ExecutionResources | null;
 } => {
   if (checkpoint.schema_version === "1") {
-    return { nativeSession: checkpoint.session, executionResources: null };
+    return {
+      ...unpackNativeSession(checkpoint.session),
+      executionResources: null,
+    };
   }
   if (checkpoint.schema_version !== "2" || !isRecord(checkpoint.session))
     throw new TypeError("Unsupported RuntimeSession schema");
@@ -304,7 +346,7 @@ export const readRuntimeSessionCheckpoint = (checkpoint: {
   )
     throw new TypeError("RuntimeSession thread identity mismatch");
   return {
-    nativeSession,
+    ...unpackNativeSession(nativeSession),
     executionResources: parseExecutionResources(
       checkpoint.session.executionResources,
     ),
@@ -391,6 +433,10 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
   readonly #onSessionRevisionChanged: ((revision: string) => void) | undefined;
   readonly #onClose: (() => void) | undefined;
   #session: TeamHubRuntimeSession | null = null;
+  #piPromptProfile: PromptProfile | undefined;
+  #latestPiUpdate: ProfileUpdate | undefined;
+  // Whether the native history holds #latestPiUpdate.
+  #piUpdateState: "pending" | "claimed" | "delivered" = "pending";
   #lastClearedSession: PreviousRuntimeSession | null = null;
   // Resources the Runtime loaded for its next turn; they reach TeamHub with
   // the next Session checkpoint instead of a write of their own.
@@ -582,6 +628,20 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
     }
     revisionAdvanced?.();
     this.#locallyQueuedRuns.delete(result.run.run_id);
+    const update = result.run.profile_update;
+    const profileUpdate = update
+      ? {
+          configurationRevision: update.configuration_revision,
+          name: update.name,
+          instructions: update.instructions,
+        }
+      : this.#piUpdateState === "pending"
+        ? this.#latestPiUpdate
+        : undefined;
+    if (profileUpdate && this.#piPromptProfile) {
+      this.#latestPiUpdate = profileUpdate;
+      this.#piUpdateState = "claimed";
+    }
     // The claim response is the durable handoff. Finish/requeue refresh latest
     // work, and racing notifications retain their own refresh request.
     this.#hasQueuedRuns = false;
@@ -617,16 +677,7 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
       inputReceivedAtMs: earliestInputReceivedAtMs(result.run.inputs),
       attemptCount: result.run.attempt_count,
       cancellationRequested: result.run.cancellation_requested,
-      ...(result.run.profile_update
-        ? {
-            profileUpdate: {
-              configurationRevision:
-                result.run.profile_update.configuration_revision,
-              name: result.run.profile_update.name,
-              instructions: result.run.profile_update.instructions,
-            },
-          }
-        : {}),
+      ...(profileUpdate ? { profileUpdate } : {}),
       ...(() => {
         const initialInputs = result.run.inputs.filter(
           (input) => input.steer_outcome !== "applied",
@@ -659,7 +710,14 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
       epoch: this.#epoch,
       run_id: runId,
     });
+    this.#settlePiUpdate(false);
     await this.#refreshWorkState();
+  }
+
+  /** A Run that did not succeed may have ended before its input reached Pi. */
+  #settlePiUpdate(succeeded: boolean): void {
+    if (this.#piUpdateState === "claimed")
+      this.#piUpdateState = succeeded ? "delivered" : "pending";
   }
 
   async finishLocalRun(
@@ -669,6 +727,7 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
     stopSignal?: AbortSignal,
   ): Promise<"upstream_canceled" | void> {
     this.#assertOpen();
+    this.#settlePiUpdate(terminal.type === "succeeded");
     const signal = stopSignal
       ? AbortSignal.any([stopSignal, this.#terminalRecoveryStop.signal])
       : this.#terminalRecoveryStop.signal;
@@ -825,6 +884,7 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
     // A remote conflict alone cannot settle a Run.
     if (run.status !== "canceled" || run.terminal?.type !== "canceled")
       return null;
+    this.#settlePiUpdate(false);
     this.#acceptedAt.delete(runId);
     this.#locallyQueuedRuns.delete(runId);
     if (context.terminal_reason) return { type: "canceled" };
@@ -960,6 +1020,41 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
     return earliest;
   }
 
+  bindPiPromptProfile(
+    current: PromptProfile,
+    previousSession: ProviderRuntimeSession,
+  ): PromptProfile | undefined {
+    if (this.#nativeProviderType !== "pi" || this.#providerKind !== "local")
+      return;
+    const saved =
+      previousSession &&
+      !runtimeSessionStartsFresh(previousSession) &&
+      this.#session
+        ? readRuntimeSessionCheckpoint(this.#session).piProfile
+        : undefined;
+    const { name, instructions } = current;
+    // Never turn an optional prompt snapshot into a rejected TeamHub checkpoint.
+    if (CREDENTIAL.test(name) || CREDENTIAL.test(instructions)) return;
+    const changed =
+      saved && (saved.name !== name || saved.instructions !== instructions);
+    if (!this.#piPromptProfile && changed) {
+      const configurationRevision = Number(this.#configurationRevision);
+      this.#latestPiUpdate = { name, instructions, configurationRevision };
+      this.#piUpdateState =
+        saved.deliveredRevision === configurationRevision
+          ? "delivered"
+          : "pending";
+    }
+    this.#piPromptProfile = saved ?? { name, instructions };
+    return changed ? saved : undefined;
+  }
+
+  onSessionCompacted(): void {
+    // The summary may have dropped the hidden update. A newer TeamHub
+    // claim always wins over the profile we last saw.
+    this.#piUpdateState = "pending";
+  }
+
   async getRuntimeSession(): Promise<ProviderRuntimeSession> {
     this.#assertOpen();
     const result = await this.#client.getSession(this.#contextKey);
@@ -1053,6 +1148,8 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
     if (result.cleared) {
       if (identity) this.#lastClearedSession = identity;
       this.#setSession(null);
+      this.#piPromptProfile = undefined;
+      this.#latestPiUpdate = undefined;
       this.#onSessionCleared?.();
     }
     return result.cleared;
@@ -1107,13 +1204,32 @@ class TeamHubContextRuntimeState implements ContextRuntimeStatePort {
       throw new TypeError(
         "Pending native RuntimeSession must not be checkpointed",
       );
-    const persistedSession =
+    let persistedSession =
       isRecord(session) &&
       this.#providerKind === "local" &&
       this.#nativeProviderType &&
       session.provider === undefined
         ? { ...session, provider: this.#nativeProviderType }
         : session;
+    if (
+      isRecord(persistedSession) &&
+      (this.#piPromptProfile || "lingerPiProfile" in persistedSession)
+    ) {
+      persistedSession = {
+        ...unpackNativeSession(persistedSession).nativeSession,
+        ...(this.#piPromptProfile
+          ? {
+              lingerPiProfile: {
+                ...this.#piPromptProfile,
+                deliveredRevision:
+                  this.#piUpdateState === "delivered"
+                    ? this.#latestPiUpdate?.configurationRevision
+                    : undefined,
+              },
+            }
+          : {}),
+      };
+    }
     return {
       expected_revision: this.#session?.revision ?? "0",
       provider_kind: this.#providerKind,

@@ -7,7 +7,7 @@ name: Bump localmodels pin
 # and fail closed on launcher body changes outside pin/bootstrap blocks unless
 # allow_script_body_changes=true), run fast pin verification gates, and open or
 # update a pull request against the chosen base branch.
-# Scheduled runs poll channels/v4/next/manifest.json{.sig} (never stable) and
+# Scheduled runs poll channels/v5/next/manifest.json{.sig} (never stable) and
 # open or update one idempotent PR on main only when a strictly newer release
 # passes full Ed25519 and host-compatibility verification.
 on:
@@ -129,7 +129,7 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Set up Node for scheduled v4/next poll
+      - name: Set up Node for scheduled v5/next poll
         if: steps.validate.outputs.mode == 'schedule'
         uses: ./.github/actions/setup
         with:
@@ -137,7 +137,7 @@ jobs:
           install: "false"
           go: "false"
 
-      - name: Poll channels/v4/next manifest
+      - name: Poll channels/v5/next manifest
         id: poll
         if: steps.validate.outputs.mode == 'schedule'
         shell: bash
@@ -178,9 +178,9 @@ jobs:
               fs.appendFileSync(
                 summaryPath,
                 [
-                  "### Localmodels v4/next Scheduled Poll",
-                  `- Status: Already up to date at \`${res.currentVersion}\`; \`v4/next\` is \`${res.candidateVersion}\` (\`${res.reason}\`, base \`${baseBranch}\`).`,
-                  `- Signed \`v4/next\` manifest SHA-256: \`${res.manifestSha256}\` (sequence \`${res.sequence}\`)`,
+                  "### Localmodels v5/next Scheduled Poll",
+                  `- Status: Already up to date at \`${res.currentVersion}\`; \`v5/next\` is \`${res.candidateVersion}\` (\`${res.reason}\`, base \`${baseBranch}\`).`,
+                  `- Signed \`v5/next\` manifest SHA-256: \`${res.manifestSha256}\` (sequence \`${res.sequence}\`)`,
                   "",
                 ].join("\n"),
               );
@@ -251,7 +251,7 @@ jobs:
           pnpm --filter @linger/desktop exec vitest run src/main/distribution.test.ts
           (
             cd apps/computer/local-daemon
-            go test ./internal/provider/native -run TestDesktopKitInstallsRuntimesTheDaemonAccepts -count=1
+            go test ./internal/runtimesetup -run TestSubscriptionLock -count=1
           )
           pnpm exec prettier --check \
             apps/desktop/distribution/*.json \
@@ -373,8 +373,8 @@ jobs:
             const scheduleLines =
               e.TRIGGER_MODE === "schedule"
                 ? [
-                    `- Trigger: scheduled \`channels/v4/next\` poll (upgrading from \`${e.POLL_CURRENT_VERSION}\`, channel sequence \`${e.POLL_SEQUENCE}\`)`,
-                    `- Signed \`v4/next\` channel manifest SHA-256: \`${e.POLL_MANIFEST_SHA256}\``,
+                    `- Trigger: scheduled \`channels/v5/next\` poll (upgrading from \`${e.POLL_CURRENT_VERSION}\`, channel sequence \`${e.POLL_SEQUENCE}\`)`,
+                    `- Signed \`v5/next\` channel manifest SHA-256: \`${e.POLL_MANIFEST_SHA256}\``,
                   ]
                 : ["- Trigger: manual `workflow_dispatch`"];
             const body = [
@@ -399,14 +399,14 @@ jobs:
               "",
               ...(e.TRIGGER_MODE === "schedule"
                 ? [
-                    "- `node scripts/ci/localmodels-next-poll.mjs --json` (Ed25519 `channels/v4/next` channel signature, host compatibility, PEP 440 strictly-newer guard)",
+                    "- `node scripts/ci/localmodels-next-poll.mjs --json` (Ed25519 `channels/v5/next` channel signature, host compatibility, PEP 440 strictly-newer guard)",
                   ]
                 : []),
               `- \`node scripts/ci/localmodels-pin-resolve.mjs --version ${e.TARGET_VERSION}${prereleaseFlag}${scriptBodyFlag}\` (Ed25519 manifest signature, Schema v2 compatibility, launcher pin cross-check, script-body diff guard)`,
               "- `node scripts/sync-install-stack-pin.mjs --check`",
               "- `node scripts/ci/localmodels-pin-resolve.mjs --check`",
               "- `pnpm --filter @linger/desktop exec vitest run src/main/distribution.test.ts`",
-              "- `go test ./internal/provider/native -run TestDesktopKitInstallsRuntimesTheDaemonAccepts -count=1`",
+              "- `go test ./internal/runtimesetup -run TestSubscriptionLock -count=1`",
               "- `pnpm exec prettier --check` on all updated pin files",
               "",
             ].join("\n");

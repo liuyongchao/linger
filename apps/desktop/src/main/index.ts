@@ -67,10 +67,17 @@ import { IMsgRpc } from "./imsg-rpc.js";
 import { IMessagePermissions } from "./imessage-permissions.js";
 import { IMsgRuntime } from "./imsg-runtime.js";
 import { LanguageModule } from "./language.js";
+import {
+  buildQuitConfirmDialogOptions,
+  createQuitConfirmationCoordinator,
+} from "./quit-update-apply.js";
 import { offlineMessages } from "../shell/offline.messages.js";
 import {
   buildV2HealthProbes,
+  resolveActiveDaemonExecutable,
   resolveColdStartDaemonLaunch,
+  resolveEffectiveAppVersion,
+  resolveEffectiveBundleRelease,
   resolveToolsNodePath,
 } from "./v2-runtime-helpers.js";
 import { createV2DatabaseBackupHooks } from "./v2-db-backup.js";
@@ -161,6 +168,13 @@ else if (app.isPackaged) {
 const APP_USER_MODEL_ID = "com.simplexai.linger.desktop.preview";
 if (process.platform === "win32") app.setAppUserModelId(APP_USER_MODEL_ID);
 if (process.platform === "linux") app.setDesktopName(LINUX_DESKTOP_ENTRY_NAME);
+// With this tracker on, a WebContentsView loaded in a hidden BaseWindow stays
+// blank until a resize when other windows fully cover it as it first shows.
+if (process.platform === "win32")
+  app.commandLine.appendSwitch(
+    "disable-features",
+    "CalculateNativeWinOcclusion",
+  );
 
 // `--quit` asks a running Linger to perform an explicit quit (or skip local
 // service teardown when paired with `--keep-services` by setup/uninstaller),
@@ -326,29 +340,41 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
   const releaseOrchestratorRef: { current?: ReleaseOrchestratorModule } = {};
   const shellVersion =
     (!app.isPackaged && process.env.LINGER_SHELL_VERSION) || VERSION;
-  const activeDaemonExecutable = async (): Promise<string> => {
-    if (process.env.LINGER_COMPUTER_DAEMON) {
-      return path.resolve(process.env.LINGER_COMPUTER_DAEMON);
-    }
-    const bundled = await bundleStoreRef.current?.currentDaemonExecutable();
-    return bundled ?? shellDaemonPath;
-  };
-  const activeAppVersion = async (): Promise<string> => {
-    const release = await bundleStoreRef.current
-      ?.currentRelease()
-      .catch(() => undefined);
-    return release?.appVersion ?? shellVersion;
-  };
+  const isLocalServerMode = async (): Promise<boolean> =>
+    (await localServer.hasLocalInstance(config.get())) ||
+    (!app.isPackaged && process.env.LINGER_ENABLE_BUNDLE_UPDATER === "1");
+  const activeDaemonExecutable = async (): Promise<string> =>
+    resolveActiveDaemonExecutable({
+      isLocalMode: isLocalServerMode,
+      shellVersion,
+      shellDaemonPath,
+      readRelease: () =>
+        bundleStoreRef.current?.currentRelease() ?? Promise.resolve(undefined),
+      readBundledDaemonExecutable: () =>
+        bundleStoreRef.current?.currentDaemonExecutable() ??
+        Promise.resolve(undefined),
+    });
+  const activeAppVersion = async (): Promise<string> =>
+    resolveEffectiveAppVersion({
+      isLocalMode: isLocalServerMode,
+      shellVersion,
+      readCurrentVersion: async () =>
+        (await bundleStoreRef.current?.currentRelease())?.appVersion,
+    });
   const activeReleaseChannel = async (): Promise<
     SetupTelemetryChannel | undefined
   > => {
-    const release = await bundleStoreRef.current
-      ?.currentRelease()
-      .catch(() => undefined);
+    const release = await resolveEffectiveBundleRelease({
+      isLocalMode: isLocalServerMode,
+      shellVersion,
+      readRelease: () =>
+        bundleStoreRef.current?.currentRelease() ?? Promise.resolve(undefined),
+    });
     return release?.channel;
   };
   const localServer = new LocalServerModule({
     home,
+    isOnline: () => net.isOnline(),
     daemonDirectory,
     daemonExecutable: activeDaemonExecutable,
     effectiveAppVersion: activeAppVersion,
@@ -389,7 +415,10 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
   });
   // Until this computer is connected, the setup window comes first.
   const needsSetup = !config.get().computerId;
-  const tray = new TrayModule({ quit: () => void quit() });
+  const tray = new TrayModule({
+    quit: () => void quit(),
+    isLocalMode: isLocalServerMode,
+  });
   const windows = new WindowManagerModule({
     preload: path.join(here, "../preload/index.cjs"),
     shellPreload: path.join(here, "../preload/shell.cjs"),
@@ -539,11 +568,13 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
         }
       : undefined;
   const activeLocalHome = await localServer.activeHome();
+  const coldStartLocalMode = await isLocalServerMode();
   const initialDaemon = await resolveColdStartDaemonLaunch({
     home: activeLocalHome,
     shellDaemonPath,
     shellTeamhubCliDirectory: path.join(here, "../teamhub-cli"),
     shellVersion,
+    isLocalMode: coldStartLocalMode,
     resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
     isPackaged: app.isPackaged,
   });
@@ -575,12 +606,16 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
     // own Node, so runtimes reply with a matching version and the computer needs no Node.
     teamhubCliDirectory: initialDaemon.teamhubCliDirectory,
     defaultDisplayName,
-    env: daemonEnv(
-      loginShell,
-      initialDaemon.toolsNodePath,
-      initialDaemon.appVersion || shellVersion,
-    ),
+    env: Promise.all([
+      daemonEnv(
+        loginShell,
+        initialDaemon.toolsNodePath,
+        initialDaemon.appVersion || shellVersion,
+      ),
+      localServer.initialRuntimeReady,
+    ]).then(([env]) => env),
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    localmodelsKit: localServer,
     reconcileLocalmodelsRuntime: async (ctx, env) => {
       await localServer.reconcileLocalmodelsRuntimeEnvironment({ ctx, env });
     },
@@ -621,10 +656,6 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
       ? rawCheckInterval
       : undefined;
 
-  const isLocalServerMode = async (): Promise<boolean> =>
-    (await localServer.hasLocalInstance()) ||
-    (!app.isPackaged && process.env.LINGER_ENABLE_BUNDLE_UPDATER === "1");
-
   const bundleStore = new BundleStoreModule({
     home: () => localServer.home,
     seedDirectory,
@@ -637,6 +668,7 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
     target: bundleTarget,
     enabled: app.isPackaged || process.env.LINGER_ENABLE_BUNDLE_UPDATER === "1",
     isLocalMode: isLocalServerMode,
+    maintainsLocalModels: () => localServer.maintainsLocalModels(),
     fetch: outboundFetch,
     onShellUpgradeRequired: async ({ manifest, background }) => {
       if (
@@ -650,20 +682,23 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
               : undefined,
           background,
         });
-        return { failed: updater.state().kind === "failed" };
+        return { failed: updater.lastCheckFailed() };
       }
-      await updater.check();
-      return { failed: updater.state().kind === "failed" };
+      await updater.check({ background });
+      return { failed: updater.lastCheckFailed() };
     },
-    onManifestMissing: async ({ channel }) => {
+    onManifestMissing: async ({ channel, background }) => {
       if (channel === "stable") {
-        await updater.check();
-        return { failed: updater.state().kind === "failed" };
+        await updater.check({ background });
+        return { failed: updater.lastCheckFailed() };
       }
       return { failed: false };
     },
     onCompatibleManifest: () => {
       updater.clearFailure();
+    },
+    onPromoteManualCheck: () => {
+      updater.promoteActiveCheck();
     },
     ...(bundlePublicKey ? { publicKey: bundlePublicKey } : {}),
     ...(bundleCheckDelayMs !== undefined
@@ -692,6 +727,7 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
       : undefined;
   const releaseOrchestrator = new ReleaseOrchestratorModule({
     deferStartupRecovery: true,
+    isLocalMode: isLocalServerMode,
     activeOperations: () =>
       computerDaemon.running() +
       (!app.isPackaged &&
@@ -956,6 +992,15 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
       syncAboutPanelVersion(app, effectiveVersion, shellVersion);
     });
   });
+  bus.on("server.changed", () => {
+    // Defer one microtask so LocalServerModule's synchronous server.changed
+    // listener updates config.localServer before activeAppVersion() checks it.
+    queueMicrotask(() => {
+      void activeAppVersion().then((effectiveVersion) => {
+        syncAboutPanelVersion(app, effectiveVersion, shellVersion);
+      });
+    });
+  });
   bus.on("computer.failed", (reason) => {
     if (reason && healthWatchdog.isObserving()) {
       void healthWatchdog.recordCrash("computer-daemon", reason);
@@ -1110,6 +1155,7 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
     new DesktopIpcModule({
       defaultDisplayName,
       shellVersion,
+      isLocalMode: isLocalServerMode,
       ...(desktopPermissions ? { permissions: desktopPermissions } : {}),
       driverUpdater,
       piPrewarmer,
@@ -1123,12 +1169,17 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
         cacheRoot: path.join(userData, "artifact-files"),
         downloadsDir: app.getPath("downloads"),
         resolveServerUrl: () => config.get().serverUrl,
-        fetchFile: (url, signal) =>
+        fetchFile: (url, signal, init) =>
           (windows.webContents()?.session ?? session.defaultSession).fetch(
             url,
-            { credentials: "include", signal },
+            {
+              credentials: "include",
+              ...(init?.method ? { method: init.method } : {}),
+              signal,
+            },
           ),
         openPath: (filePath) => shell.openPath(filePath),
+        openExternal,
         openWithXdg,
         showItemInFolder: (targetPath) => shell.showItemInFolder(targetPath),
       }),
@@ -1193,13 +1244,53 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
       app.relaunch({ args: relaunchArgs() });
     }
   };
+  // Tasks run in the app, so quitting takes the computer offline; ask first
+  // whenever quitting cancels running tasks, interrupts an active V2 update,
+  // or applies a waiting shell update — whether triggered from the tray, a
+  // window close, or macOS Cmd+Q / Application Menu / Dock Quit (`before-quit`).
+  const quitCoordinator = createQuitConfirmationCoordinator({
+    shouldBypass: () => lifecycle.shouldBypassQuitConfirmation(),
+    isQuitting: () => lifecycle.isQuitting(),
+    getConfirmationRequest: () => {
+      const waitingShellVersion = updater.waitingApplyVersionOnQuit();
+      if (
+        status.current().tone === "busy" ||
+        releaseOrchestrator.isTransitioning() ||
+        waitingShellVersion !== undefined
+      ) {
+        return {
+          needed: true,
+          ...(waitingShellVersion !== undefined ? { waitingShellVersion } : {}),
+        };
+      }
+      return { needed: false };
+    },
+    confirmDialog: async ({ waitingShellVersion }) => {
+      const { response } = await dialog.showMessageBox(
+        buildQuitConfirmDialogOptions({
+          ...(waitingShellVersion !== undefined ? { waitingShellVersion } : {}),
+          t: language.t,
+        }),
+      );
+      return response === 0;
+    },
+    proceedWithConfirmedQuit: () => lifecycle.confirmQuit(),
+    onError: (error) => {
+      log.warn("desktop.quit_confirm_failed", { error: String(error) });
+    },
+  });
+  const quit = (): Promise<void> => quitCoordinator.requestInteractiveQuit();
+
   if (lifecycle.shouldAbortStart()) return;
   app.on("before-quit", (event) => {
     event.preventDefault();
+    if (!quitCoordinator.handleBeforeQuit()) return;
     const stopReason = lifecycle.beginQuit();
     if (!stopReason) return;
     host.abortStart();
     windows.prepareQuit();
+    if (stopReason === "quit") updater.prepareQuit();
+    let skipRelaunch = false;
     void releaseOrchestrator
       .prepareShutdown()
       .catch((error) => {
@@ -1230,36 +1321,26 @@ async function main(lifecycle: AppLifecycle): Promise<void> {
           await localServer.stopLocalServicesOnQuit(
             requestedAt !== undefined ? { requestedAt } : undefined,
           );
+          const quitApplyResult = await updater
+            .applyWaitingOnQuit({ relaunch: lifecycle.shouldRelaunch() })
+            .catch((error) => {
+              log.warn("desktop.quit_apply_update_failed", {
+                error: String(error),
+              });
+              return "none" as const;
+            });
+          // On Windows archive apply, the detached helper owns the post-exit
+          // directory swap (and optional relaunch), so skip app.relaunch().
+          if (quitApplyResult === "deferred-external") {
+            skipRelaunch = true;
+          }
         }
       })
       .finally(async () => {
-        if (lifecycle.shouldRelaunch()) await relaunchApp();
+        if (!skipRelaunch && lifecycle.shouldRelaunch()) await relaunchApp();
         app.exit(0);
       });
   });
-
-  // Tasks run in the app, so quitting takes the computer offline; ask first
-  // only when that cancels running tasks or interrupts an active V2 update.
-  const quit = async (): Promise<void> => {
-    if (
-      status.current().tone === "busy" ||
-      releaseOrchestrator.isTransitioning()
-    ) {
-      const { response } = await dialog.showMessageBox({
-        type: "warning",
-        buttons: [
-          language.t(dialogMessages.quitAndStop),
-          language.t(dialogMessages.cancel),
-        ],
-        defaultId: 1,
-        cancelId: 1,
-        message: language.t(dialogMessages.quitConfirm),
-        detail: language.t(dialogMessages.quitConfirmDetail),
-      });
-      if (response !== 0) return;
-    }
-    app.quit();
-  };
 
   try {
     await host.start();

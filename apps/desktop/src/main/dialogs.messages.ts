@@ -6,6 +6,11 @@ export const dialogMessages = defineMessages("dialogs", {
   quitConfirmDetail:
     "Until you open Linger again, tasks from your phone or the web can't run on this computer.",
   quitAndStop: "Quit and Stop Tasks",
+  quitAndUpdateConfirm:
+    "Quit Linger, stop running tasks, and install v{version}?",
+  quitAndUpdateConfirmDetail:
+    "Linger will finish installing v{version} as it quits so the new version opens next time. Until you open Linger again, tasks from your phone or the web can't run on this computer.",
+  quitAndUpdate: "Quit and Install Update",
   cancel: "Cancel",
   startFailed: "Linger failed to start: {error}",
   configUnreadable: "Linger couldn't start on this computer",

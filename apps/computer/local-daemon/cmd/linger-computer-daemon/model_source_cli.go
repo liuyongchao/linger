@@ -85,7 +85,7 @@ func decodeCLIByokStdin(stdin io.Reader) (*wire.ByokConfigInput, error) {
 
 // runModelSourceCLI executes stateless one-shot model-source operations
 // (status, check, models, apply) directly in Go so the Desktop shell and local
-// installer manage BYOK and model sources with zero Python and zero Bifrost.
+// installer share the daemon implementation. Only local deployment uses the Kit.
 func runModelSourceCLI(ctx context.Context, args []string, environment map[string]string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) == 0 {
 		writeModelSourceCLIError(stdout, "MODEL_SOURCE_INVALID", "model-source requires a subcommand: status, check, models, or apply.")
@@ -94,16 +94,18 @@ func runModelSourceCLI(ctx context.Context, args []string, environment map[strin
 	verb := args[0]
 	flags := flag.NewFlagSet("model-source "+verb, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	var stateDir, mode, runtimeName, modelID string
+	var stateDir, mode, runtimeName, modelID, kitURL string
 	var pythonPath, moduleDir, baseDir string
 	var claudePath, codexPath, piPath, antigravityPath, bundledPiPath string
-	var configStdin, asJSON bool
+	var configStdin, asJSON, kitAudio bool
 	flags.StringVar(&stateDir, "state-dir", "", "localmodels state directory")
 	flags.StringVar(&mode, "mode", "", "target model source mode (local, subscription, byok)")
 	flags.StringVar(&runtimeName, "runtime", "", "target runtime (claude, codex, pi, antigravity)")
-	flags.StringVar(&modelID, "model", "", "local model ID for local mode")
-	flags.StringVar(&pythonPath, "python", "", "optional localmodels python executable for local mode")
-	flags.StringVar(&moduleDir, "module-dir", "", "optional localmodels module directory for local mode")
+	flags.StringVar(&modelID, "model", "", "local model ID for inference")
+	flags.BoolVar(&kitAudio, "kit-audio", false, "also send speech recognition and synthesis to the selected Kit")
+	flags.StringVar(&kitURL, "kit-url", "", "independent Kit origin for a loaded local model (token on stdin)")
+	flags.StringVar(&pythonPath, "python", "", "optional localmodels python executable for inference")
+	flags.StringVar(&moduleDir, "module-dir", "", "optional localmodels module directory for inference")
 	flags.StringVar(&baseDir, "base-dir", "", "optional localmodels models base directory")
 	flags.StringVar(&claudePath, "claude-path", "", "optional non-harness Claude executable path to persist")
 	flags.StringVar(&codexPath, "codex-path", "", "optional non-harness Codex executable path to persist")
@@ -130,8 +132,26 @@ func runModelSourceCLI(ctx context.Context, args []string, environment map[strin
 		return 2
 	}
 
+	if kitAudio && kitURL == "" {
+		writeModelSourceCLIError(stdout, "MODEL_SOURCE_INVALID", "--kit-audio requires --kit-url.")
+		return 2
+	}
+	var remoteKit *localmodels.KitClient
+	if kitURL != "" {
+		if verb != "apply" || mode != "local" || !localmodels.ValidModelID(modelID) || runtimeName != "" && runtimeName != "pi" || configStdin || pythonPath != "" || moduleDir != "" || baseDir != "" {
+			writeModelSourceCLIError(stdout, "MODEL_SOURCE_INVALID", "--kit-url requires apply --mode local --model ID without local tool or BYOK options.")
+			return 2
+		}
+		client, err := readKitClient(kitURL, stdin)
+		if err != nil {
+			writeModelSourceCLIError(stdout, "INVALID_ARGUMENTS", "Invalid Kit connection.")
+			return 2
+		}
+		defer client.Close()
+		remoteKit = client
+	}
 	var toolHandle *localmodels.ToolHandle
-	if pythonPath != "" && moduleDir != "" && baseDir != "" && stateDir != "" {
+	if mode == "local" && pythonPath != "" && moduleDir != "" && baseDir != "" && stateDir != "" {
 		configured := &localmodels.Tool{
 			Python:          pythonPath,
 			ModuleDirectory: moduleDir,
@@ -225,6 +245,8 @@ func runModelSourceCLI(ctx context.Context, args []string, environment map[strin
 			Mode:         mode,
 			Runtime:      runtimeName,
 			LocalModelID: modelID,
+			RemoteKit:    remoteKit,
+			RemoteAudio:  kitAudio,
 			Byok:         byokInput,
 			RuntimePaths: runtimePaths,
 		})

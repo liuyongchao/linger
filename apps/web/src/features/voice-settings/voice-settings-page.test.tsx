@@ -1164,6 +1164,53 @@ describe("VoiceSettingsPage", () => {
     expect(within(whisperRow).queryByRole("link")).toBeNull();
   });
 
+  it("keeps the remote destination visible when transcription fails", async () => {
+    const fixture = setupFixture({
+      view: {
+        remote: true,
+        available: false,
+        models: [],
+        reason: { code: "TOOL_FAILED" },
+      },
+    });
+    renderVoicePage(fixture);
+    const panel = await findListening();
+    expect(
+      await within(panel).findByText(/remote Kit could not provide/i),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/recordings are sent to the remote kit/i),
+    ).toBeInTheDocument();
+  });
+
+  it("selects remote speech without configuring or loading weights on the deployment", async () => {
+    const fixture = setupFixture({
+      settings: { local_model_id: "missing-model", speech_provider: "local" },
+      view: {
+        remote: true,
+        models: [
+          senseVoiceModel({ state: "idle" }),
+          whisperModel({ active: false, state: "idle" }),
+        ],
+      },
+    });
+    renderVoicePage(fixture);
+    const panel = await findListening();
+    const row = await findSpeechRow(panel, "whisper-large-v3-turbo");
+    expect(
+      screen.getByText(/recordings are sent to the remote kit/i),
+    ).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /delete/i })).toBeNull();
+    fireEvent.click(within(row).getByRole("radio"));
+    await waitFor(() =>
+      expect(fixture.settingsUpdates).toContainEqual(
+        expect.objectContaining({ local_model_id: "whisper-large-v3-turbo" }),
+      ),
+    );
+    await within(row).findByText("In use");
+    expect(fixture.actions).toEqual([]);
+  });
+
   it("executes Download, Cancel, Use, and confirmed Delete actions on speech models inline in the Local panel", async () => {
     const fixture = setupFixture({
       // The saved model is gone, so no row is in use and each offers Use.

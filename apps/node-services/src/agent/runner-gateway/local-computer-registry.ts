@@ -17,6 +17,7 @@ import {
   type RuntimeStateSchemas,
   type TeamHubRuntimeStateClient,
 } from "../executor/teamhub-runtime-state-client.js";
+import type { LiveVoicePrefix } from "../prompt/index.js";
 import { RunnerDaemonIdentityInUseError } from "./runner-operation.js";
 import type { LocalModelsKitStatusReport } from "./runner-local-models-kit.js";
 
@@ -72,6 +73,7 @@ export interface LocalComputerConnectResult {
   readonly placements: readonly RunnerPlacement[];
   readonly connectedApps?: boolean;
   readonly permissionReview?: boolean;
+  readonly voicePrefix?: LiveVoicePrefix;
 }
 
 /** The Computer rows TeamHub keeps; the Runner Gateway holds no copy. */
@@ -211,6 +213,7 @@ const buildTeamHubLocalComputerRegistry = (
       ...(result.permission_review === undefined
         ? {}
         : { permissionReview: result.permission_review }),
+      ...(result.voice_prefix ? { voicePrefix: result.voice_prefix } : {}),
     };
   },
   async touch(computerId, touch) {

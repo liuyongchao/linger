@@ -60,6 +60,8 @@ func runFixture(name string, args []string) int {
 		}
 		time.Sleep(time.Minute)
 		return 0
+	case "ccdt-acp":
+		return ccdtACPFixture()
 	case "claude-catalog":
 		return claudeCatalogFixture(args)
 	case "claude-model-session":

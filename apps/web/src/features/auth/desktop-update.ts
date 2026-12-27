@@ -58,6 +58,10 @@ export interface DesktopVersionInfo {
   };
 }
 
+export type DesktopUpdateFailurePhase = "check" | "install";
+
+export type DesktopUpdateFailureCode = "network" | "server" | "unknown";
+
 export type DesktopUpdateState =
   | { readonly kind: "idle" }
   | { readonly kind: "checking" }
@@ -73,7 +77,12 @@ export type DesktopUpdateState =
       readonly action?: DesktopUpdateActionKind;
       readonly progress?: DesktopUpdateProgress;
     }
-  | { readonly kind: "failed"; readonly error: string };
+  | {
+      readonly kind: "failed";
+      readonly error: string;
+      readonly phase?: DesktopUpdateFailurePhase;
+      readonly errorCode?: DesktopUpdateFailureCode;
+    };
 
 export interface DesktopUpdateApi {
   getState(): Promise<DesktopUpdateState>;

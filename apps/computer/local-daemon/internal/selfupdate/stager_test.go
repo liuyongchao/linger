@@ -285,12 +285,3 @@ func expectInterruptRunsTrap(t *testing.T, directory, script, started, restored 
 		t.Fatalf("installer trap did not run: %q", got)
 	}
 }
-
-func TestTailWriterKeepsLastBytes(t *testing.T) {
-	writer := &tailWriter{limit: 4}
-	_, _ = writer.Write([]byte("abc"))
-	_, _ = writer.Write([]byte("defgh"))
-	if got := writer.String(); got != "efgh" {
-		t.Fatalf("tail = %q", got)
-	}
-}

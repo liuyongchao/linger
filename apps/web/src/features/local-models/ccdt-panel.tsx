@@ -540,7 +540,7 @@ function ComputerRow({
         aria-busy={switchPending}
         aria-label={t(m.ccdtComputerSwitch, { name: computer.display_name })}
         checked={computer.state !== "disabled"}
-        className="agent-connector-switch mt-0.5 [&:not(:checked)]:!bg-muted-foreground/35"
+        className="agent-connector-switch mt-0.5"
         disabled={switchDisabled || switchPending}
         onChange={(event) => onSwitch(event.target.checked)}
         role="switch"

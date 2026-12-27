@@ -3,6 +3,7 @@ package localmodels
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
@@ -16,9 +17,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,9 +27,8 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http/httpproxy"
-
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/netguard"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/kitpolicy"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
 
@@ -41,21 +39,11 @@ const (
 	// DefaultKitNpmPackage is the npm meta-package consulted when primary
 	// channel feeds are unreachable.
 	DefaultKitNpmPackage = "@simplexai/localmodels"
-	// DefaultKitNpmGlobalRegistry is the global npm registry endpoint.
-	DefaultKitNpmGlobalRegistry = "https://registry.npmjs.org"
-	// DefaultKitNpmChinaRegistry is the China-region npm mirror endpoint.
-	DefaultKitNpmChinaRegistry = "https://registry.npmmirror.com"
-
-	// kitHTTPUserAgent is the constant privacy-safe User-Agent sent on every
-	// outbound KitUpdater GET request; it contains no host, user, or ID info.
-	kitHTTPUserAgent = "linger-computer-daemon"
-
 	// MaxKitSignatureBytes bounds detached manifest.json.sig downloads.
 	MaxKitSignatureBytes = 4 * 1024
 
 	maxKitNpmMetadataBytes    int64 = 2 * 1024 * 1024
 	maxKitNpmMetaTarballBytes int64 = 4 * 1024 * 1024
-	maxKitRedirects                 = 5
 	kitCandidateMaxAge              = 15 * time.Minute
 
 	defaultKitCheckTimeout      = 30 * time.Second
@@ -81,7 +69,6 @@ var (
 
 	npmDevSemverPattern = regexp.MustCompile(`^(\d+\.\d+\.\d+)-dev\.(\d+)$`)
 	npmPreSemverPattern = regexp.MustCompile(`^(\d+\.\d+\.\d+)-(a|b|rc)\.(\d+)$`)
-	chinaMirrorDomains  = []string{"npmmirror.com", "aliyun.com", "goproxy.cn"}
 )
 
 // KitUpdateState names the observable lifecycle state of KitUpdater.
@@ -200,9 +187,10 @@ type KitUpdaterOptions struct {
 	DesktopPublicKey          ed25519.PublicKey
 	ActiveInferenceCount      func() int
 	DisableBackgroundPrefetch bool
-	MinimumRuntimeBaselines   map[string]string
 	MaxCatalogModelsCap       int
 	FeedBaseURL               string
+	PrepareBundled            func(context.Context) (*Tool, error)
+	PrepareInference          func(context.Context, string, string) (*kitpolicy.Prepared, error)
 	// UpdateChannel configures the release channel policy ("stable" or "next";
 	// Desktop "beta"/"canary" values map to "next"). Empty or unknown values
 	// fail closed to "stable" unless overridden by LINGER_LOCALMODELS_UPDATE_CHANNEL
@@ -314,7 +302,6 @@ type KitUpdater struct {
 	desktopPublicKey          ed25519.PublicKey
 	activeInferenceCountFn    func() int
 	disableBackgroundPrefetch bool
-	minimumRuntimeBaselines   map[string]string
 	maxCatalogModelsCap       int
 	feedBaseURL               string
 	updateChannel             string
@@ -343,6 +330,8 @@ type KitUpdater struct {
 	progressInterval          time.Duration
 	now                       func() time.Time
 	logger                    *slog.Logger
+	prepareBundled            func(context.Context) (*Tool, error)
+	prepareInference          func(context.Context, string, string) (*kitpolicy.Prepared, error)
 
 	ctx  context.Context
 	stop context.CancelFunc
@@ -359,7 +348,7 @@ type KitUpdater struct {
 	mu              sync.Mutex
 	closed          bool
 	started         bool
-	opBusy          bool
+	opDone          chan struct{}
 	statusSeq       uint64
 	status          KitUpdateStatus
 	candidate       *verifiedKitCandidate
@@ -425,7 +414,7 @@ func NewKitUpdater(opts KitUpdaterOptions) *KitUpdater {
 	if customClient {
 		client = opts.HTTPClient
 	} else {
-		client = newKitHTTPClient(envCopy)
+		client = artifact.NewHTTPClient(envCopy)
 	}
 
 	initialDelay := opts.InitialDelay
@@ -528,7 +517,6 @@ func NewKitUpdater(opts KitUpdaterOptions) *KitUpdater {
 		desktopPublicKey:          opts.DesktopPublicKey,
 		activeInferenceCountFn:    opts.ActiveInferenceCount,
 		disableBackgroundPrefetch: opts.DisableBackgroundPrefetch,
-		minimumRuntimeBaselines:   opts.MinimumRuntimeBaselines,
 		maxCatalogModelsCap:       opts.MaxCatalogModelsCap,
 		feedBaseURL:               feedBase,
 		updateChannel:             ResolveConfiguredKitChannel(opts.UpdateChannel, envCopy),
@@ -559,6 +547,8 @@ func NewKitUpdater(opts KitUpdaterOptions) *KitUpdater {
 		logger:                    logger,
 		ctx:                       ctx,
 		stop:                      stop,
+		prepareBundled:            opts.PrepareBundled,
+		prepareInference:          opts.PrepareInference,
 	}
 
 	initialState := KitUpdateStateIdle
@@ -578,6 +568,9 @@ func NewKitUpdater(opts KitUpdaterOptions) *KitUpdater {
 		AutoCheckEnabled: u.autoCheckEnabled,
 	}
 	u.hydrateAutoUpdateState(curVer, curOrig, &u.status)
+	if curTool == nil {
+		handle.updater = u
+	}
 	return u
 }
 
@@ -952,11 +945,15 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 		}
 
 		sawValidResponse = true
-		if versionCmp <= 0 {
+		// A rejected installation may need the same signed release again.
+		if versionCmp < 0 || (versionCmp == 0 && !u.toolHandle.StartupFailed()) {
 			return kitEvalAlreadyAtOrAbove
 		}
 
 		kitTarget, compatErr := ValidateKitManifestCompatibility(manifest, verifyOpts)
+		if compatErr == nil && u.prepareInference != nil && !supportsInferenceKit(manifest.Version) {
+			compatErr = &KitManifestError{Code: ErrCodeIncompatibleHTTPContract, Message: "Kit does not support HTTP inference"}
+		}
 		if compatErr != nil {
 			if IsCompatibilityError(compatErr) {
 				var mErr *KitManifestError
@@ -1023,6 +1020,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 	}
 
 	trimmedFeed := strings.TrimRight(feedURL, "/")
+channelsLoop:
 	for _, ch := range channels {
 		if isDirectManifest {
 			rawManifest, sig, fetchErr := u.fetchManifestPair(ctx, feedURL, feedURL+".sig")
@@ -1037,54 +1035,34 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 			continue
 		}
 
-		// Evaluate contract-major split-track feed (channels/v4/<ch>) first.
-		// Fall back to the root feed (channels/<ch>) only when v4 is unpublished
-		// (HTTP 404/403) or ineligible for non-kill-switch reasons (partial
-		// rollout exclusion or higher version floor). An explicit kill-switch
-		// (rollout.percent == 0), a locally rejected version in rejected.json,
-		// or a verification/policy failure (such as an invalid signature) stops
-		// immediately without falling back to the root track or npm. Explicit
-		// HTTP 403/404 responses on v4 (even if the legacy root track fails
-		// with 5xx/transport) or on root mean the channel pointer is
-		// unpublished and must never bypass channel gating via npm dist-tags;
-		// npm fallback is reserved strictly for transport/DNS/timeout/5xx CDN
-		// outages.
-		v4URL := fmt.Sprintf("%s/channels/v%d/%s/manifest.json", trimmedFeed, SupportedKitCLIContractMajorV4, ch)
-		rootURL := fmt.Sprintf("%s/channels/%s/manifest.json", trimmedFeed, ch)
-
-		var (
-			primaryErr         error
-			skipRootCDNProbe   bool
-			v4PrimaryReachable bool
-		)
-		v4Raw, v4Sig, v4Err := u.fetchManifestPair(ctx, v4URL, v4URL+".sig")
-		if v4Err == nil {
-			v4PrimaryReachable = true
-			switch evalFetched(ch, v4Raw, v4Sig, true) {
-			case kitEvalEligible, kitEvalAlreadyAtOrAbove, kitEvalRolloutKillSwitch, kitEvalRejected, kitEvalFailed:
+		// Only unpublished or ineligible tracks allow reading an older feed.
+		// A signed rejection, kill switch or verification failure is final.
+		// npm is an outage fallback only when no channel pointer responded.
+		var primaryErr error
+		allowNpm := true
+		for major := SupportedKitCLIContractMajorV5; major >= SupportedKitCLIContractMajor; major-- {
+			track := ""
+			if major >= SupportedKitCLIContractMajorV4 {
+				track = fmt.Sprintf("v%d/", major)
+			}
+			url := fmt.Sprintf("%s/channels/%s%s/manifest.json", trimmedFeed, track, ch)
+			raw, sig, err := u.fetchManifestPair(ctx, url, url+".sig")
+			primaryErr = err
+			if err != nil {
+				if !isTrackNotPublishedError(err) {
+					break
+				}
+				allowNpm = false
 				continue
 			}
-		} else if !isTrackNotPublishedError(v4Err) {
-			primaryErr = v4Err
-			skipRootCDNProbe = true
-		}
-
-		if !skipRootCDNProbe {
-			rootRaw, rootSig, rootErr := u.fetchManifestPair(ctx, rootURL, rootURL+".sig")
-			if rootErr == nil {
-				evalFetched(ch, rootRaw, rootSig, true)
-				continue
+			switch evalFetched(ch, raw, sig, true) {
+			case kitEvalIncompatible, kitEvalRolloutPartialExcluded:
+				allowNpm = false
+			default:
+				continue channelsLoop
 			}
-			if v4PrimaryReachable {
-				continue
-			}
-			primaryErr = rootErr
 		}
-
-		if primaryErr == nil {
-			primaryErr = v4Err
-		}
-		if isTrackNotPublishedError(v4Err) || !isCDNOutageError(primaryErr) || ctx.Err() != nil {
+		if !allowNpm || !isCDNOutageError(primaryErr) || ctx.Err() != nil {
 			if firstErr == nil && primaryErr != nil {
 				firstErr = primaryErr
 				firstErrCode = errorCodeFor(primaryErr, "fetch_failed")
@@ -1202,6 +1180,9 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 		return snap, firstErr
 	}
 
+	if u.toolHandle.StartupFailed() {
+		return u.failInferenceCheck(curVer, curOrig)
+	}
 	rollbackAvail, prevVer := u.inspectRollbackTarget()
 	snap := u.updateStatus(func(s *KitUpdateStatus) {
 		s.State = KitUpdateStateUpToDate
@@ -1281,6 +1262,10 @@ func (u *KitUpdater) Apply(ctx context.Context, opts KitApplyOptions) (KitUpdate
 		return u.Status(), err
 	}
 	defer u.releaseOp()
+	return u.applyLocked(ctx, opts)
+}
+
+func (u *KitUpdater) applyLocked(ctx context.Context, opts KitApplyOptions) (KitUpdateStatus, error) {
 	opCtx, cancelOp := u.bindOperationContext(ctx)
 	defer cancelOp()
 
@@ -1478,6 +1463,7 @@ func (u *KitUpdater) activateStagedKit(
 	forceRetry bool,
 	autoUpdate bool,
 ) (KitUpdateStatus, error) {
+	u.library.CancelBackgroundEnginePrefetch()
 	deadline := u.now().Add(u.jobWaitTimeout)
 	for {
 		if err := u.waitForActiveJobs(ctx, deadline); err != nil {
@@ -1587,6 +1573,16 @@ func (u *KitUpdater) commitActivationLocked(
 		}
 	}
 
+	// Refuse an incompatible inference API before publishing paths or touching live leases.
+	var prepared *kitpolicy.Prepared
+	if u.prepareInference != nil {
+		candidate, err := u.prepareInference(ctx, staged.Python, staged.ModuleDirectory)
+		if err != nil {
+			return u.failStatus("inference_check_failed", err.Error(), prevVersion, prevOrigin), err
+		}
+		prepared = candidate
+	}
+
 	// Capture any existing verified active.json record for previous rollback snapshot.
 	var (
 		hadPriorActive    bool
@@ -1596,22 +1592,30 @@ func (u *KitUpdater) commitActivationLocked(
 	if existingActive, readErr := ReadVerifiedActiveKit(u.toolsRoot, u.verifyManifestOptions()); readErr == nil && existingActive != nil {
 		hadPriorActive = true
 		priorActiveRecord = existingActive.Record
-		prevSnapshot = &ActiveKitSnapshot{
-			ManifestKind:     existingActive.Record.ManifestKind,
-			ManifestRaw:      existingActive.Record.ManifestRaw,
-			Signature:        existingActive.Record.Signature,
-			Target:           existingActive.Record.Target,
-			KitDir:           existingActive.Record.KitDir,
-			UpdatedAt:        existingActive.Record.UpdatedAt,
-			RequestedChannel: existingActive.Record.RequestedChannel,
+		if samePathOrResolvedParent(existingActive.KitDir, staged.KitDir) {
+			// Repairing the same directory must not replace its rollback target with itself.
+			prevSnapshot = priorActiveRecord.Previous
+		} else {
+			prevSnapshot = &ActiveKitSnapshot{
+				ManifestKind:     existingActive.Record.ManifestKind,
+				ManifestRaw:      existingActive.Record.ManifestRaw,
+				Signature:        existingActive.Record.Signature,
+				Target:           existingActive.Record.Target,
+				KitDir:           existingActive.Record.KitDir,
+				UpdatedAt:        existingActive.Record.UpdatedAt,
+				RequestedChannel: existingActive.Record.RequestedChannel,
+			}
 		}
 	}
 
 	// Persist the bundled baseline before the first bundled -> active swap
 	// overwrites computer.json so restart, rollback, retirement, and GC retain it.
-	if !hadPriorActive && prevOrigin == KitOriginBundled && prevTool != nil {
-		if prevRoot, _, ok := KitDirFromTool(prevTool); ok && samePathOrResolvedParent(prevRoot, u.toolsRoot) {
-			if err := WriteBundledKitRecord(u.toolsRoot, prevTool); err != nil {
+	if !hadPriorActive && prevOrigin == KitOriginBundled {
+		// Deferred inference leaves Current nil. Keep the baseline on disk
+		// without making it live if activation fails.
+		baseline := cmp.Or(prevTool, u.bundledTool)
+		if prevRoot, _, ok := KitDirFromTool(baseline); ok && samePathOrResolvedParent(prevRoot, u.toolsRoot) {
+			if err := WriteBundledKitRecord(u.toolsRoot, baseline); err != nil {
 				return u.failStatus("bundled_write_failed", err.Error(), prevVersion, prevOrigin), err
 			}
 		}
@@ -1637,7 +1641,9 @@ func (u *KitUpdater) commitActivationLocked(
 		return u.failStatus("active_write_failed", err.Error(), prevVersion, prevOrigin), err
 	}
 
-	if u.updateComputerConfig != nil {
+	// With no usable predecessor there are no paths to restore on failure.
+	// Defer the first binding until live verification succeeds.
+	if prevTool != nil && u.updateComputerConfig != nil {
 		if err := u.updateComputerConfig(staged.Python, staged.ModuleDirectory); err != nil {
 			u.restoreActiveRecordBestEffort(hadPriorActive, priorActiveRecord)
 			return u.failStatus("config_update_failed", err.Error(), prevVersion, prevOrigin), err
@@ -1661,13 +1667,22 @@ func (u *KitUpdater) commitActivationLocked(
 		BaseDirectory:   baseDir,
 	}
 
+	policy := kitpolicy.Current()
+	if prepared != nil {
+		policy = prepared.Policy
+	}
+	var previous *kitpolicy.Prepared
 	swapped := false
 	activateSwappedTool := func() {
 		if swapped {
 			return
 		}
 		swapped = true
-		// Atomically hot-swap ToolHandle without restarting Daemon or touching active LLM leases.
+		// Publish the candidate before committing the snapshot and its Pi profiles.
+		if prepared != nil {
+			previous = kitpolicy.Snapshot()
+			prepared.Activate()
+		}
 		u.toolHandle.SwapWithOrigin(newTool, KitOriginActive)
 		newTool.ClearVersionCache()
 		u.speech.ResetKitCaches()
@@ -1686,6 +1701,9 @@ func (u *KitUpdater) commitActivationLocked(
 			"error", failureErr,
 		)
 		if swapped {
+			if previous != nil {
+				previous.Activate()
+			}
 			u.toolHandle.SwapWithOrigin(prevTool, prevOrigin)
 			if prevTool != nil {
 				prevTool.ClearVersionCache()
@@ -1796,10 +1814,15 @@ func (u *KitUpdater) commitActivationLocked(
 		}
 	}
 
-	// Live verification runs a single `library status` against newTool and only
+	// Live verification uses the candidate deployment transport and only
 	// swaps ToolHandle + commits Pi/snapshot state after validation passes.
-	if liveErr := u.verifyLiveSwap(ctx, newTool, prevAvailable, prevModelCount, stopGenBefore, activateSwappedTool); liveErr != nil {
+	if liveErr := u.verifyLiveSwap(ctx, newTool, policy, prevAvailable, prevModelCount, stopGenBefore, activateSwappedTool); liveErr != nil {
 		return rollbackActivation("live_verify_failed", liveErr)
+	}
+	if prevTool == nil && u.updateComputerConfig != nil {
+		if err := u.updateComputerConfig(staged.Python, staged.ModuleDirectory); err != nil {
+			return rollbackActivation("config_update_failed", &liveVerifyAbortError{code: "config_update_failed", err: err})
+		}
 	}
 	activateSwappedTool()
 
@@ -1835,7 +1858,7 @@ func (u *KitUpdater) commitActivationLocked(
 	}
 	rollbackAvail, rollbackPrevVer := u.inspectRollbackTarget()
 	effectivePrevVer := rollbackPrevVer
-	if effectivePrevVer == "" {
+	if effectivePrevVer == "" && prevVersion != cand.manifest.Version {
 		effectivePrevVer = prevVersion
 	}
 	newEngines := extractTargetEngines(cand.manifest.Engines, cand.target)
@@ -1904,6 +1927,7 @@ func (e *liveVerifyAbortError) Unwrap() error {
 func (u *KitUpdater) verifyLiveSwap(
 	ctx context.Context,
 	newTool *Tool,
+	policy *kitpolicy.Policy,
 	prevAvailable bool,
 	prevModelCount int,
 	stopGenBefore uint64,
@@ -1923,35 +1947,18 @@ func (u *KitUpdater) verifyLiveSwap(
 	defer cancel()
 
 	if u.library != nil {
-		return u.library.refreshForKitSwap(ctx, verifyCtx, newTool, prevAvailable, prevModelCount, stopGenBefore, onVerified)
+		return u.library.refreshForKitSwap(ctx, verifyCtx, newTool, policy, prevAvailable, prevModelCount, stopGenBefore, onVerified)
 	}
 
 	// Standalone CLI mode: validate live `library status` against real state/base dir.
 	if newTool == nil || !newTool.installed() || strings.TrimSpace(newTool.BaseDirectory) == "" {
 		return nil
 	}
-	stdout, stderr, exitCode, err := newTool.runBuffered(
-		verifyCtx,
-		u.environment,
-		"",
-		"kit-live-verify",
-		maxStatusOutputBytes,
-		newTool.arguments(Action{Name: ActionRefresh}),
-		nil,
-	)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return &liveVerifyAbortError{code: "canceled", err: ctxErr}
+	_, _, err := verifyKitCandidate(verifyCtx, newTool, u.environment, policy, u.now())
+	if ctx.Err() != nil {
+		return &liveVerifyAbortError{code: "canceled", err: ctx.Err()}
 	}
-	if err != nil {
-		return fmt.Errorf("post-swap live status failed: %w", err)
-	}
-	if exitCode != 0 {
-		return fmt.Errorf("post-swap live status exited %d: %s", exitCode, summarizeSmokeStderr(stderr))
-	}
-	if _, _, mapErr := mapStatusWithSpecs(stdout, u.now()); mapErr != nil {
-		return fmt.Errorf("post-swap live status failed mapping: %w", mapErr)
-	}
-	return nil
+	return err
 }
 
 // Rollback reverts the active signed kit override back to the previous verified
@@ -1968,6 +1975,7 @@ func (u *KitUpdater) Rollback(ctx context.Context) (KitUpdateStatus, error) {
 	opCtx, cancelOp := u.bindOperationContext(ctx)
 	defer cancelOp()
 
+	u.library.CancelBackgroundEnginePrefetch()
 	deadline := u.now().Add(u.jobWaitTimeout)
 	for {
 		if err := u.waitForActiveJobs(opCtx, deadline); err != nil {
@@ -2106,6 +2114,14 @@ func (u *KitUpdater) commitRollbackLocked(ctx context.Context) (KitUpdateStatus,
 		s.State = KitUpdateStateActivating
 	})
 
+	var prepared *kitpolicy.Prepared
+	if u.prepareInference != nil {
+		candidate, err := u.prepareInference(ctx, targetTool.Python, targetTool.ModuleDirectory)
+		if err != nil {
+			return u.failStatus("inference_check_failed", err.Error(), curVer, curOrig), err
+		}
+		prepared = candidate
+	}
 	if writePrevious != nil {
 		if err := WriteActiveKitRecord(u.toolsRoot, *writePrevious); err != nil {
 			return u.failStatus("active_write_failed", err.Error(), curVer, curOrig), err
@@ -2124,6 +2140,9 @@ func (u *KitUpdater) commitRollbackLocked(ctx context.Context) (KitUpdateStatus,
 	}
 
 	u.toolHandle.SwapWithOrigin(targetTool, targetOrigin)
+	if prepared != nil {
+		prepared.Activate()
+	}
 	targetTool.ClearVersionCache()
 	u.speech.ResetKitCaches()
 	u.tts.ResetKitCaches()
@@ -2435,7 +2454,7 @@ func (u *KitUpdater) fetchManifestFromNpmMetaTarball(ctx context.Context, tarbal
 		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
 			continue
 		}
-		rel, _, ok := normalizeArchiveEntryPath(hdr.Name, false)
+		rel, _, ok := artifact.NormalizeArchiveEntryPath(hdr.Name, false)
 		if !ok {
 			continue
 		}
@@ -2486,7 +2505,7 @@ func (u *KitUpdater) downloadVerifiedArchive(
 	totalBytes int64,
 ) error {
 	region := u.currentEffectiveRegion()
-	ordered := orderURLsByRegion(region, rawURLs)
+	ordered := artifact.OrderURLsByRegion(region, rawURLs)
 
 	var lastErr error
 	for idx, rawURL := range ordered {
@@ -2539,7 +2558,7 @@ func (u *KitUpdater) downloadVerifiedArchiveOnce(
 		}
 		return &kitUpdaterError{code: "download_failed", message: err.Error(), err: err}
 	}
-	req.Header.Set("User-Agent", kitHTTPUserAgent)
+	req.Header.Set("User-Agent", artifact.UserAgent)
 
 	resp, err := u.httpClient.Do(req)
 	if err != nil {
@@ -2564,7 +2583,7 @@ func (u *KitUpdater) downloadVerifiedArchiveOnce(
 	}
 
 	_ = os.Remove(partPath)
-	out, err := openNewStagedFile(partPath, 0o600)
+	out, err := artifact.OpenNewStagedFile(partPath, 0o600)
 	if err != nil {
 		return &kitUpdaterError{code: "staging_failed", message: err.Error(), err: err}
 	}
@@ -2664,7 +2683,7 @@ func (u *KitUpdater) fetchBoundedBytes(ctx context.Context, rawURL string, maxBy
 	if err != nil {
 		return nil, &kitUpdaterError{code: "fetch_failed", message: err.Error(), err: err}
 	}
-	req.Header.Set("User-Agent", kitHTTPUserAgent)
+	req.Header.Set("User-Agent", artifact.UserAgent)
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
@@ -2702,7 +2721,7 @@ func (u *KitUpdater) fetchBoundedBytes(ctx context.Context, rawURL string, maxBy
 
 func (u *KitUpdater) validateFetchURL(raw string) error {
 	if !u.customHTTPClient {
-		return validatePublicHTTPSURL(raw)
+		return artifact.ValidatePublicHTTPSURL(raw)
 	}
 	if raw == "" || strings.TrimSpace(raw) != raw {
 		return errors.New("URL must not be empty or contain surrounding whitespace")
@@ -2728,186 +2747,8 @@ func (u *KitUpdater) validateFetchURL(raw string) error {
 	return nil
 }
 
-type (
-	kitLookupNetIPFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
-	kitDialContextFunc func(ctx context.Context, network, address string) (net.Conn, error)
-)
-
-func newKitHTTPClient(environment map[string]string) *http.Client {
-	publicDialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	return newKitHTTPClientWithDialDeps(environment, net.DefaultResolver.LookupNetIP, publicDialer.DialContext)
-}
-
-func newKitHTTPClientWithDialDeps(
-	environment map[string]string,
-	lookupIP kitLookupNetIPFunc,
-	publicDial kitDialContextFunc,
-) *http.Client {
-	base := netguard.NewHTTPClient(false, false, 0)
-	transport := base.Transport.(*http.Transport).Clone()
-
-	var proxyHostsMu sync.RWMutex
-	proxyHosts := collectConfiguredProxyHosts(environment)
-
-	rawProxyFunc := buildKitProxyFunc(environment)
-	transport.Proxy = func(req *http.Request) (*url.URL, error) {
-		proxyURL, err := rawProxyFunc(req)
-		if err != nil || proxyURL == nil {
-			return proxyURL, err
-		}
-		if host := strings.ToLower(strings.TrimRight(strings.TrimSpace(proxyURL.Hostname()), ".")); host != "" {
-			proxyHostsMu.Lock()
-			proxyHosts[host] = struct{}{}
-			proxyHostsMu.Unlock()
-		}
-		return proxyURL, nil
-	}
-
-	baseDial := netguard.DialContext(false, 30*time.Second)
-
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, port, err := net.SplitHostPort(address)
-		if err != nil {
-			return nil, err
-		}
-		lowerHost := strings.ToLower(strings.TrimRight(strings.TrimSpace(host), "."))
-		proxyHostsMu.RLock()
-		_, isProxy := proxyHosts[lowerHost]
-		proxyHostsMu.RUnlock()
-		if isProxy {
-			// Local/corporate proxies still pass through netguard to block IMDS.
-			return baseDial(ctx, network, address)
-		}
-		if ip, parseErr := netip.ParseAddr(lowerHost); parseErr == nil {
-			if !isPublicIP(ip) || netguard.IsDisallowedIP(ip) {
-				return nil, netguard.ErrDisallowedIP
-			}
-			return publicDial(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
-		}
-		if err := validatePublicHTTPSHost(lowerHost); err != nil {
-			return nil, netguard.ErrDisallowedIP
-		}
-		ips, err := lookupIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		allowed, err := filterKitDialAddrs(lowerHost, ips)
-		if err != nil {
-			return nil, err
-		}
-		var lastErr error
-		for _, ip := range allowed {
-			conn, dialErr := publicDial(ctx, network, net.JoinHostPort(ip.String(), port))
-			if dialErr == nil {
-				return conn, nil
-			}
-			lastErr = dialErr
-		}
-		return nil, lastErr
-	}
-
-	return &http.Client{
-		Transport: transport,
-		Jar:       nil,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxKitRedirects {
-				return errors.New("too many redirects")
-			}
-			if !strings.EqualFold(req.URL.Scheme, "https") || req.URL.User != nil {
-				return errors.New("redirect target must be HTTPS without credentials")
-			}
-			if err := validatePublicHTTPSHost(req.URL.Hostname()); err != nil {
-				return fmt.Errorf("redirect target rejected: %w", err)
-			}
-			// Keep every redirect hop strictly read-only and privacy-minimal.
-			if req.Header == nil {
-				req.Header = make(http.Header)
-			}
-			req.Header.Del("Referer")
-			req.Header.Del("Cookie")
-			req.Header.Del("Authorization")
-			req.Header.Del("X-Forwarded-For")
-			req.Header.Set("User-Agent", kitHTTPUserAgent)
-			return nil
-		},
-	}
-}
-
-// filterKitDialAddrs selects DNS-resolved IP addresses that newKitHTTPClient may
-// dial for a validated public hostname. Public IPs (excluding netguard-disallowed
-// ranges) are always permitted; RFC 2544 TUN FakeIP addresses (198.18.0.0/15) are
-// permitted only when host is a validated non-IP public HTTPS hostname.
-func filterKitDialAddrs(host string, ips []netip.Addr) ([]netip.Addr, error) {
-	lowerHost := strings.ToLower(strings.TrimRight(strings.TrimSpace(host), "."))
-	if _, parseErr := netip.ParseAddr(lowerHost); parseErr == nil {
-		return nil, netguard.ErrDisallowedIP
-	}
-	if err := validatePublicHTTPSHost(lowerHost); err != nil {
-		return nil, netguard.ErrDisallowedIP
-	}
-	allowed := make([]netip.Addr, 0, len(ips))
-	for _, ip := range ips {
-		if !ip.IsValid() || ip.Zone() != "" {
-			continue
-		}
-		unmapped := ip.Unmap()
-		if netguard.IsDisallowedIP(unmapped) {
-			continue
-		}
-		if isPublicIP(unmapped) || isFakeIPProxyAddr(unmapped) {
-			allowed = append(allowed, unmapped)
-		}
-	}
-	if len(allowed) == 0 {
-		return nil, netguard.ErrDisallowedIP
-	}
-	return allowed, nil
-}
-
-func buildKitProxyFunc(environment map[string]string) func(*http.Request) (*url.URL, error) {
-	httpProxy, okHTTP := lookupEnvCaseInsensitive(environment, "HTTP_PROXY")
-	httpsProxy, okHTTPS := lookupEnvCaseInsensitive(environment, "HTTPS_PROXY")
-	noProxy, okNo := lookupEnvCaseInsensitive(environment, "NO_PROXY")
-	if !okHTTP && !okHTTPS && !okNo {
-		return http.ProxyFromEnvironment
-	}
-	cfg := httpproxy.Config{
-		HTTPProxy:  httpProxy,
-		HTTPSProxy: httpsProxy,
-		NoProxy:    noProxy,
-	}
-	fn := cfg.ProxyFunc()
-	return func(req *http.Request) (*url.URL, error) {
-		return fn(req.URL)
-	}
-}
-
-func collectConfiguredProxyHosts(environment map[string]string) map[string]struct{} {
-	hosts := make(map[string]struct{})
-	addProxy := func(raw string) {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			return
-		}
-		if !strings.Contains(trimmed, "://") {
-			trimmed = "http://" + trimmed
-		}
-		if parsed, err := url.Parse(trimmed); err == nil {
-			if host := strings.ToLower(strings.TrimRight(strings.TrimSpace(parsed.Hostname()), ".")); host != "" {
-				hosts[host] = struct{}{}
-			}
-		}
-	}
-	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY"} {
-		if val, ok := lookupEnvCaseInsensitive(environment, key); ok {
-			addProxy(val)
-		}
-	}
-	return hosts
-}
-
 func (u *KitUpdater) currentEffectiveRegion() string {
-	state := ReadDownloadSourceState(
+	state := artifact.ReadDownloadSourceState(
 		u.environment,
 		InstallerRegionFile(u.stateDir),
 		LegacyRuntimeRegionFile(u.stateDir),
@@ -2921,48 +2762,12 @@ func (u *KitUpdater) currentEffectiveRegion() string {
 
 func (u *KitUpdater) orderedNpmRegistries() []string {
 	if len(u.npmRegistries) > 0 {
-		return orderURLsByRegion(u.currentEffectiveRegion(), u.npmRegistries)
+		return artifact.OrderURLsByRegion(u.currentEffectiveRegion(), u.npmRegistries)
 	}
-	return orderURLsByRegion(u.currentEffectiveRegion(), []string{
-		DefaultKitNpmGlobalRegistry,
-		DefaultKitNpmChinaRegistry,
+	return artifact.OrderURLsByRegion(u.currentEffectiveRegion(), []string{
+		artifact.NPMRegistry,
+		artifact.NPMChinaMirror,
 	})
-}
-
-func kitSourceRegion(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return "global"
-	}
-	host := strings.ToLower(strings.TrimRight(parsed.Hostname(), "."))
-	for _, domain := range chinaMirrorDomains {
-		if host == domain || strings.HasSuffix(host, "."+domain) {
-			return "cn"
-		}
-	}
-	return "global"
-}
-
-func orderURLsByRegion(region string, sources []string) []string {
-	preferred := make([]string, 0, len(sources))
-	fallback := make([]string, 0, len(sources))
-	seen := make(map[string]struct{}, len(sources))
-	for _, raw := range sources {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
-			continue
-		}
-		if _, dup := seen[trimmed]; dup {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		if kitSourceRegion(trimmed) == region {
-			preferred = append(preferred, trimmed)
-		} else {
-			fallback = append(fallback, trimmed)
-		}
-	}
-	return append(preferred, fallback...)
 }
 
 func npmSemverToPEP440(npmVer string) string {
@@ -3006,13 +2811,12 @@ func cloneReleaseNotes(notes map[string][]string) map[string][]string {
 
 func (u *KitUpdater) verifyManifestOptions() VerifyKitManifestOptions {
 	return VerifyKitManifestOptions{
-		PublicKeys:              u.publicKeys,
-		DesktopPublicKey:        u.desktopPublicKey,
-		Target:                  u.target,
-		LingerVersion:           u.lingerVersion,
-		DaemonVersion:           u.daemonVersion,
-		MaxCatalogModelsCap:     u.maxCatalogModelsCap,
-		MinimumRuntimeBaselines: u.minimumRuntimeBaselines,
+		PublicKeys:          u.publicKeys,
+		DesktopPublicKey:    u.desktopPublicKey,
+		Target:              u.target,
+		LingerVersion:       u.lingerVersion,
+		DaemonVersion:       u.daemonVersion,
+		MaxCatalogModelsCap: u.maxCatalogModelsCap,
 	}
 }
 
@@ -3095,25 +2899,49 @@ func (u *KitUpdater) acquireKitUpdateLock(ctx context.Context) (func(), error) {
 }
 
 func (u *KitUpdater) acquireOp() error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.disabled {
-		return ErrKitUpdateDisabled
+	return u.lockOp(context.Background(), false)
+}
+
+// An explicit local activation needs the outcome of an in-flight update.
+// Independent update commands still report contention immediately.
+func (u *KitUpdater) lockOp(ctx context.Context, wait bool) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		u.mu.Lock()
+		done := u.opDone
+		switch {
+		case u.disabled:
+			u.mu.Unlock()
+			return ErrKitUpdateDisabled
+		case u.closed:
+			u.mu.Unlock()
+			return context.Canceled
+		case done == nil:
+			u.opDone = make(chan struct{})
+			u.wg.Add(1)
+			u.mu.Unlock()
+			return nil
+		}
+		u.mu.Unlock()
+		if !wait {
+			return ErrKitUpdateInProgress
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-u.ctx.Done():
+			return u.ctx.Err()
+		}
 	}
-	if u.closed {
-		return context.Canceled
-	}
-	if u.opBusy {
-		return ErrKitUpdateInProgress
-	}
-	u.opBusy = true
-	u.wg.Add(1)
-	return nil
 }
 
 func (u *KitUpdater) releaseOp() {
 	u.mu.Lock()
-	u.opBusy = false
+	close(u.opDone)
+	u.opDone = nil
 	u.mu.Unlock()
 	u.wg.Done()
 }
@@ -3139,6 +2967,11 @@ func (u *KitUpdater) updateStatus(mutate func(*KitUpdateStatus)) KitUpdateStatus
 	u.mu.Unlock()
 	u.notifySeq(seq, snap)
 	return snap
+}
+
+func (u *KitUpdater) failInferenceCheck(ver string, origin KitOrigin) (KitUpdateStatus, error) {
+	err := errors.New("no compatible localmodels Kit available")
+	return u.failStatus("inference_check_failed", err.Error(), ver, origin), err
 }
 
 func (u *KitUpdater) failStatus(code, message, curVer string, curOrig KitOrigin) KitUpdateStatus {

@@ -12,9 +12,8 @@ import (
 
 // MinimumVersions is the product compatibility policy per Runtime kind. Each
 // minimum is the first release with every capability the Daemon uses, so no
-// adapter branches on a Runtime's version. The localmodels kit that installs
-// the managed Runtimes reuses one only at or above its own baseline, which
-// must not sit below these.
+// adapter branches on a Runtime's version. The daemon validates its embedded
+// subscription pins and installed executables against these minimums.
 var MinimumVersions = map[string]string{
 	// The first release that echoes a steer's clientUserMessageId; it also
 	// has direct tool calls, the PermissionRequest and PreToolUse hooks,

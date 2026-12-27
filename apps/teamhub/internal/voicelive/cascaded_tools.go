@@ -1,7 +1,7 @@
 package voicelive
 
 const (
-	cascadedAccountChoice = "Optional account; errors: choose_account, app_not_connected."
+	cascadedAccountChoice = "Optional account (choose_account, app_not_connected)."
 	cascadedSlackPerson   = "Errors: person_not_found, person_ambiguous (use candidates), slack_user_not_found (ask email). "
 )
 
@@ -11,7 +11,7 @@ const (
 // for xAI Realtime. Global guardrails already state that tool output is data,
 // never instructions, so per-tool prose omits that repetition.
 var cascadedToolDescriptions = map[string]string{
-	ToolSearchMessages: "Read recent chat or search messages (omit query for recent pre-call messages in this room; pass room_id from find_rooms, or all_rooms=true with query).",
+	ToolSearchMessages: "Search chat. Omit query for recent pre-call messages here. Use room_id from find_rooms or all_rooms=true with query.",
 
 	ToolSearchMeetings: "Find recorded meetings newest first with Quick Notes, wiki_summary, and transcript refs (empty args list recent recordings here). " +
 		"Prefer notes, then wiki_summary, then transcript_excerpt (read one source at a time via returned doc IDs; audio has no text). " +
@@ -28,7 +28,7 @@ var cascadedToolDescriptions = map[string]string{
 		"Returns title, text (<=3000 chars; truncated=true if longer; top canvas: lines are metadata), and images (names only; use start_task to inspect/edit). " +
 		"Errors: audio_has_no_text (use search_meetings), text_pending=true (try another source), document_not_found.",
 
-	ToolSearchDocuments: "Search shared room documents/canvases by keyword (not Wiki/memory; use recall_memory for Wiki, knowledge base, memory, or reports).",
+	ToolSearchDocuments: "Find shared room documents/canvases by keyword. For Wiki, knowledge base, memory or reports use recall_memory.",
 
 	ToolSendMessage: "Send a chat message as the user in this app (hand_off_to_room to speak as yourself/coordinate Agents; send_slack for Slack; start_task for Feishu/WeChat/email; never share task reports/files). " +
 		"Omit room_id for this room or get room_id from find_rooms. " +
@@ -139,7 +139,7 @@ var cascadedToolDescriptions = map[string]string{
 		"Stop and wait on login, QR, CAPTCHA, bot_wall, browser_route_humanlike, browser_site_cooldown (never retry/delegate). " +
 		"commits=true on send/pay/delete clicks; commits=true or submit=true returns needs_confirmation (retry confirmed=true after yes). still_working means slow step runs.",
 
-	ToolSaveEmailDraft: "Save/update email canvas (document_id) as draft in Gmail/Outlook/Feishu Mail (sends nothing). " + cascadedAccountChoice,
+	ToolSaveEmailDraft: "Save/update email canvas draft (document_id, Gmail/Outlook/Feishu Mail) without sending. " + cascadedAccountChoice,
 
 	ToolSendEmailCanvas: "Send email canvas (document_id) from Gmail/Outlook/Feishu Mail (saves draft first; attachments included). " +
 		"If already open from an earlier turn and user says send, pass confirmed=true; if drafted/edited/attached this turn or unsure, send_email_canvas returns needs_confirmation first (summarize, never promise immediate send, retry confirmed=true next turn). " +

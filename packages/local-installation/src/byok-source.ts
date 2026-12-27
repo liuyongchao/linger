@@ -5,17 +5,16 @@ import {
   validByokPath,
   type ByokProtocol,
 } from "@linger/service-kit/byok-endpoint";
-import { resolveBundledPi } from "./bundled-pi.js";
 import { readPrivate } from "./instance.js";
 import {
   runDaemonModelSource,
   type DaemonModelSourceOptions,
+  type ModelSourceMode,
 } from "./daemon-model-source.js";
 import {
   ensureLocalmodelsTool,
   localmodelsBaseDirectory,
   localmodelsStateDirectory,
-  type runLocalmodels,
 } from "./localmodels-tool.js";
 import {
   prepareRuntime,
@@ -64,9 +63,10 @@ export interface ByokModelListing {
 
 interface StoredModelSource {
   schema: "localmodels.model-source/v1";
-  mode: "local" | "subscription" | "byok";
+  mode: ModelSourceMode;
   runtime: NativeRuntime;
   runtime_model: string;
+  remote_kit?: boolean;
   model_label: string | null;
   gateway_url: string | null;
   environment: Record<string, string>;
@@ -378,7 +378,7 @@ function parseToolJson(stdout: string): Record<string, unknown> | undefined {
 
 /** Sends one request to the endpoint's address from this computer. */
 export async function checkByokEndpoint(
-  _home: string,
+  home: string,
   config: ByokConfiguration,
   signal: AbortSignal,
   dependencies: {
@@ -392,7 +392,13 @@ export async function checkByokEndpoint(
   signal.throwIfAborted();
   const input = byokStdin(validated);
   const result = await (dependencies.runDaemon ?? runDaemonModelSource)(
-    ["check", "--config-stdin", "--json"],
+    [
+      "check",
+      "--config-stdin",
+      "--json",
+      "--state-dir",
+      localmodelsStateDirectory(home),
+    ],
     {
       signal,
       timeoutMs: 45_000,
@@ -437,7 +443,7 @@ export async function checkByokEndpoint(
 
 /** Lists the models the endpoint serves at baseUrl + path + /models. */
 export async function listByokModels(
-  _home: string,
+  home: string,
   endpoint: ByokEndpoint,
   signal: AbortSignal,
   dependencies: {
@@ -451,7 +457,13 @@ export async function listByokModels(
   signal.throwIfAborted();
   const input = byokStdin(validated);
   const result = await (dependencies.runDaemon ?? runDaemonModelSource)(
-    ["models", "--config-stdin", "--json"],
+    [
+      "models",
+      "--config-stdin",
+      "--json",
+      "--state-dir",
+      localmodelsStateDirectory(home),
+    ],
     {
       signal,
       timeoutMs: 30_000,
@@ -506,7 +518,7 @@ const SOURCE_APPLY_IDLE_TIMEOUT_MS = 240_000;
 // runtime_paths filtering and persistence) with zero TypeScript post-write.
 async function applySource(
   home: string,
-  mode: "local" | "subscription" | "byok",
+  mode: ModelSourceMode,
   runtime: NativeRuntime,
   options: {
     signal: AbortSignal;
@@ -515,19 +527,16 @@ async function applySource(
     idleTimeoutMs?: number;
     input?: string;
     onEvent?: (event: InstallerEvent) => void;
-    descriptor?: RuntimeDescriptor;
     env?: NodeJS.ProcessEnv;
   },
   dependencies: {
     runDaemon?: typeof runDaemonModelSource;
     daemonExecutable?: string;
     platform?: NodeJS.Platform;
-    resolveBundledPi?: typeof resolveBundledPi;
   } = {},
 ) {
   const effectiveRuntime: NativeRuntime = mode === "byok" ? "pi" : runtime;
   const stateDir = localmodelsStateDirectory(home);
-  const platform = dependencies.platform ?? process.platform;
   const daemonOptions: DaemonModelSourceOptions = {
     signal: options.signal,
     ...(options.timeoutMs === undefined
@@ -553,23 +562,6 @@ async function applySource(
     ...(options.input === undefined ? [] : ["--config-stdin"]),
     "--json",
   ];
-  const runtimePathArgs: string[] = [];
-  if (
-    options.descriptor?.installed &&
-    options.descriptor.executable &&
-    options.descriptor.argvPrefix.length === 0
-  ) {
-    runtimePathArgs.push(
-      `--${options.descriptor.runtime}-path`,
-      options.descriptor.executable,
-    );
-  }
-  const bundledPiExe = (
-    await (dependencies.resolveBundledPi ?? resolveBundledPi)({ platform })
-  )?.executable;
-  if (bundledPiExe) {
-    runtimePathArgs.push("--bundled-pi-path", bundledPiExe);
-  }
   if (mode === "local") {
     const tool = await ensureLocalmodelsTool(home, {
       signal: options.signal,
@@ -590,19 +582,7 @@ async function applySource(
   const runDaemon = dependencies.runDaemon ?? runDaemonModelSource;
   let daemonResult: Awaited<ReturnType<typeof runDaemonModelSource>>;
   try {
-    daemonResult = await runDaemon(
-      [...baseDaemonArgs, ...runtimePathArgs],
-      daemonOptions,
-    );
-    if (
-      runtimePathArgs.length > 0 &&
-      daemonResult?.code === 2 &&
-      lastJsonObject(daemonResult.stdout)?.code === "MODEL_SOURCE_INVALID"
-    ) {
-      // Older daemon binaries reject unknown runtime-path flags with exit 2 and
-      // MODEL_SOURCE_INVALID; retry once without them.
-      daemonResult = await runDaemon(baseDaemonArgs, daemonOptions);
-    }
+    daemonResult = await runDaemon(baseDaemonArgs, daemonOptions);
   } catch (error) {
     if (!options.signal.aborted) {
       const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
@@ -674,28 +654,19 @@ export async function prepareByokNativeRuntime(
     onEvent: (event: InstallerEvent) => void;
     env?: NodeJS.ProcessEnv;
     resolveEnv?: () => Promise<NodeJS.ProcessEnv>;
+    source?: "local" | "byok";
     reuseInstalled?: boolean;
     reuseInstalledIfCompatible?: boolean;
     onDescriptor?: (descriptor: RuntimeDescriptor) => void;
   },
   dependencies: {
-    localmodels?: typeof runLocalmodels;
     prepareNative?: typeof prepareRuntime;
-    run?: RuntimeDependencies["run"];
     probeRuntimes?: RuntimeDependencies["probeRuntimes"];
-    resolveBundledPi?: RuntimeDependencies["resolveBundledPi"];
   } = {},
 ): Promise<InstallOutcome | undefined> {
   const runtimeDependencies: RuntimeDependencies = {
-    ...(dependencies.localmodels
-      ? { localmodels: dependencies.localmodels }
-      : {}),
-    ...(dependencies.run ? { run: dependencies.run } : {}),
     ...(dependencies.probeRuntimes
       ? { probeRuntimes: dependencies.probeRuntimes }
-      : {}),
-    ...(dependencies.resolveBundledPi
-      ? { resolveBundledPi: dependencies.resolveBundledPi }
       : {}),
   };
   const outcome = await (dependencies.prepareNative ?? prepareRuntime)(
@@ -706,8 +677,7 @@ export async function prepareByokNativeRuntime(
       onEvent: options.onEvent,
       env: options.env,
       ...(options.resolveEnv ? { resolveEnv: options.resolveEnv } : {}),
-      skipHarnessWhenBundledPiMatches: runtime === "pi",
-      managedHarness: true,
+      source: options.source ?? "byok",
       ...(options.reuseInstalled ? { reuseInstalled: true } : {}),
       ...(options.reuseInstalledIfCompatible
         ? { reuseInstalledIfCompatible: true }
@@ -735,31 +705,21 @@ export async function prepareByokRuntime(
     onDescriptor?: (descriptor: RuntimeDescriptor) => void;
   },
   dependencies: {
-    localmodels?: typeof runLocalmodels;
     runDaemon?: typeof runDaemonModelSource;
     daemonExecutable?: string;
     platform?: NodeJS.Platform;
     prepareNative?: typeof prepareRuntime;
-    run?: RuntimeDependencies["run"];
     probeRuntimes?: RuntimeDependencies["probeRuntimes"];
-    resolveBundledPi?: RuntimeDependencies["resolveBundledPi"];
   } = {},
 ): Promise<InstallOutcome> {
   const validated = validateByokConfiguration(config);
   // BYOK always runs on Linger's bundled Pi runtime; legacy caller selections
   // are normalized transparently.
   const runtime: NativeRuntime = "pi";
-  let preparedDescriptor: RuntimeDescriptor | undefined;
   const nativeStartedAt = Date.now();
   const nativeFailure = await prepareByokNativeRuntime(
     runtime,
-    {
-      ...options,
-      onDescriptor: (descriptor) => {
-        preparedDescriptor = descriptor;
-        options.onDescriptor?.(descriptor);
-      },
-    },
+    options,
     dependencies,
   );
   const nativeSeconds = ((Date.now() - nativeStartedAt) / 1000).toFixed(1);
@@ -801,13 +761,11 @@ export async function prepareByokRuntime(
         input: byokStdin(validated),
         onEvent: options.onEvent,
         env: options.env,
-        ...(preparedDescriptor ? { descriptor: preparedDescriptor } : {}),
       },
       {
         runDaemon: dependencies.runDaemon,
         daemonExecutable: dependencies.daemonExecutable,
         platform: dependencies.platform,
-        resolveBundledPi: dependencies.resolveBundledPi,
       },
     );
   } finally {
@@ -859,7 +817,6 @@ export async function applyNativeSource(
     runDaemon?: typeof runDaemonModelSource;
     daemonExecutable?: string;
     platform?: NodeJS.Platform;
-    resolveBundledPi?: typeof resolveBundledPi;
   } = {},
 ): Promise<InstallOutcome | undefined> {
   const result = await applySource(
@@ -885,9 +842,18 @@ export async function applyNativeSource(
       );
 }
 
+// Only the deployment host needs a local Kit. Older local sources have no marker.
+export function requiresLocalKit(source: {
+  mode: ModelSourceMode;
+  remoteKit?: boolean;
+}): boolean {
+  return source.mode === "local" && !source.remoteKit;
+}
+
 export async function readByokEnvironment(home: string): Promise<
   | {
-      mode: "local" | "subscription" | "byok";
+      mode: ModelSourceMode;
+      remoteKit?: boolean;
       runtime: NativeRuntime;
       runtimeModel: string;
       environment: Record<string, string>;
@@ -923,6 +889,9 @@ export async function readByokEnvironment(home: string): Promise<
         : parsed.runtime;
     return {
       mode: parsed.mode,
+      ...(parsed.mode === "local" && parsed.remote_kit === true
+        ? { remoteKit: true }
+        : {}),
       runtime,
       runtimeModel:
         typeof parsed.runtime_model === "string" ? parsed.runtime_model : "",
@@ -1015,7 +984,6 @@ export async function mountSavedByokSource(
     runDaemon?: typeof runDaemonModelSource;
     daemonExecutable?: string;
     platform?: NodeJS.Platform;
-    resolveBundledPi?: typeof resolveBundledPi;
   } = {},
 ): Promise<ByokGatewayFailure | undefined> {
   options.signal.throwIfAborted();
@@ -1043,7 +1011,6 @@ export async function mountSavedByokSource(
         runDaemon: dependencies.runDaemon,
         daemonExecutable: dependencies.daemonExecutable,
         platform: dependencies.platform,
-        resolveBundledPi: dependencies.resolveBundledPi,
       },
     );
     if (result.code !== 0)

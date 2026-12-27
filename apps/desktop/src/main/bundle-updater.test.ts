@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { packDeterministicTarZst } from "../../scripts/build-app-bundles.mjs";
 import { BundleStoreModule } from "./bundle-store.js";
-import { BundleUpdaterModule } from "./bundle-updater.js";
+import {
+  BundleUpdaterModule,
+  type BundleUpdaterState,
+} from "./bundle-updater.js";
 import { ConfigStore } from "./config.js";
 import { EventBus, ModuleHost } from "./modules.js";
 import type { AppManifestV3 } from "./update-manifest.js";
@@ -358,6 +361,8 @@ describe("BundleUpdaterModule", () => {
 
     let failFetch = true;
     let manifestChecks = 0;
+    const warnings: Array<{ event: string; fields?: Record<string, unknown> }> =
+      [];
     const updater = new BundleUpdaterModule({
       shellVersion: "0.2.0",
       target: "darwin-arm64",
@@ -386,18 +391,30 @@ describe("BundleUpdaterModule", () => {
         store,
         updater,
       ],
-      { config, log: noopLog, bus: new EventBus() },
+      {
+        config,
+        log: {
+          info: () => {},
+          warn: (event, fields) => warnings.push({ event, fields }),
+          error: () => {},
+        },
+        bus: new EventBus(),
+      },
     );
     await host.start();
     try {
-      // Initial scheduled check fails and enters 60s retry backoff.
+      // Initial scheduled background check fails silently (stays idle, never
+      // surfaces failed UI) while logging and entering 60s retry backoff.
       await vi.waitFor(
         () => {
           expect(manifestChecks).toBeGreaterThanOrEqual(1);
-          expect(updater.state().kind).toBe("failed");
+          expect(
+            warnings.some((w) => w.event === "bundle_updater.check_failed"),
+          ).toBe(true);
         },
         { timeout: 1_000 },
       );
+      expect(updater.state()).toEqual({ kind: "idle" });
       expect(updater.lastCheckSucceeded()).toBe(false);
 
       // Manual check succeeds -> must cancel 60s backoff and reschedule at 80ms.
@@ -1063,6 +1080,888 @@ describe("BundleUpdaterModule", () => {
           "checking",
           "shell-required",
         ]);
+      } finally {
+        await host.stop("quit");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps background network errors silent (preserving prior state), promotes coalesced manual checks, and classifies manual failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const home = await makeTempDir("linger-bg-silent-");
+      const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+      const publicPem = publicKey
+        .export({ type: "spki", format: "pem" })
+        .toString();
+      const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+      const config = new ConfigStore(path.join(home, "config.json"), {
+        updateFeedUrl: "https://cdn.example.com/linger",
+        updateChannel: "stable",
+        installId: "silent-bg-install",
+      });
+      const dummyRef = {
+        artifactId: "x-111111111111",
+        format: "tar.zst" as const,
+        url: "https://cdn.example.com/x.tar.zst",
+        sha256: "a".repeat(64),
+        size: 10,
+      };
+      const signed = makeSignedPayload(
+        {
+          schema: 3,
+          channel: "stable",
+          releaseId: "r-0.2.0",
+          appVersion: "0.2.0",
+          publishedAt: "2026-12-04T00:00:00Z",
+          rollout: { percent: 100 },
+          compat: {
+            minShellVersion: "0.2.0",
+            minNativeDepsHash: `sha256:${"a".repeat(64)}`,
+            runnerGatewayProtocol: 1,
+            dbSchemaEpoch: 892,
+            rollbackSafe: true,
+          },
+          bundles: {
+            web: {
+              arch: "noarch",
+              originAppVersion: "0.2.0",
+              inputHash: "1".repeat(64),
+              artifact: dummyRef,
+            },
+            backend: {
+              arch: "per-target",
+              originAppVersion: "0.2.0",
+              inputHash: "2".repeat(64),
+              targets: { "darwin-arm64": dummyRef },
+            },
+            "node-native-deps": {
+              arch: "per-target",
+              originAppVersion: "0.2.0",
+              inputHash: "3".repeat(64),
+              targets: { "darwin-arm64": dummyRef },
+            },
+          },
+        },
+        privateKey,
+      );
+
+      let mode: "ok" | "offline" | "deferred-offline" = "ok";
+      let releaseDeferred: (() => void) | undefined;
+      const transitions: BundleUpdaterState["kind"][] = [];
+      const warnings: Array<{
+        event: string;
+        fields?: Record<string, unknown>;
+      }> = [];
+      const bus = new EventBus();
+      bus.on("bundle.update_changed", () =>
+        transitions.push(updater.state().kind),
+      );
+
+      const updater = new BundleUpdaterModule({
+        shellVersion: "0.1.0",
+        target: "darwin-arm64",
+        enabled: true,
+        checkDelayMs: 20,
+        retryDelayMs: 50,
+        checkIntervalMs: 1_000,
+        publicKey: publicPem,
+        fetch: async (url) => {
+          if (mode === "offline") {
+            throw new Error("net::ERR_INTERNET_DISCONNECTED");
+          }
+          if (mode === "deferred-offline") {
+            await new Promise<void>((resolve) => {
+              releaseDeferred = resolve;
+            });
+            throw new Error("net::ERR_INTERNET_DISCONNECTED");
+          }
+          if (url.toString().endsWith(".sig")) {
+            return new Response(signed.sig, { status: 200 });
+          }
+          return new Response(new Uint8Array(signed.bytes), { status: 200 });
+        },
+      });
+      const host = new ModuleHost(
+        [
+          {
+            name: "Config",
+            dependsOn: [],
+            start: async () => {},
+            stop: async () => {},
+          },
+          store,
+          updater,
+        ],
+        {
+          config,
+          log: {
+            info: () => {},
+            warn: (event, fields) => warnings.push({ event, fields }),
+            error: () => {},
+          },
+          bus,
+        },
+      );
+      await host.start();
+      try {
+        // 1. Initial check discovers shell-required.
+        await vi.advanceTimersByTimeAsync(20);
+        expect(updater.state()).toEqual({
+          kind: "shell-required",
+          version: "0.2.0",
+          minShellVersion: "0.2.0",
+        });
+
+        // 2. Subsequent background poll goes offline -> stays shell-required
+        // (never overwrites prior state or emits failed) and logs warning.
+        mode = "offline";
+        transitions.length = 0;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(updater.state()).toEqual({
+          kind: "shell-required",
+          version: "0.2.0",
+          minShellVersion: "0.2.0",
+        });
+        expect(transitions).toEqual([]);
+        expect(warnings.at(-1)?.event).toBe("bundle_updater.check_failed");
+
+        // 3. Backoff retry fires after retryDelayMs (50ms), still silent.
+        mode = "deferred-offline";
+        await vi.advanceTimersByTimeAsync(50);
+        // 4. User manually clicks Check for Updates while background fetch is in flight ->
+        // coalesced check promotes to manual and surfaces structured check/network failure.
+        const manualPromise = updater.check();
+        releaseDeferred!();
+        await manualPromise;
+        expect(transitions).toEqual(["failed"]);
+        expect(updater.state()).toEqual({
+          kind: "failed",
+          error: "net::ERR_INTERNET_DISCONNECTED",
+          phase: "check",
+          errorCode: "network",
+        });
+      } finally {
+        await host.stop("quit");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not resurrect a committed or rolled-back staged release when an in-flight background poll fails", async () => {
+    vi.useFakeTimers();
+    try {
+      for (const lifecycleEvent of [
+        "release.committed",
+        "release.rolled_back",
+      ] as const) {
+        const home = await makeTempDir(`linger-bg-${lifecycleEvent}-`);
+        const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+        const publicPem = publicKey
+          .export({ type: "spki", format: "pem" })
+          .toString();
+        const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+        const config = new ConfigStore(path.join(home, "config.json"), {
+          updateFeedUrl: "https://cdn.example.com/linger",
+          updateChannel: "stable",
+          installId: `lifecycle-${lifecycleEvent}`,
+        });
+
+        const work = await makeTempDir("linger-bg-pack-");
+        const webDir = await makeTempDir("linger-bg-web-");
+        const baseDir = await makeTempDir("linger-bg-base-");
+        await writeFile(path.join(webDir, "index.html"), "v0.2.0", "utf8");
+        await writeFile(path.join(baseDir, "index.js"), "v0.2.0", "utf8");
+        const webPack = await packDeterministicTarZst(webDir, work, "web");
+        const basePack = await packDeterministicTarZst(
+          baseDir,
+          work,
+          "backend",
+        );
+        const webBytes = await readFile(webPack.filePath);
+        const baseBytes = await readFile(basePack.filePath);
+        const nodeDepsHash = `sha256:${"a".repeat(64)}`;
+
+        const signed = makeSignedPayload(
+          {
+            schema: 3,
+            channel: "stable",
+            releaseId: "r-0.2.0",
+            appVersion: "0.2.0",
+            publishedAt: "2026-12-04T00:00:00Z",
+            rollout: { percent: 100 },
+            compat: {
+              minShellVersion: "0.1.0",
+              minNativeDepsHash: nodeDepsHash,
+              runnerGatewayProtocol: 1,
+              dbSchemaEpoch: 892,
+              rollbackSafe: true,
+            },
+            bundles: {
+              web: {
+                arch: "noarch",
+                originAppVersion: "0.2.0",
+                inputHash: "1".repeat(64),
+                artifact: {
+                  artifactId: webPack.artifactId,
+                  format: "tar.zst",
+                  url: "https://cdn.example.com/linger/web.tar.zst",
+                  sha256: webPack.sha256,
+                  size: webPack.size,
+                },
+              },
+              backend: {
+                arch: "per-target",
+                originAppVersion: "0.2.0",
+                inputHash: "2".repeat(64),
+                nativeDepsHash: nodeDepsHash,
+                targets: {
+                  "darwin-arm64": {
+                    artifactId: basePack.artifactId,
+                    format: "tar.zst",
+                    url: "https://cdn.example.com/linger/backend.tar.zst",
+                    sha256: basePack.sha256,
+                    size: basePack.size,
+                  },
+                },
+              },
+              "node-native-deps": {
+                arch: "per-target",
+                originAppVersion: "0.2.0",
+                inputHash: "3".repeat(64),
+                targets: {
+                  "darwin-arm64": {
+                    artifactId: `node-native-deps-${basePack.sha256.slice(0, 12)}`,
+                    format: "tar.zst",
+                    url: "https://cdn.example.com/linger/deps.tar.zst",
+                    sha256: basePack.sha256,
+                    size: basePack.size,
+                  },
+                },
+              },
+            },
+          },
+          privateKey,
+        );
+
+        let failManifestDeferred = false;
+        let releaseManifestFailure: (() => void) | undefined;
+        const warnings: Array<{
+          event: string;
+          fields?: Record<string, unknown>;
+        }> = [];
+        const bus = new EventBus();
+        const updater = new BundleUpdaterModule({
+          shellVersion: "0.1.0",
+          target: "darwin-arm64",
+          enabled: true,
+          checkDelayMs: 20,
+          checkIntervalMs: 1_000,
+          retryDelayMs: 50,
+          publicKey: publicPem,
+          fetch: async (input) => {
+            const url = input.toString();
+            if (failManifestDeferred && url.endsWith("app-manifest.json")) {
+              await new Promise<void>((resolve) => {
+                releaseManifestFailure = resolve;
+              });
+              throw new Error("net::ERR_INTERNET_DISCONNECTED");
+            }
+            if (url.endsWith("app-manifest.json.sig")) {
+              return new Response(signed.sig, { status: 200 });
+            }
+            if (url.endsWith("app-manifest.json")) {
+              return new Response(new Uint8Array(signed.bytes), {
+                status: 200,
+              });
+            }
+            if (url.endsWith("web.tar.zst")) {
+              return new Response(new Uint8Array(webBytes), { status: 200 });
+            }
+            return new Response(new Uint8Array(baseBytes), { status: 200 });
+          },
+        });
+        const host = new ModuleHost(
+          [
+            {
+              name: "Config",
+              dependsOn: [],
+              start: async () => {},
+              stop: async () => {},
+            },
+            store,
+            updater,
+          ],
+          {
+            config,
+            log: {
+              info: () => {},
+              warn: (event, fields) => warnings.push({ event, fields }),
+              error: () => {},
+            },
+            bus,
+          },
+        );
+        await host.start();
+        try {
+          await updater.check();
+          expect(updater.state().kind).toBe("staged");
+
+          // Start a scheduled background poll that hangs on the manifest fetch.
+          failManifestDeferred = true;
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(releaseManifestFailure).toBeDefined();
+
+          // While that poll is in flight, the staged release commits or rolls back.
+          if (lifecycleEvent === "release.committed") {
+            bus.emit("release.committed", "0.2.0");
+          } else {
+            bus.emit("release.rolled_back", "0.2.0", "0.1.0", "health_failed");
+          }
+          expect(updater.state()).toEqual({ kind: "idle" });
+
+          // Now the background fetch fails -> wait for the failure handler to
+          // settle (logged via bundle_updater.check_failed) before asserting
+          // that state stays idle and never resurrects staged.
+          releaseManifestFailure!();
+          await vi.waitFor(() => {
+            expect(
+              warnings.some((w) => w.event === "bundle_updater.check_failed"),
+            ).toBe(true);
+          });
+          expect(updater.state()).toEqual({ kind: "idle" });
+        } finally {
+          await host.stop("quit");
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("classifies HTTP 503 responses as server errors even when the feed URL path contains network keywords", async () => {
+    const home = await makeTempDir("linger-server-error-url-");
+    const { publicKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString();
+    const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const config = new ConfigStore(path.join(home, "config.json"), {
+      updateFeedUrl: "https://cdn.example.com/network/timeout/linger",
+      updateChannel: "stable",
+      installId: "server-error-url-install",
+    });
+    const bus = new EventBus();
+    const updater = new BundleUpdaterModule({
+      shellVersion: "0.1.0",
+      target: "darwin-arm64",
+      enabled: true,
+      checkDelayMs: 60_000,
+      publicKey: publicPem,
+      fetch: async () => new Response("Service Unavailable", { status: 503 }),
+    });
+    const host = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        store,
+        updater,
+      ],
+      { config, log: noopLog, bus },
+    );
+    await host.start();
+    try {
+      await updater.check();
+      expect(updater.state()).toEqual({
+        kind: "failed",
+        error: expect.stringContaining("503"),
+        phase: "check",
+        errorCode: "server",
+      });
+    } finally {
+      await host.stop("quit");
+    }
+  });
+
+  it("classifies malformed feed URL TypeErrors as unknown while classifying fetch-boundary TypeErrors as network", async () => {
+    const home = await makeTempDir("linger-malformed-feed-");
+    const { publicKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString();
+
+    // 1. Malformed LINGER_UPDATE_FEED_URL throws TypeError in new URL(...)
+    // BEFORE any fetch -> must classify as unknown without ever calling fetch.
+    const previousFeedEnv = process.env.LINGER_UPDATE_FEED_URL;
+    process.env.LINGER_UPDATE_FEED_URL = "://not a valid url";
+    const badFetchSpy = vi.fn(async () => {
+      throw new Error("should not reach fetch");
+    });
+    const badStore = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const badConfig = new ConfigStore(path.join(home, "bad-config.json"), {
+      updateChannel: "stable",
+      installId: "bad-url-install",
+    });
+    const badUpdater = new BundleUpdaterModule({
+      shellVersion: "0.1.0",
+      target: "darwin-arm64",
+      enabled: true,
+      checkDelayMs: 60_000,
+      publicKey: publicPem,
+      fetch: badFetchSpy,
+    });
+    const badHost = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        badStore,
+        badUpdater,
+      ],
+      { config: badConfig, log: noopLog, bus: new EventBus() },
+    );
+    await badHost.start();
+    try {
+      await badUpdater.check();
+      expect(badFetchSpy).not.toHaveBeenCalled();
+      expect(badUpdater.state()).toMatchObject({
+        kind: "failed",
+        phase: "check",
+        errorCode: "unknown",
+      });
+    } finally {
+      if (previousFeedEnv === undefined) {
+        delete process.env.LINGER_UPDATE_FEED_URL;
+      } else {
+        process.env.LINGER_UPDATE_FEED_URL = previousFeedEnv;
+      }
+      await badHost.stop("quit");
+    }
+
+    // 2. Transport TypeError thrown by fetch() itself -> network.
+    const netConfig = new ConfigStore(path.join(home, "net-config.json"), {
+      updateFeedUrl: "https://cdn.example.com/linger",
+      updateChannel: "stable",
+      installId: "net-typeerror-install",
+    });
+    const netUpdater = new BundleUpdaterModule({
+      shellVersion: "0.1.0",
+      target: "darwin-arm64",
+      enabled: true,
+      checkDelayMs: 60_000,
+      publicKey: publicPem,
+      fetch: async () => {
+        throw new TypeError("fetch failed");
+      },
+    });
+    const netHost = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        badStore,
+        netUpdater,
+      ],
+      { config: netConfig, log: noopLog, bus: new EventBus() },
+    );
+    await netHost.start();
+    try {
+      await netUpdater.check();
+      expect(netUpdater.state()).toMatchObject({
+        kind: "failed",
+        phase: "check",
+        errorCode: "network",
+      });
+    } finally {
+      await netHost.stop("quit");
+    }
+  });
+
+  it("clears stale local bundle state immediately on server.changed when switching from local to remote mode", async () => {
+    const home = await makeTempDir("linger-updater-remote-switch-");
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString();
+    const config = new ConfigStore(path.join(home, "config.json"), {
+      updateFeedUrl: "https://updates.example.com",
+    });
+    const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const dummyRef = {
+      artifactId: "sha256-test",
+      format: "tar.zst" as const,
+      url: "https://updates.example.com/a.tar.zst",
+      sha256: "a".repeat(64),
+      size: 10,
+    };
+    const manifest: AppManifestV3 = {
+      schema: 3,
+      releaseId: "r-0.2.0",
+      appVersion: "0.2.0",
+      channel: "stable",
+      publishedAt: "2026-12-04T00:00:00Z",
+      rollout: { percent: 100 },
+      compat: {
+        minShellVersion: "0.2.0",
+        minNativeDepsHash: `sha256:${"a".repeat(64)}`,
+        runnerGatewayProtocol: 1,
+        dbSchemaEpoch: 892,
+        rollbackSafe: true,
+      },
+      bundles: {
+        web: {
+          arch: "noarch",
+          originAppVersion: "0.2.0",
+          inputHash: "1".repeat(64),
+          artifact: dummyRef,
+        },
+        backend: {
+          arch: "per-target",
+          originAppVersion: "0.2.0",
+          inputHash: "2".repeat(64),
+          targets: { "darwin-arm64": dummyRef },
+        },
+        "node-native-deps": {
+          arch: "per-target",
+          originAppVersion: "0.2.0",
+          inputHash: "3".repeat(64),
+          targets: { "darwin-arm64": dummyRef },
+        },
+      },
+    };
+    const signed = makeSignedPayload(manifest, privateKey);
+    const bus = new EventBus();
+    const transitions: string[] = [];
+    bus.on("bundle.update_changed", (kind) => transitions.push(kind));
+
+    let localMode = true;
+    const updater = new BundleUpdaterModule({
+      shellVersion: "0.1.16",
+      target: "darwin-arm64",
+      isLocalMode: async () => localMode,
+      checkDelayMs: 60_000,
+      checkIntervalMs: 60_000,
+      publicKey: publicPem,
+      fetch: async (url) => {
+        if (url.toString().endsWith(".sig")) {
+          return new Response(signed.sig, { status: 200 });
+        }
+        return new Response(new Uint8Array(signed.bytes), { status: 200 });
+      },
+    });
+    const host = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        store,
+        updater,
+      ],
+      { config, log: noopLog, bus },
+    );
+    await host.start();
+    try {
+      await updater.check();
+      expect(updater.state()).toEqual({
+        kind: "shell-required",
+        version: "0.2.0",
+        minShellVersion: "0.2.0",
+      });
+      expect(updater.lastCheckSucceeded()).toBe(true);
+
+      // Switching local -> remote resets state to idle and clears lastCheckSucceeded immediately.
+      localMode = false;
+      bus.emit("server.changed", "https://team.example.com");
+      await vi.waitFor(() => {
+        expect(updater.state()).toEqual({ kind: "idle" });
+      });
+      expect(updater.lastCheckSucceeded()).toBe(false);
+      expect(transitions.at(-1)).toBe("idle");
+    } finally {
+      await host.stop("quit");
+    }
+  });
+
+  it("synchronously aborts in-flight checks on server.changed before isLocalMode resolves and never downloads, writes, or emits bundle.staged", async () => {
+    const home = await makeTempDir("linger-updater-inflight-remote-switch-");
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString();
+    const config = new ConfigStore(path.join(home, "config.json"), {
+      updateFeedUrl: "https://updates.example.com",
+    });
+    const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const payloadDir = await makeTempDir("linger-updater-inflight-payload-");
+    const outDir = await makeTempDir("linger-updater-inflight-out-");
+    await writeFile(path.join(payloadDir, "index.html"), "<h1>v0.2.9</h1>");
+    const webPack = await packDeterministicTarZst(payloadDir, outDir, "web");
+    const webArchive = await readFile(webPack.filePath);
+    const webSha = webPack.sha256;
+    const dummyRef = {
+      artifactId: `web-${webSha.slice(0, 12)}`,
+      format: "tar.zst" as const,
+      url: "https://updates.example.com/web.tar.zst",
+      sha256: webSha,
+      size: webPack.size,
+    };
+    const manifest: AppManifestV3 = {
+      schema: 3,
+      releaseId: "r-0.2.9",
+      appVersion: "0.2.9",
+      channel: "stable",
+      publishedAt: "2026-12-25T00:00:00Z",
+      rollout: { percent: 100 },
+      compat: {
+        minShellVersion: "0.2.8",
+        minNativeDepsHash: `sha256:${"a".repeat(64)}`,
+        runnerGatewayProtocol: 1,
+        dbSchemaEpoch: 892,
+        rollbackSafe: true,
+      },
+      bundles: {
+        web: {
+          arch: "noarch",
+          originAppVersion: "0.2.9",
+          inputHash: "1".repeat(64),
+          artifact: dummyRef,
+        },
+        backend: {
+          arch: "per-target",
+          originAppVersion: "0.2.9",
+          inputHash: "2".repeat(64),
+          targets: {
+            "darwin-arm64": {
+              ...dummyRef,
+              artifactId: `backend-${webSha.slice(0, 12)}`,
+              url: "https://updates.example.com/backend.tar.zst",
+            },
+          },
+        },
+        "node-native-deps": {
+          arch: "per-target",
+          originAppVersion: "0.2.9",
+          inputHash: "3".repeat(64),
+          targets: {
+            "darwin-arm64": {
+              ...dummyRef,
+              artifactId: `nd-${webSha.slice(0, 12)}`,
+              url: "https://updates.example.com/nd.tar.zst",
+            },
+          },
+        },
+      },
+    };
+    const signed = makeSignedPayload(manifest, privateKey);
+    const bus = new EventBus();
+    const stagedEvents: string[] = [];
+    bus.on("bundle.staged", (version) => stagedEvents.push(version));
+
+    let manifestSignal: AbortSignal | undefined;
+    let releaseManifestFetch!: () => void;
+    const manifestFetchStarted = new Promise<void>((resolve) => {
+      releaseManifestFetch = resolve;
+    });
+    let resolveManifestResponse!: (res: Response) => void;
+    const manifestResponsePromise = new Promise<Response>((resolve) => {
+      resolveManifestResponse = resolve;
+    });
+    let artifactFetches = 0;
+
+    let isLocalModeCall = 0;
+    let resolveSwitchLocalMode!: (local: boolean) => void;
+    const switchLocalModePromise = new Promise<boolean>((resolve) => {
+      resolveSwitchLocalMode = resolve;
+    });
+
+    const updater = new BundleUpdaterModule({
+      shellVersion: "0.2.8",
+      target: "darwin-arm64",
+      isLocalMode: () => {
+        isLocalModeCall += 1;
+        // Call 1 (initial check): local mode active.
+        // Call 2 (server.changed handler): intentionally delayed remote switch.
+        if (isLocalModeCall === 1) return true;
+        return switchLocalModePromise;
+      },
+      checkDelayMs: 60_000,
+      checkIntervalMs: 60_000,
+      publicKey: publicPem,
+      fetch: async (url, init) => {
+        const href = url.toString();
+        if (href.endsWith(".sig")) {
+          return new Response(signed.sig, { status: 200 });
+        }
+        if (href.endsWith("app-manifest.json")) {
+          manifestSignal = init?.signal ?? undefined;
+          releaseManifestFetch();
+          return manifestResponsePromise;
+        }
+        artifactFetches += 1;
+        return new Response(new Uint8Array(webArchive), { status: 200 });
+      },
+    });
+    const host = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        store,
+        updater,
+      ],
+      { config, log: noopLog, bus },
+    );
+    await host.start();
+    try {
+      const inFlight = updater.check();
+      await manifestFetchStarted;
+      expect(updater.state()).toEqual({ kind: "checking" });
+      expect(manifestSignal?.aborted).toBe(false);
+
+      // Fire server.changed while manifest fetch is in flight AND isLocalMode()
+      // has NOT resolved yet. Abort and generation bump must happen synchronously.
+      bus.emit("server.changed", "https://team.example.com");
+      expect(manifestSignal?.aborted).toBe(true);
+      expect(updater.state()).toEqual({ kind: "idle" });
+
+      // Even if the in-flight fetch still resolves a valid manifest response
+      // before isLocalMode() settles, the invalidated check must NOT download,
+      // write release descriptors, or emit bundle.staged.
+      resolveManifestResponse(
+        new Response(new Uint8Array(signed.bytes), { status: 200 }),
+      );
+      await inFlight;
+
+      resolveSwitchLocalMode(false);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(artifactFetches).toBe(0);
+      expect(await store.readRelease("0.2.9")).toBeUndefined();
+      expect(stagedEvents).toEqual([]);
+      expect(updater.state()).toEqual({ kind: "idle" });
+    } finally {
+      await host.stop("quit");
+    }
+  });
+
+  it("re-arms periodic polling when server.changed stays in local mode", async () => {
+    const home = await makeTempDir("linger-updater-local-server-changed-");
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const publicPem = publicKey
+      .export({ type: "spki", format: "pem" })
+      .toString();
+    const config = new ConfigStore(path.join(home, "config.json"), {
+      updateFeedUrl: "https://updates.example.com",
+    });
+    const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const dummyRef = {
+      artifactId: "sha256-test",
+      format: "tar.zst" as const,
+      url: "https://updates.example.com/a.tar.zst",
+      sha256: "a".repeat(64),
+      size: 10,
+    };
+    const manifest: AppManifestV3 = {
+      schema: 3,
+      releaseId: "r-0.2.0",
+      appVersion: "0.2.0",
+      channel: "stable",
+      publishedAt: "2026-12-04T00:00:00Z",
+      rollout: { percent: 100 },
+      compat: {
+        minShellVersion: "0.2.0",
+        minNativeDepsHash: `sha256:${"a".repeat(64)}`,
+        runnerGatewayProtocol: 1,
+        dbSchemaEpoch: 892,
+        rollbackSafe: true,
+      },
+      bundles: {
+        web: {
+          arch: "noarch",
+          originAppVersion: "0.2.0",
+          inputHash: "1".repeat(64),
+          artifact: dummyRef,
+        },
+        backend: {
+          arch: "per-target",
+          originAppVersion: "0.2.0",
+          inputHash: "2".repeat(64),
+          targets: { "darwin-arm64": dummyRef },
+        },
+        "node-native-deps": {
+          arch: "per-target",
+          originAppVersion: "0.2.0",
+          inputHash: "3".repeat(64),
+          targets: { "darwin-arm64": dummyRef },
+        },
+      },
+    };
+    const signed = makeSignedPayload(manifest, privateKey);
+    const bus = new EventBus();
+    let manifestFetches = 0;
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const updater = new BundleUpdaterModule({
+        shellVersion: "0.1.16",
+        target: "darwin-arm64",
+        isLocalMode: async () => true,
+        checkDelayMs: 100,
+        checkIntervalMs: 50,
+        publicKey: publicPem,
+        fetch: async (url) => {
+          if (url.toString().endsWith(".sig")) {
+            return new Response(signed.sig, { status: 200 });
+          }
+          manifestFetches += 1;
+          return new Response(new Uint8Array(signed.bytes), { status: 200 });
+        },
+      });
+      const host = new ModuleHost(
+        [
+          {
+            name: "Config",
+            dependsOn: [],
+            start: async () => {},
+            stop: async () => {},
+          },
+          store,
+          updater,
+        ],
+        { config, log: noopLog, bus },
+      );
+      await host.start();
+      try {
+        bus.emit("server.changed", "http://127.0.0.1:41932");
+        await Promise.resolve();
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(manifestFetches).toBe(1);
+        expect(updater.state()).toEqual({
+          kind: "shell-required",
+          version: "0.2.0",
+          minShellVersion: "0.2.0",
+        });
       } finally {
         await host.stop("quit");
       }

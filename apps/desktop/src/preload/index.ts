@@ -1,6 +1,7 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 
 import {
+  CAPTION_BUTTONS,
   IPC,
   framelessVoiceIslandInset,
   supportsFramelessVoiceIsland,
@@ -207,12 +208,29 @@ const api: LingerDesktopApi = {
 
 contextBridge.exposeInMainWorld("lingerDesktop", api);
 
-// On macOS the page runs under the traffic lights with no title bar; pages
-// style html[data-desktop-chrome="inset"] to leave room and a drag region.
-if (process.platform === "darwin") {
-  // The root element may not exist yet when the preload runs.
-  const mark = (): void =>
-    document.documentElement?.setAttribute("data-desktop-chrome", "inset");
+// On macOS and Windows the page runs under the native window buttons with no
+// title bar; pages style html[data-desktop-chrome] to leave room and a drag
+// region: "inset" for the traffic lights, "overlay" for the caption buttons.
+if (process.platform !== "linux") {
+  const mark = (): void => {
+    // The root element may not exist yet when the preload runs.
+    const root = document.documentElement;
+    if (!root) return;
+    if (process.platform === "darwin") {
+      root.setAttribute("data-desktop-chrome", "inset");
+      return;
+    }
+    root.setAttribute("data-desktop-chrome", "overlay");
+    // Page zoom scales the page but not the caption buttons.
+    const zoom = webFrame.getZoomFactor();
+    for (const side of ["width", "height"] as const)
+      root.style.setProperty(
+        `--desktop-controls-${side}`,
+        `${CAPTION_BUTTONS[side] / zoom}px`,
+      );
+  };
   mark();
   document.addEventListener("DOMContentLoaded", mark, { once: true });
+  // Zooming resizes the viewport.
+  if (process.platform === "win32") window.addEventListener("resize", mark);
 }

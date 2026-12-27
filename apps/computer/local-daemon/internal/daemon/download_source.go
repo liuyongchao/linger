@@ -9,6 +9,7 @@ import (
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/linger/transport"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/localmodels"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
@@ -65,10 +66,10 @@ func (d *Daemon) handleDownloadSourceCommand(ctx context.Context, stream transpo
 	if d.downloadSourceFile == "" {
 		return sendFailed("DOWNLOAD_SOURCE_UNAVAILABLE", "Download source is not configured on this Computer.")
 	}
-	var state localmodels.DownloadSourceState
+	var state artifact.DownloadSourceState
 	switch request.Action {
 	case "status":
-		state = localmodels.ReadDownloadSourceState(d.downloadSourceEnv, d.downloadSourceFile, d.legacyDownloadSourceFile, time.Now().UTC())
+		state = artifact.ReadDownloadSourceState(d.downloadSourceEnv, d.downloadSourceFile, d.legacyDownloadSourceFile, time.Now().UTC())
 	case "set", "redetect":
 		state, err = d.mutateDownloadSource(request.Action, request.Preference)
 	default:
@@ -112,7 +113,7 @@ func (d *Daemon) handleDownloadSourceCommand(ctx context.Context, stream transpo
 	})
 }
 
-func wireDownloadSource(state localmodels.DownloadSourceState) wire.DownloadSourceState {
+func wireDownloadSource(state artifact.DownloadSourceState) wire.DownloadSourceState {
 	return wire.DownloadSourceState{
 		Preference:      state.Preference,
 		EffectiveRegion: state.EffectiveRegion,
@@ -122,7 +123,7 @@ func wireDownloadSource(state localmodels.DownloadSourceState) wire.DownloadSour
 	}
 }
 
-func (d *Daemon) mutateDownloadSource(action, preference string) (localmodels.DownloadSourceState, error) {
+func (d *Daemon) mutateDownloadSource(action, preference string) (artifact.DownloadSourceState, error) {
 	d.downloadSourceMu.Lock()
 	defer d.downloadSourceMu.Unlock()
 	if action == "set" {

@@ -102,8 +102,13 @@ yesterday Daily or previous Weekly, and a final `## Sources` section. Daily
 writes only the day's report and Weekly only the week's user dynamic; neither
 deletes files. A candidate the schema or the renderer rejects is corrected
 within the `memory` kind's three attempts; an invalid candidate never reaches
-Memory. A manual `apply` validates the saved
-model JSON against the same schema and renders it without calling the model.
+Memory. A manual `apply` validates the saved model JSON locally and renders
+it without calling the model.
+
+Some constrained decoders interpret `\S` as a whole-string match and limit
+report prose to one character. Daily and Weekly omit text patterns from the
+model schema. Before rendering, local validation rejects blank prose and
+requires at least two non-whitespace characters in the description.
 
 Models select evidence only through `source_refs`, the short refs of this
 collection, and cite inside item text as `[[source:<source_ref>]]`. The
@@ -140,7 +145,7 @@ Memory's SQL references only these two schemas and that the pool is created only
   the recorder's own AnotherMe.
 - `meeting_summary_inputs` supplies the owner's output language and excludes recordings with pending Quick Notes
   for up to 12 minutes from file readiness. Failed, absent or already settled Quick Notes allow immediate collection.
-- `finalized_meetings` and `human_can_read_document()`: a meeting is listed while both its recording and transcript Documents are active, carrying the generated `quick_notes` title once ready; `hidden_meetings` holds the meetings the Space's Human removed (hid) from Meetings.
+- `finalized_meetings` and `human_can_read_document()`: a meeting is listed while both its recording and transcript Documents are active, carrying the generated `quick_notes` title once ready; `hidden_meetings` holds the meetings the Space's Human removed (hid) from Meetings. Meetings also report `summary_status` (`ready`, `pending`, or `unavailable`) derived from the saved summary, durable trigger state in `memory_index.session_trigger_targets`, Quick Notes holdback between `subject_recordings` and `meeting_summary_inputs`, and `scheduler_state` discovery cursor so historical or exhausted recordings are not reported as still writing. `can_regenerate` is `true` only when `summary_status` is `unavailable` and the owner has an active Another Me with an eligible recording.
 - `profile_revision_dates`: when each Profile Revision was written, used as the Profile Raw's date.
 - `pocket_notes` and `personal_documents()`: Pocket Notes (without deleted dates), and the current personal
   documents in My Pages and in the mail-import Wiki sources; a native page gives the Markdown Export Artifact of its
@@ -270,6 +275,7 @@ Memory's endpoints mount on the shared Node Services listener (`127.0.0.1:4319` 
 - `POST /internal/v1/personal-knowledge/evidence`: protected by the workload token; reads at most 8 selected Chunks
   with an opaque `raw_` Evidence ID returned by a query. The service revalidates the ID against the database's
   current Raw version and content hash and accepts no file paths.
+- `POST /internal/v1/memory/meetings/{capture_session_id}/regenerate`: protected by the workload token; verifies the caller's Tenant/Human read access and active Another Me, returns idempotently when the summary is already `ready` or `pending`, removes any summary-less checkpoint, enqueues a fresh durable recording trigger (`attempts: 0`), and wakes `session_triggers` immediately so the recording summary regenerates through the normal pipeline regardless of recording age.
 - `GET /internal/v1/health/failures`, `POST /internal/v1/health/failures:retry`: protected by the workload token; a
   read-only failure summary and manual recovery, see "Failure visibility and manual recovery" below.
 - `POST /internal/v1/rebuild`, `GET /internal/v1/rebuild`: protected by the workload token; rebuild one Another Me's

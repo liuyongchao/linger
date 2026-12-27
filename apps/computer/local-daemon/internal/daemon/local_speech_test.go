@@ -57,6 +57,7 @@ func TestLocalSpeechFeatureGateAndHandlers(t *testing.T) {
 		actAnswered: true,
 		transcribeRes: localmodels.SpeechTranscribeResult{
 			Text:            "testing local speech",
+			LoopDetected:    true,
 			Language:        "en",
 			Model:           "sensevoice-small",
 			RequestedDevice: "cpu",
@@ -131,7 +132,8 @@ func TestLocalSpeechFeatureGateAndHandlers(t *testing.T) {
 	}
 
 	// Transcribe command succeeded for owner.
-	okPayload, _ := json.Marshal(wire.CapabilityLocalAsrTranscribeExecute{
+	request := wire.CapabilityLocalAsrTranscribeExecute{
+		IsFinal:         new(false),
 		Type:            wire.TypeExecute,
 		Kind:            wire.KindLocalAsrTranscribe,
 		ProtocolVersion: protocol.Version,
@@ -144,7 +146,8 @@ func TestLocalSpeechFeatureGateAndHandlers(t *testing.T) {
 		ModelID:         "sensevoice-small",
 		Language:        "en",
 		AudioWavBase64:  "UklGRg==",
-	})
+	}
+	okPayload, _ := json.Marshal(request)
 	if err := d.handleLocalAsrTranscribeCommand(context.Background(), stream, protocol.Command{
 		Type: protocol.CommandCapabilityLocalAsrTranscribe, ProtocolVersion: protocol.Version,
 		CommandID: "cmd_3", RunnerID: "comp_1", ConnectionEpoch: 1, Payload: okPayload,
@@ -153,6 +156,51 @@ func TestLocalSpeechFeatureGateAndHandlers(t *testing.T) {
 	}
 	if len(stream.events) != 4 || stream.events[3].Type != protocol.EventCapabilityLocalAsrTranscribeSucceeded {
 		t.Fatalf("expected succeeded event, got %+v", stream.events[len(stream.events)-1])
+	}
+	var response wire.CapabilityLocalAsrTranscribeSucceeded
+	if err := json.Unmarshal(stream.events[3].Payload, &response); err != nil {
+		t.Fatal(err)
+	}
+	if fake.lastTranscribe.IsFinal == nil || *fake.lastTranscribe.IsFinal || response.LoopDetected == nil || !*response.LoopDetected {
+		t.Fatal("expected preview phase and loop feedback")
+	}
+	// Even if a worker emits feedback, a strict legacy Agent must never receive it.
+	for _, phase := range []*bool{nil, new(true)} {
+		request.IsFinal = phase
+		payload, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.handleLocalAsrTranscribeCommand(context.Background(), stream, protocol.Command{
+			Type: protocol.CommandCapabilityLocalAsrTranscribe, ProtocolVersion: protocol.Version,
+			CommandID: request.CommandID, RunnerID: request.RunnerID, ConnectionEpoch: 1, Payload: payload,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var got wire.CapabilityLocalAsrTranscribeSucceeded
+		if err := json.Unmarshal(stream.events[len(stream.events)-1].Payload, &got); err != nil || got.LoopDetected != nil {
+			t.Fatalf("unexpected loop feedback for final or legacy mode: %+v, err=%v", got, err)
+		}
+	}
+}
+
+func TestRemoteAudioMetadataNegotiatedForBothSnapshots(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		stream := &captureEventStream{}
+		d := &Daemon{protocolVersion: protocol.Version, computerID: "comp_1", localSpeechStream: stream, localTtsStream: stream}
+		d.remoteAudioMetadata.Store(enabled)
+		d.PublishLocalSpeech(wire.LocalSpeechSnapshot{Remote: new(true)})
+		d.PublishLocalTts(wire.LocalTtsSnapshot{Remote: new(true)})
+		var speech wire.RunnerLocalSpeech
+		var tts wire.RunnerLocalTts
+		if len(stream.events) != 2 || json.Unmarshal(stream.events[0].Payload, &speech) != nil || json.Unmarshal(stream.events[1].Payload, &tts) != nil {
+			t.Fatal("missing audio snapshots")
+		}
+		for _, remote := range []*bool{speech.LocalSpeech.Remote, tts.LocalTts.Remote} {
+			if (remote != nil) != enabled || (remote != nil && !*remote) {
+				t.Fatalf("remote audio metadata negotiation failed: enabled=%t", enabled)
+			}
+		}
 	}
 }
 

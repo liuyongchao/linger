@@ -1,7 +1,11 @@
 import postgres from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadMemoryRooms } from "../../src/memory/collector.js";
-import { queryRoomActivity } from "../../src/memory/session-triggers.js";
+import { queryMeetingSummaryActivity } from "../../src/memory/ready-meetings.js";
+import {
+  queryRoomActivity,
+  sessionTriggerTargetKey,
+} from "../../src/memory/session-triggers.js";
 import { queryRecordingCandidates } from "../../src/memory/recording-collector.js";
 import type { AnotherMeSubject } from "../../src/memory/types.js";
 
@@ -45,7 +49,7 @@ describe.runIf(Boolean(testDatabase))(
       ) =>
         `('${id}','tenant_1','${room}','${author}','${id}','${segments(id)}','${at}','${kind}')`;
       await sql.unsafe(`
-      TRUNCATE accounts, actors CASCADE;
+      TRUNCATE accounts, actors, memory_index.scheduler_state, memory_index.session_trigger_targets CASCADE;
       INSERT INTO accounts(id,email,password_hash) VALUES ('account_1','memory-alice@example.com','x'), ('account_2','memory-bob@example.com','x');
       INSERT INTO actors(id,tenant_id,kind,display_name,account_id,handle) VALUES
         ('human_1','tenant_1','human','Alice','account_1',NULL), ('human_2','tenant_1','human','Bob','account_2',NULL),
@@ -311,6 +315,55 @@ describe.runIf(Boolean(testDatabase))(
       );
       expect(other).toHaveLength(1);
       expect(other[0]?.privateContext).toBeUndefined();
+    });
+
+    it("reads trigger attempts, quick-notes hold state, and discovery cursor for meeting summaries", async () => {
+      const target1 = sessionTriggerTargetKey({
+        tenantId: "tenant_1",
+        memorySubjectKey: "agent_1",
+        date: "2026-09-15",
+        roomId: "room_1",
+        recordingId: "capture_1",
+      });
+      const target2 = sessionTriggerTargetKey({
+        tenantId: "tenant_1",
+        memorySubjectKey: "agent_1",
+        date: "2026-09-15",
+        roomId: "room_1",
+        recordingId: "capture_2",
+      });
+      await sql.unsafe(`
+        INSERT INTO memory_index.scheduler_state(singleton, triggers_activated_at, triggers_scanned_at)
+        VALUES (true, '2026-09-14T00:00:00Z', '2026-09-15T05:00:00Z')
+        ON CONFLICT (singleton) DO UPDATE
+          SET triggers_activated_at = EXCLUDED.triggers_activated_at,
+              triggers_scanned_at = EXCLUDED.triggers_scanned_at;
+        INSERT INTO memory_index.session_trigger_targets(target_key, target, attempts, next_attempt_at, started)
+        VALUES ('${target1}', '{}'::jsonb, 5, '2026-09-15T05:00:00Z', true);
+        UPDATE capture_sessions SET quick_notes_state = 'pending', updated_at = now() WHERE id = 'capture_2';
+      `);
+      const rows = await queryMeetingSummaryActivity(
+        "agent_1",
+        [
+          { captureId: "capture_1", targetKey: target1 },
+          { captureId: "capture_2", targetKey: target2 },
+        ],
+        sql,
+      );
+      const byId = new Map(rows.map((item) => [item.capture_id, item]));
+      expect(byId.get("capture_1")).toMatchObject({
+        trigger_attempts: 5,
+        eligible_recording: true,
+        ready_for_trigger: true,
+      });
+      expect(byId.get("capture_2")).toMatchObject({
+        trigger_attempts: null,
+        eligible_recording: true,
+        ready_for_trigger: false,
+      });
+      expect(byId.get("capture_1")?.triggers_activated_at?.toISOString()).toBe(
+        "2026-09-14T00:00:00.000Z",
+      );
     });
   },
 );

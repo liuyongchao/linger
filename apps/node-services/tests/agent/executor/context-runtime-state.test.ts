@@ -1319,6 +1319,267 @@ describe("TeamHub Context Runtime state", () => {
     await state.close();
   });
 
+  it("retains the Pi prompt identity while replaying only the latest live profile", async () => {
+    const original = { name: "Original", instructions: "Initial role." };
+    const current = { name: "Planner", instructions: "Plan the release." };
+    const newest = { name: "Writer", instructions: "Write the notes." };
+    const native = { provider: "pi", sessionId: "pi-1" };
+    const resources = {
+      version: 1 as const,
+      effectiveSha256: "a".repeat(64),
+      skills: [],
+    };
+    let session: RuntimeSession | undefined;
+    let edit = false;
+    const client = createTeamHubRuntimeStateClientFake({
+      getWorkState: async () => ({
+        has_pending_work: false,
+        has_queued_runs: false,
+      }),
+      getSession: async () =>
+        session ? { available: true, session } : { available: false },
+      checkpointSession: async ({ checkpoint }) => {
+        session = {
+          ...checkpoint,
+          revision: "1",
+          updated_at: new Date().toISOString(),
+        };
+        return session;
+      },
+      claimRun: async () => ({
+        claimed: true,
+        run: {
+          attempt_count: 1,
+          continues_context: true,
+          run_id: "run-1",
+          inputs: [
+            {
+              input_id: "input-1",
+              sequence: "1",
+              payload: { ...message("input-1") },
+              source_kind: "trusted_turn",
+              status: "handled",
+            },
+          ],
+          ...(edit
+            ? { profile_update: { configuration_revision: 3, ...newest } }
+            : {}),
+        },
+      }),
+      clearSession: async () => ({ cleared: true }),
+    });
+    const open = (revision: string) =>
+      createTeamHubContextRuntimeState({
+        client,
+        ref: { kind: "meta", agentId: "agent-reviewer", roomId: "room-1" },
+        configurationRevision: revision,
+        providerKind: "local",
+        nativeProviderType: "pi",
+      });
+    const first = await open("1");
+    first.bindPiPromptProfile?.(original, undefined);
+    await first.setRuntimeSession(
+      { ...native, lingerPiProfile: newest },
+      resources,
+    );
+    await first.close();
+    const state = await open("2");
+    const previous = await state.getRuntimeSession();
+    expect(previous).toEqual(native);
+    expect(state.bindPiPromptProfile?.(current, previous)).toEqual(original);
+    expect((await state.claimLocalRun())?.profileUpdate).toMatchObject(current);
+    expect((await state.claimLocalRun())?.profileUpdate).toBeUndefined();
+    state.onSessionCompacted?.();
+    edit = true;
+    expect((await state.claimLocalRun())?.profileUpdate).toMatchObject(newest);
+    edit = false;
+    state.onSessionCompacted?.();
+    expect((await state.claimLocalRun())?.profileUpdate).toMatchObject(newest);
+    expect((await state.claimLocalRun())?.profileUpdate).toBeUndefined();
+    await state.setRuntimeSession(native);
+    expect(state.getExecutionResources()).toEqual(resources);
+    expect(session?.session.nativeSession).toEqual({
+      ...native,
+      lingerPiProfile: original,
+    });
+    await state.clearRuntimeSession();
+    expect(state.bindPiPromptProfile?.(newest, undefined)).toBeUndefined();
+    expect((await state.claimLocalRun())?.profileUpdate).toBeUndefined();
+    await state.close();
+  });
+
+  it("replays the Pi profile until a Run succeeds, then once per compaction", async () => {
+    const native = { provider: "pi", sessionId: "pi-1" };
+    const current = { name: "Planner", instructions: "Plan the release." };
+    let session: RuntimeSession = {
+      provider_kind: "local",
+      schema_version: "1",
+      configuration_revision: "2",
+      expected_revision: "0",
+      revision: "1",
+      updated_at: new Date().toISOString(),
+      session: {
+        ...native,
+        lingerPiProfile: { name: "Original", instructions: "Initial role." },
+      },
+    };
+    const store = (
+      checkpoint: Parameters<
+        TeamHubRuntimeStateClient["checkpointSession"]
+      >[0]["checkpoint"],
+    ) =>
+      (session = {
+        ...checkpoint,
+        revision: "2",
+        updated_at: new Date().toISOString(),
+      });
+    const client = createTeamHubRuntimeStateClientFake({
+      getContext: async () => context("active"),
+      getWorkState: async () => ({
+        has_pending_work: false,
+        has_queued_runs: false,
+      }),
+      getSession: async () => ({ available: true, session }),
+      checkpointSession: async ({ checkpoint }) => store(checkpoint),
+      claimRun: async () => ({
+        claimed: true,
+        run: {
+          attempt_count: 1,
+          continues_context: true,
+          run_id: "run-1",
+          inputs: [
+            {
+              input_id: "input-1",
+              sequence: "1",
+              payload: { ...message("input-1") },
+              source_kind: "trusted_turn",
+              status: "handled",
+            },
+          ],
+        },
+      }),
+      getRun: async () => ({
+        ...terminalRun("canceled"),
+        terminal: { type: "canceled", reason: "task_archived" },
+      }),
+      finishRun: async ({ terminal, session: checkpoint }) => ({
+        run: terminalRun(terminal.type),
+        ...(checkpoint ? { session: store(checkpoint) } : {}),
+      }),
+    });
+    const resume = async () => {
+      const state = await createTeamHubContextRuntimeState({
+        client,
+        ref: { kind: "meta", agentId: "agent-reviewer", roomId: "room-1" },
+        configurationRevision: "2",
+        providerKind: "local",
+        nativeProviderType: "pi",
+      });
+      state.bindPiPromptProfile?.(current, await state.getRuntimeSession());
+      return state;
+    };
+    const claimedProfile = async (state: Awaited<ReturnType<typeof resume>>) =>
+      (await state.claimLocalRun())?.profileUpdate;
+
+    let state = await resume();
+    expect(await claimedProfile(state)).toMatchObject(current);
+    await state.finishLocalRun("run-1", { type: "failed", error: "x" }, native);
+    await state.close();
+    state = await resume();
+    expect(await claimedProfile(state)).toMatchObject(current);
+    await state.finishLocalRun("run-1", { type: "canceled" });
+    expect(await claimedProfile(state)).toMatchObject(current);
+    await state.reconcileRevokedLocalRun?.(
+      "run-1",
+      new TeamHubRuntimeStateError(409, "Conflict", "AGENT_RUNTIME_CONFLICT"),
+    );
+    expect(await claimedProfile(state)).toMatchObject(current);
+    await state.finishLocalRun(
+      "run-1",
+      { type: "succeeded", finalResponse: "done" },
+      native,
+    );
+    expect(await claimedProfile(state)).toBeUndefined();
+    // A failure of a Run that carried no update leaves the delivery standing.
+    await state.finishLocalRun("run-1", { type: "failed", error: "x" }, native);
+    await state.close();
+
+    state = await resume();
+    expect(await claimedProfile(state)).toBeUndefined();
+    state.onSessionCompacted?.();
+    await state.setRuntimeSession(native);
+    await state.close();
+    state = await resume();
+    expect(await claimedProfile(state)).toMatchObject(current);
+    await state.close();
+  });
+
+  it.each(["legacy", "unused", "credential", "claude"])(
+    "does not restore a stale Pi profile for a %s session",
+    async (kind) => {
+      const provider = kind === "claude" ? "claude" : "pi";
+      const native = {
+        provider,
+        sessionId: "id",
+        lingerMaterialized: kind !== "unused",
+      };
+      const current = {
+        name: "Planner",
+        instructions:
+          kind === "credential" ? "cli_ctx_" + "a".repeat(43) : "Plan.",
+      };
+      const checkpointSession = vi.fn<
+        TeamHubRuntimeStateClient["checkpointSession"]
+      >(async ({ checkpoint }) => ({
+        ...checkpoint,
+        revision: "2",
+        updated_at: new Date().toISOString(),
+      }));
+      const client = createTeamHubRuntimeStateClientFake({
+        getWorkState: async () => ({
+          has_pending_work: false,
+          has_queued_runs: false,
+        }),
+        getSession: async () => ({
+          available: true,
+          session: {
+            provider_kind: "local",
+            schema_version: "1",
+            configuration_revision: "1",
+            expected_revision: "0",
+            revision: "1",
+            updated_at: new Date().toISOString(),
+            session:
+              kind === "legacy"
+                ? native
+                : {
+                    ...native,
+                    lingerPiProfile: { name: "Old", instructions: "Old." },
+                  },
+          },
+        }),
+        checkpointSession,
+      });
+      const state = await createTeamHubContextRuntimeState({
+        client,
+        ref: { kind: "meta", agentId: "agent-reviewer", roomId: "room-1" },
+        configurationRevision: "2",
+        providerKind: "local",
+        nativeProviderType: provider,
+      });
+      expect(
+        state.bindPiPromptProfile?.(current, await state.getRuntimeSession()),
+      ).toBeUndefined();
+      await state.setRuntimeSession(native);
+      expect(checkpointSession.mock.calls[0]![0].checkpoint.session).toEqual(
+        kind === "credential" || kind === "claude"
+          ? native
+          : { ...native, lingerPiProfile: current },
+      );
+      await state.close();
+    },
+  );
+
   it("hands the claimed profile update to the Run", async () => {
     const client = createTeamHubRuntimeStateClientFake({
       getContext: async () => context("active"),

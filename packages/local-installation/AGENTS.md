@@ -158,6 +158,21 @@ Creating an instance also reserves other instances' saved LiveKit HTTP and RTC
 ports, even while their voice services are stopped. Each
 start re-checks a stopped service's ports and moves one another program took
 to a free port, persisted in `instance.json` or `livekit.env`, so the service
+recovers without losing the rest of its state. TeamHub's dedicated loopback
+document preview port follows the same sidecar pattern in owner-only
+`document-preview.env` (`native-document-preview.ts`, keeping `instance.json`'s
+`source.ports` strictly to its original 5 keys for older-installer and
+sibling-instance backward compatibility): it participates in cross-instance
+port reservation, orphan reclamation under `teamhub`, and conflict relocation,
+and writes `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS` /
+`TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN` into `native.env`. On every TeamHub
+launch (cold startup/resume, V2 release switches in `switchNativeRelease`, and
+prebuilt or source-based baseline rollbacks in `restoreBaselineNativeRelease`),
+`teamHubTargetSupportsDocumentPreviewListener` inspects the target TeamHub
+binary or source checkout so an older backend that lacks dedicated preview
+listener support omits `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS` and falls back
+`TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN` to the main Web origin instead of
+signing URLs pointing at an unbound port.
 restarts with the new environment. The web port is the product origin
 (`instance.origin`, `WEB_PUBLIC_ORIGIN`). For the desktop's instance
 (`externalComputer`) it moves like the others: the desktop follows the origin
@@ -197,31 +212,20 @@ the Go `local-daemon` via `linger-computer-daemon probe-runtimes --json`
 (`daemon-runtime-probe.ts`, locating the binary through explicit
 `daemonExecutable`, `LINGER_COMPUTER_DAEMON`, or `PATH`), while `localmodels`
 owns hardware/memory evaluation, local-model stack admission/lifecycle, and
-managed harness installation and profile descriptors. When no daemon binary is
-available, those entrypoints fall back cleanly to `localmodels` `harness`
-status. When a runtime has no private Harness copy or profile under
-`<home>/runtime/harness` (`tools/<runtime>`, `runtime/<runtime>`, or
-`bin/<runtime>*` missing, as on fresh installs or when switching from another
-managed runtime), Codex and Claude Code are checked by the daemon alone
-(`inspectRuntimeWithDaemon`): `inspectRuntime` never starts the `localmodels`
-kit for them, and `prepareRuntime` reuses a runtime the daemon finds ready or
-awaiting sign-in instead of downloading a private copy. Only a runtime the
-daemon cannot find still installs through `localmodels harness apply` for now;
-BYOK passes `managedHarness: true` because it writes its model profile into
-that private copy. Runtimes that already have a private Harness under
-`<home>/runtime/harness` keep the `localmodels` plus daemon reconcile path. Byte
+local Pi installation when a bundled runtime is unavailable. BYOK binds
+bundled Pi or a compatible installed Pi. Subscription installs use the
+daemon's native installer. Neither workflow starts a Kit or downloads Python.
+Computer binding reads selected and linked executable paths and private
+profile hints from disk before the daemon is available. Byte
 progress carries `subject` (`bundled` for files copied from the package,
 `dependency`, `kit`, `harness` with `name`, `gateway`, `model`, `engine`) so
 callers word only real downloads as downloads. `managedRuntimeEnvironment`
-prefers `probeRuntimesWithDaemon` plus saved `model-source.json` profile
-directories and falls back to `inspectSelectedRuntimeDescriptors` (`localmodels
-harness status`) when the daemon probe is unavailable; `inspectRuntimeDescriptors`
-and `readManagedModel` still read `localmodels` descriptors only and never probe
-`local-daemon`. Cross-version updates pass `reuseInstalledIfCompatible: true`,
-reusing an already-installed runtime via daemon probe when its version meets
-the pinned `runtimeBaselines` (preserving saved profile directories and skipping
-`harness plan/apply`) while resolving `managedRuntimeEnvironment` lazily only
-when falling through to `harness plan/apply`. Local bundled `.tar.gz` native
+uses the same bindings with daemon discovery when available.
+Cross-version updates pass `reuseInstalledIfCompatible: true`. Subscription
+reuse follows the daemon probe's status and required version. Preserve profile
+directories and resolve the install environment lazily for repairs. Computer ships Pi and Node together. Subscription artifact versions and checksums
+ship with the daemon under `internal/runtimesetup/subscription-lock.json`.
+Local bundled `.tar.gz` native
 dependencies and cold `localmodels` kit unpacks compute per-file SHA-256 hashes
 in memory during streaming extraction, verifying archive checksums before stage
 promotion and retaining warm on-disk integrity verification.
@@ -360,9 +364,12 @@ follow.
 
 Setup sets the Computer's model source exclusively through
 `linger-computer-daemon model-source apply` (`daemon-model-source.ts`,
-`byok-source.ts`): BYOK directly on bundled Pi with zero Python and zero
-Bifrost, a local model after `localmodels library` has downloaded/loaded it,
-and a subscription after its Runtime installs, signed in or not.
+`byok-source.ts`). BYOK checks, listings and activation pass the state
+directory and credentials on stdin where needed. Only local deployment
+commands include Kit paths. Pi sends subsequent
+requests to the configured endpoint. Local model selection follows a
+`localmodels library` download and load. Subscription selection follows
+Runtime installation regardless of sign-in state.
 `prepareFoundationServices` persists GPU sharing consent and clears stale
 `model-services.json`, and `prepareModelGateway` / `stopModelGateway` retire
 any legacy pre-direct-Pi `model-gateway/gateway.json` and `model-gateway.json`
@@ -373,9 +380,12 @@ The model source is applied only on an explicit setup choice (`setupChoice`,
 from the saved choice keeps the saved source (`local`, `subscription`, or
 `byok`) without re-running subscription apply or switching away from `byok` /
 `subscription`. The installer reads `model-source.json` (`readByokEnvironment`)
-and delegates all writes (including `--<runtime>-path` and `--bundled-pi-path`
-filtering) solely to the Go Daemon CLI (`linger-computer-daemon model-source
-apply`), with zero TypeScript post-write. `prepareLocalModels`
+and delegates all writes and runtime path filtering to the Go Daemon CLI (`linger-computer-daemon model-source
+apply`), with zero TypeScript post-write. A `local` source marked
+`remote_kit: true` uses managed Pi with an independent deployment.
+Use `requiresLocalKit` to decide whether to provision a local tool.
+A saved source without the marker retains its original behavior.
+`prepareLocalModels`
 (`local-models.ts`) plans from the library document returned by
 `linger-computer-daemon localmodels setup-inspect` on explicit
 setup/approval/replan (not cold resume), honoring an explicit setup
@@ -407,18 +417,26 @@ point for Desktop quit and installer `--stop`: it verifies any installed pinned
 kit first (`LOCALMODELS_KIT_VERIFICATION_FAILED` on tamper) and delegates to
 `linger-computer-daemon localmodels stop`, which routes to the live Daemon's
 owner-only `POST /localmodels/stop` or runs Go's offline `StopAllOffline` under
-a lightweight file lock without acquiring `operation.sqlite` (falling back to
-legacy `stopLocalmodels` only when no compatible daemon binary is available).
-Cold and warm resumes (`native-source.ts`, `resume.ts`) do not run
-TypeScript `prepareLocalModels` or local-model restoration on resume; the Go
-Computer Daemon owns startup restore from `<home>/runtime/localmodels/resume-models.json`
-and on-disk `loaded` records across every model source mode.
+a lightweight file lock without acquiring `operation.sqlite`. If the Daemon
+binary is missing or too old, the installer passes the verified Kit to
+`stopLocalmodels`. All three paths delegate to `localmodels.model_lifecycle`
+when present. Only older Kits require the legacy shutdown steps.
+Cold and warm resumes leave managed model recovery to Kit via the Daemon.
+Kit preserves `<home>/runtime/localmodels/resume-models.json`, including
+explicit standby. Independent server URLs convey no shutdown authority.
 Model ID validation across `localmodels-tool.ts`, `local-models.ts`,
 `setup-models.ts`, and Desktop setup commands shares
 `@linger/service-kit/local-model-id` (aligned with Go `ValidModelID`).
 On cold resume, a saved `local` source preserves local
 mode and prepares its runtime instead of letting an older `setup-choice.json`
 overwrite `model-source.json` back to `subscription`.
+For native accounts, explicit environment bindings take precedence. Read
+owned profiles under `runtime/profiles/<runtime>` and accept complete legacy
+Kit profiles under `runtime/harness/runtime/<runtime>` read-only. An orphan
+configuration file must not redirect a host login. Verify API keys through
+the daemon before saving private credentials. Preserve unowned or edited
+files. Require a usable executable and a ready or authentication-required
+diagnostic before accepting managed Pi.
 `linked-runtimes.json` (`setup-selection.ts`) lists the subscription runtimes
 (`codex`, `claude`) a setup signed in beside its `codex` or `claude` choice; a
 job that names a choice rewrites it (none leaves only the choice), and
@@ -746,16 +764,11 @@ the background as soon as the blocking runtime check finishes (overlapping
 `!overlapWithRuntime`), is awaited before `prepareLocalStackServices`, and is
 aborted and drained alongside `runtime` before rollback on failure. When
 `resume: true`, `prepareRuntime` inspects the selected runtime (or a saved BYOK
-source's runtime) once and skips
-`harness plan` and `harness apply` when it is already installed (falling back to
-a full install if missing or unreadable), and passes the inspected descriptor
-through `onRuntimeDescriptors` so callers avoid a second status probe. For BYOK with `pi`, `prepareByokNativeRuntime` enables
-`skipHarnessWhenBundledPiMatches` so `installNativeRuntime` binds the verified
-bundled Pi directly via its stable symlink (`ensureStableBundledPi` +
-`--version` check) whenever `findHigherPrecedencePi` finds no higher-precedence
-`pi` (`SIMPLEX_PI_PATH`, non-bundled `LINGER_PI_PATH`, or a strictly newer
-harness copy; user `PATH` installs are ignored), falling back to `harness plan`
-and `apply` otherwise. Within `release`, binary and native-runtime bundle checks run in
+source's runtime) through the daemon. The daemon discovers bundled Pi and
+managed installations, checks versions, and installs subscription CLIs on
+demand. The installer forwards the resulting descriptor to consumers and reads
+private profiles and fixed legacy launcher paths before first login. Neither
+Pi nor subscriptions use the Kit for installation or authentication. Within `release`, binary and native-runtime bundle checks run in
 parallel, and per-artifact locks under `tools/native/components/.locks/<key>`
 allow independent native tools to prepare without blocking each other;
 collaboration services (`teamhub`, `node-services`, and `web`) always start
@@ -763,17 +776,14 @@ concurrently via `Promise.allSettled`, and when TeamHub's configuration changes
 with `node-services` running, a running `web` whose configuration also changed
 pre-stops concurrently alongside `node-services` (keeping pre-stopped
 `node-services` and `web`, as well as pre-existing `teamhub`, untracked by
-`started` so rollback does not stop previously running services). `runLocalmodels`
-reads the kit's JSON event lines from stdout and stderr alike and forwards
-byte progress (`total: null` without a total) and the download
-`connecting`, `switching` and `retrying` stages of every command, labeled per
-command; a host is shown only when it is a plain hostname, and unknown states
-are ignored. `harness apply` also forwards its extract, verify and install
-stages. Setup's `applySource` (`prepareByokRuntime`, `applyNativeSource`) uses
+`started` so rollback does not stop previously running services). Setup's `applySource` (`prepareByokRuntime`, `applyNativeSource`) uses
 `idleTimeoutMs` (240 s) so streaming progress is never cut off by a fixed wall
 clock, while legacy BYOK migration keeps its 90 s wall clock.
 `prepareByokRuntime` logs elapsed time every 10 s while configuring the BYOK
 profile and logs separate `runtime` and `profile` elapsed seconds when done.
+`hasNativeInferenceKit` checks the installed version and requires nonempty
+`inference.py` and `engine-update-policy.json` files before reusing a Kit.
+The Computer Daemon validates their contents before activation.
 `localmodels-active.ts` verifies signed `localmodels` Schema v2 manifests
 against the pinned Ed25519 `keyId` registry and (via shared
 `desktop-app-manifest.ts`, which owns the single TypeScript pinned Desktop
@@ -798,8 +808,7 @@ already-installed verified kit via `installedPinnedTool` without downloading
 (treating an unverified kit as absent); installer `instanceRuntime` uses that
 non-blocking probe first and only downloads synchronously when the active mode
 is `local` (or legacy `setupChoice === "local-models"` with no `model-source.json`),
-leaving BYOK and subscription Desktop installs to warm-stage the kit in the
-background after Ready. `prepareLocalmodelsTool` supports both self-contained `npm-package-v1` kits
+preserving installed libraries without staging a Kit for other sources. `prepareLocalmodelsTool` supports both self-contained `npm-package-v1` kits
 (`tool.json` schemaVersion 1) and dual-layer `npm-package-v2` thin kits
 (`tool.json` schemaVersion 2 + content-addressed shared Python runtime under
 `<home>/tools/localmodels/python/<sha256>` verified via `runtime.json`), checks
@@ -882,7 +891,7 @@ start.
   simulated stub servers running; stop them yourself.
 - Scenarios: a fresh install (runtime overlaps services and account in the
   job's stage timings); `--stop` then `--resume` on the same checkout (logs
-  `Reusing the installed <runtime> runtime.` and overlaps); `--resume` while
+  `Reusing installed <runtime>` and overlaps); `--resume` while
   services run (returns `Services are already running.` with unchanged
   process IDs); and `--resume --source-repo` on another checkout (full
-  `harness plan`/`apply`, migrations only after runtime preparation).
+  daemon compatibility probe and repair if needed, migrations only after runtime preparation).

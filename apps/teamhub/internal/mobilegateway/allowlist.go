@@ -141,6 +141,7 @@ var mobileRoutes = []struct {
 	{"GET", "/v0/tenants/:/actors"},
 	// Meetings follow-up and Personal Profile reading/editing.
 	{"DELETE", "/v0/tenants/:/me/meetings/:"},
+	{"POST", "/v0/tenants/:/me/meetings/:/summary/regenerate"},
 	{"GET", "/v0/voice-captures/:/questions"},
 	{"POST", "/v0/voice-captures/:/questions"},
 	{"POST", "/v0/voice-captures/:/questions/:/task"},

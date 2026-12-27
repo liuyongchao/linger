@@ -328,7 +328,9 @@ export function ModelRow({
               }
             : status === "available"
               ? undefined
-              : statusTags[status];
+              : status === "loading" && model.concurrency_probing
+                ? { ...statusTags.loading, label: m.statusCheckingCapacity }
+                : statusTags[status];
   const progress = downloadPercent(steadyModel);
   // One Recommended pill: the catalog's pick before download, and the best
   // fit for this computer once it is installed. The status line says the rest.

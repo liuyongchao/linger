@@ -61,7 +61,7 @@ monotonic sequence:
   automatically bumps `compat.minShellVersion` to `<X.Y.Z>` when shell files
   changed since the previous `minShellVersion`, and inherits the previous
   `minShellVersion` otherwise (including when `apps/desktop/distribution/*.json`
-  changes only `localmodelsTool` / `pythonRuntime` / `runtimeBaselines` pins
+  changes only `localmodelsTool` / `pythonRuntime` pins
   without touching `nativeSources`, `voiceTools`, or other shell pins) so
   compatible installed clients take lightweight 3+1 incremental updates instead
   of downloading full installers.
@@ -224,7 +224,7 @@ against the pinned Ed25519 public key (`localmodels-ed25519-2026-01`):
   manifest, and fails closed if any line in `stack.sh`/`stack.ps1` outside
   `# >>> release pin` or `# >>> bootstrap targets` changed unless
   `allow_script_body_changes=true`. It updates all 11 pinned files, runs
-  `distribution.test.ts`, `TestDesktopKitInstallsRuntimesTheDaemonAccepts`, and
+  `distribution.test.ts`, `TestSubscriptionLock`, and
   Prettier, and opens or updates `chore/bump-localmodels-<version>` (suffixed
   with the sanitized base branch when `base_branch != main`). Configure the
   optional `LINGER_PR_BOT_TOKEN` secret so pushed PRs trigger `on: pull_request`
@@ -240,7 +240,7 @@ against the pinned Ed25519 public key (`localmodels-ed25519-2026-01`):
   `minLingerVersion <= version <= maxLingerVersion` and
   `minDaemonVersion <= daemon_version`, overlays
   `apps/desktop/distribution/*.json` in `prepare` to run
-  `go test ./internal/provider/native -run TestDesktopKitInstallsRuntimesTheDaemonAccepts -count=1`
+  `go test ./internal/runtimesetup -run TestSubscriptionLock -count=1`
   against Daemon `MinimumVersions` before fan-out, and uploads only the signed
   `manifest.json(.sig)` plus `manifest_sha256` and
   `localmodels_distributions_changed` to `build`, `build-win32`, and
@@ -729,13 +729,11 @@ file and build. For one release:
 3. For a new PostgreSQL or localmodels release, update
    `distribution/<target>.json`: `localmodelsTool` for the localmodels
    release `scripts/installs/stack.sh` pins, and `nativeSources` holding that target's
-   `postgres-<target>.json` object. `localmodelsTool.runtimeVersions` and
-   `runtimeBaselines` copy that release's `release.json` fields of the same
-   names: the Codex, Claude and Pi versions it installs, and the oldest of each
-   it reuses instead. `distribution.test.ts` checks them against the
-   `STACK_RUNTIMES` and `STACK_RUNTIME_BASELINES` pins in
-   `scripts/installs/stack.sh`, and the Computer Daemon's Go tests fail when
-   one is below the Daemon's minimum.
+   `postgres-<target>.json` object. CLI 5 Kit releases omit Agent version metadata.
+   The pin resolver checks older signed release metadata against the launchers.
+   Pi and Node ship with the Computer tools bundle.
+   The daemon embeds its independent subscription CLI pins from
+   `apps/computer/local-daemon/internal/runtimesetup/subscription-lock.json`.
 4. Build with `LINGER_DESKTOP_DAEMON_TARGETS` set to the target and the source package
    (`LINGER_SOURCE_ARCHIVE_FILE`, or the URL and SHA256, plus the target's
    `LINGER_SOURCE_DEPENDENCIES_URL` and SHA256) set, then package (`packaging/mac/package.py

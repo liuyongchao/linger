@@ -11,6 +11,7 @@ import (
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/agentruntimestate"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/externalsource"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/permissionreview"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/voice"
 	nodeapi "github.com/simplexai-labs/linger/contracts-go/nodeservicesinternal"
 	"github.com/simplexai-labs/linger/contracts-go/teamhubinternal"
 )
@@ -71,6 +72,17 @@ func TestConnectAgentRuntimeLocalComputerResultCarriesDeploymentFlags(t *testing
 				t.Fatalf("PermissionReview = %v, want %v", got.PermissionReview, tc.wantPermissionReview)
 			}
 		})
+	}
+}
+
+func TestConnectAgentRuntimeLocalComputerResultCarriesTheVoicePrefix(t *testing.T) {
+	computer := teamhubinternal.AgentRuntimeLocalComputer{ComputerId: "computer-1"}
+	if got := (&App{}).connectAgentRuntimeLocalComputerResult(computer, nil); got.VoicePrefix != nil {
+		t.Fatalf("VoicePrefix = %+v without the voice service", got.VoicePrefix)
+	}
+	got := (&App{voice: voice.New(voice.Deps{})}).connectAgentRuntimeLocalComputerResult(computer, nil)
+	if got.VoicePrefix == nil || len(got.VoicePrefix.Tools) == 0 || !strings.Contains(got.VoicePrefix.Instructions, got.VoicePrefix.Anchor) {
+		t.Fatalf("VoicePrefix = %+v, want instructions that hold the anchor, and tools", got.VoicePrefix)
 	}
 }
 

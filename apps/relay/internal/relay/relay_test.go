@@ -551,3 +551,227 @@ func TestPendingQueueCapsEmptyMessageCount(t *testing.T) {
 	}
 	expectClose(t, phone, CloseTooLarge)
 }
+
+func connectQuietHost(t *testing.T, base string, private []byte) (string, *websocket.Conn) {
+	t.Helper()
+	public, err := curve25519.X25519(private, curve25519.Basepoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := dial(t, base+"/v1/host")
+	if err != nil {
+		t.Fatalf("dial host: %v", err)
+	}
+	challenge := readJSON(t, control)
+	relayKey, _ := base64.RawURLEncoding.DecodeString(challenge.RelayKey)
+	nonce, _ := base64.RawURLEncoding.DecodeString(challenge.Nonce)
+	if err := control.WriteJSON(controlMessage{
+		Type:    "hello",
+		HostKey: base64.RawURLEncoding.EncodeToString(public),
+		Proof:   base64.RawURLEncoding.EncodeToString(gatewayProof(private, relayKey, nonce, public)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ready := readJSON(t, control); ready.Type != "ready" {
+		t.Fatalf("expected ready, got %+v", ready)
+	}
+	// Caller deliberately stops reading from control so no Pongs are sent.
+	return hostID(public), control
+}
+
+func TestAwaitDataClosesImmediatelyWhenHostControlCloses(t *testing.T) {
+	t.Run("host disconnects", func(t *testing.T) {
+		_, base := newTestServer(t, func(s *Server) {
+			s.openTimeout = 5 * time.Second
+			s.closeGrace = 50 * time.Millisecond
+		})
+		h := connectHost(t, base, newHostKey(t))
+		phone := dialPhone(t, base, h.id)
+		h.nextOpen()
+
+		started := time.Now()
+		_ = h.control.Close()
+		expectClose(t, phone, CloseHostOffline)
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			t.Fatalf("awaitData waited %v after host disconnect, want immediate 4404", elapsed)
+		}
+	})
+
+	t.Run("host replaced by newer link", func(t *testing.T) {
+		_, base := newTestServer(t, func(s *Server) {
+			s.openTimeout = 5 * time.Second
+			s.closeGrace = 50 * time.Millisecond
+		})
+		key := newHostKey(t)
+		older := connectHost(t, base, key)
+		phone := dialPhone(t, base, older.id)
+		older.nextOpen()
+
+		started := time.Now()
+		newer := connectHost(t, base, key)
+		expectClose(t, phone, CloseHostOffline)
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			t.Fatalf("awaitData waited %v after host replacement, want immediate 4404", elapsed)
+		}
+
+		// Retrying immediately reaches the replacement host.
+		retryPhone := dialPhone(t, base, newer.id)
+		data, _, err := newer.dialData(newer.nextOpen())
+		if err != nil {
+			t.Fatalf("dial data on replacement host: %v", err)
+		}
+		if err := retryPhone.WriteMessage(websocket.BinaryMessage, []byte("ok")); err != nil {
+			t.Fatal(err)
+		}
+		expectBinary(t, data, []byte("ok"))
+	})
+}
+
+func TestOpenTimeoutEvictsUnresponsiveHostControl(t *testing.T) {
+	_, base := newTestServer(t, func(s *Server) {
+		s.openTimeout = 120 * time.Millisecond
+		s.controlProbeTimeout = 100 * time.Millisecond
+		s.pingInterval = 10 * time.Second
+		s.silenceTimeout = 30 * time.Second
+		s.closeGrace = 50 * time.Millisecond
+	})
+	id, _ := connectQuietHost(t, base, newHostKey(t))
+
+	// First phone hits openTimeout (4408) and triggers the active control probe.
+	phone1 := dialPhone(t, base, id)
+	expectClose(t, phone1, CloseHostSilent)
+
+	// Once the 100ms probe times out, the dead host is evicted well before the
+	// 30s silence timeout so the next phone immediately sees 4404.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		started := time.Now()
+		phone2 := dialPhone(t, base, id)
+		_ = phone2.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, _, err := phone2.ReadMessage()
+		var closeErr *websocket.CloseError
+		if errors.As(err, &closeErr) && closeErr.Code == CloseHostOffline {
+			if elapsed := time.Since(started); elapsed >= 500*time.Millisecond {
+				t.Fatalf("expected fast 4404 after eviction, took %v", elapsed)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("dead host was not evicted after openTimeout probe; last err=%v", err)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
+func TestOpenTimeoutKeepsResponsiveHostAlive(t *testing.T) {
+	_, base := newTestServer(t, func(s *Server) {
+		s.openTimeout = 120 * time.Millisecond
+		s.controlProbeTimeout = 100 * time.Millisecond
+		s.pingInterval = 10 * time.Second
+		s.silenceTimeout = 30 * time.Second
+	})
+	h := connectHost(t, base, newHostKey(t))
+
+	// Ignore the first open so openTimeout fires and triggers a control probe.
+	phone1 := dialPhone(t, base, h.id)
+	h.nextOpen()
+	expectClose(t, phone1, CloseHostSilent)
+
+	// Wait past controlProbeTimeout: the responsive host answered the probe Ping
+	// and must remain online for the next phone.
+	time.Sleep(250 * time.Millisecond)
+
+	phone2 := dialPhone(t, base, h.id)
+	data, _, err := h.dialData(h.nextOpen())
+	if err != nil {
+		t.Fatalf("dial data after probe: %v", err)
+	}
+	if err := phone2.WriteMessage(websocket.BinaryMessage, []byte("still-alive")); err != nil {
+		t.Fatal(err)
+	}
+	expectBinary(t, data, []byte("still-alive"))
+}
+
+func TestOpenTimeoutProbeDoesNotEvictHostDuringSlowControlWrite(t *testing.T) {
+	t.Run("live host survives slow in-flight control write", func(t *testing.T) {
+		server, base := newTestServer(t, func(s *Server) {
+			s.openTimeout = 120 * time.Millisecond
+			s.controlProbeTimeout = 100 * time.Millisecond
+			s.pingInterval = 10 * time.Second
+			s.silenceTimeout = 30 * time.Second
+			s.closeGrace = 50 * time.Millisecond
+		})
+		h := connectHost(t, base, newHostKey(t))
+
+		server.mu.Lock()
+		hostEntry := server.hosts[h.id]
+		server.mu.Unlock()
+		if hostEntry == nil {
+			t.Fatal("host not registered")
+		}
+
+		phone1 := dialPhone(t, base, h.id)
+		h.nextOpen()
+
+		// Simulate a congested/large control write holding writeMu across both
+		// openTimeout and longer than controlProbeTimeout.
+		hostEntry.control.writeMu.Lock()
+		expectClose(t, phone1, CloseHostSilent)
+		time.Sleep(180 * time.Millisecond)
+		hostEntry.control.writeMu.Unlock()
+
+		// Allow the queued probe to send its Ping and receive the host's Pong.
+		time.Sleep(180 * time.Millisecond)
+
+		phone2 := dialPhone(t, base, h.id)
+		data, _, err := h.dialData(h.nextOpen())
+		if err != nil {
+			t.Fatalf("live host was falsely evicted during slow write: %v", err)
+		}
+		if err := phone2.WriteMessage(websocket.BinaryMessage, []byte("survived")); err != nil {
+			t.Fatal(err)
+		}
+		expectBinary(t, data, []byte("survived"))
+	})
+
+	t.Run("dead host is still evicted once slow control write finishes", func(t *testing.T) {
+		server, base := newTestServer(t, func(s *Server) {
+			s.openTimeout = 120 * time.Millisecond
+			s.controlProbeTimeout = 100 * time.Millisecond
+			s.pingInterval = 10 * time.Second
+			s.silenceTimeout = 30 * time.Second
+			s.closeGrace = 50 * time.Millisecond
+		})
+		id, _ := connectQuietHost(t, base, newHostKey(t))
+
+		server.mu.Lock()
+		hostEntry := server.hosts[id]
+		server.mu.Unlock()
+		if hostEntry == nil {
+			t.Fatal("host not registered")
+		}
+
+		phone1 := dialPhone(t, base, id)
+		// Wait briefly so awaitData finishes writing "open" before we occupy writeMu.
+		time.Sleep(30 * time.Millisecond)
+		hostEntry.control.writeMu.Lock()
+		expectClose(t, phone1, CloseHostSilent)
+		time.Sleep(150 * time.Millisecond)
+		hostEntry.control.writeMu.Unlock()
+
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			phone2 := dialPhone(t, base, id)
+			_ = phone2.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_, _, err := phone2.ReadMessage()
+			var closeErr *websocket.CloseError
+			if errors.As(err, &closeErr) && closeErr.Code == CloseHostOffline {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("dead host was not evicted after slow write completed; last err=%v", err)
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	})
+}

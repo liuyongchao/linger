@@ -139,7 +139,7 @@ export function AwayFromWifiSection() {
                       aria-expanded={guideOpen}
                       onClick={() => setGuideOpen((open) => !open)}
                       size="compact"
-                      tone="ghost"
+                      tone="subtle"
                     >
                       {t(
                         guideOpen

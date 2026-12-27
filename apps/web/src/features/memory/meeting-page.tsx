@@ -17,7 +17,11 @@ import {
   type SyntheticEvent,
 } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { meetingsQueryKey, useMeetings } from "./memory-queries";
+import {
+  meetingSummaryStatus,
+  meetingsQueryKey,
+  useMeetings,
+} from "./memory-queries";
 import { MeetingReader } from "./meeting-reader";
 import { meetingsTabPath } from "./meetings-panel";
 
@@ -64,9 +68,13 @@ export function MeetingPage() {
       ),
     queryKey: [...meetingsQueryKey(tenantId), listed?.id],
     // The personal SSE hint refreshes the open reader even after completion.
-    // Keep recovery polling for pending notes on older servers.
-    refetchInterval: (query) =>
-      query.state.data?.meeting?.summary_ready ? false : 15_000,
+    // Poll only while Memory still expects to write the summary.
+    refetchInterval: (query) => {
+      const meeting = query.state.data?.meeting;
+      return meeting && meetingSummaryStatus(meeting) === "pending"
+        ? 15_000
+        : false;
+    },
   });
   const readable = listed && selected.data && !selected.error;
   const anchorLinks = useDocumentAnchorLinks(
@@ -163,6 +171,7 @@ export function MeetingPage() {
             <MeetingReader
               entry={selected.data}
               file={searchParams.get("file")}
+              key={selected.data.id}
               onHidden={() => void navigate(meetingsTabPath(tenantId, "week"))}
               onSelectTab={(tab) =>
                 setSearchParams(

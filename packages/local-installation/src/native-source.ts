@@ -36,6 +36,17 @@ import {
   resolveNativeVoiceToolsPlan,
 } from "./native-dependencies.js";
 import { linuxNodeFdHygieneArgs } from "./native-process-fds.js";
+import {
+  applyTeamHubDocumentPreviewEnv,
+  binarySupportsDocumentPreviewListener,
+  collectReservedInstancePortsDetailed,
+  documentPreviewEnvironment,
+  prepareDocumentPreviewSettings,
+  reclaimableDocumentPreviewPort,
+  resolveTeamHubDocumentPreviewEnv,
+  syncNativeEnvDocumentPreview,
+  teamHubTargetSupportsDocumentPreviewListener,
+} from "./native-document-preview.js";
 import { readLiveKitSettings, startNativeLiveKit } from "./native-livekit.js";
 import { readRustXNGSettings, startNativeRustXNG } from "./native-rustxng.js";
 import {
@@ -99,6 +110,7 @@ import {
   prepareByokNativeRuntime,
   prepareByokRuntime,
   readByokEnvironment,
+  requiresLocalKit,
   type ByokGatewayFailure,
 } from "./byok-source.js";
 import { withLocalmodelsToolCache } from "./localmodels-tool.js";
@@ -256,6 +268,110 @@ export function planBundleNativeCommand(
         env: {},
       };
   }
+}
+
+export interface ColdStartTeamHubPreviewSupport {
+  readonly supportsDedicatedPreview: boolean;
+  readonly isSourceLaunch: boolean;
+}
+
+/**
+ * Inspects whether a cold-started TeamHub target (either the active V2 bundle
+ * or the baseline source checkout) supports `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS`.
+ */
+export async function detectColdStartTeamHubPreviewSupport(options: {
+  readonly home: string;
+  readonly activeBundleRelease?: LocalReleaseDescriptor;
+  readonly repo?: string;
+}): Promise<ColdStartTeamHubPreviewSupport> {
+  const activeTeamhubBundleCommand =
+    options.activeBundleRelease &&
+    hasBundleServiceArtifacts(
+      options.home,
+      options.activeBundleRelease,
+      "teamhub",
+    )
+      ? planBundleNativeCommand(
+          "teamhub",
+          options.home,
+          options.activeBundleRelease,
+          { baseEnv: {} },
+        ).command
+      : undefined;
+  const supportsDedicatedPreview =
+    await teamHubTargetSupportsDocumentPreviewListener(
+      activeTeamhubBundleCommand
+        ? { binaryPath: activeTeamhubBundleCommand }
+        : { repo: options.repo },
+    );
+  return {
+    supportsDedicatedPreview,
+    isSourceLaunch: activeTeamhubBundleCommand === undefined,
+  };
+}
+
+/**
+ * Applies TeamHub's cold-start document preview env overrides from the latest
+ * runtime `env`. When launching an older source checkout through
+ * `scripts/source-native.mjs`, explicitly blanks
+ * `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS` so `scripts/with-local-env.mjs`
+ * does not re-inject the saved address from `native.env`.
+ */
+export function buildColdStartTeamHubEnv(options: {
+  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly parsedNativeEnv: Readonly<Record<string, string | undefined>>;
+  readonly origin: string;
+  readonly support: ColdStartTeamHubPreviewSupport;
+}): {
+  readonly env: NodeJS.ProcessEnv;
+  readonly previewOrigin: string;
+  readonly supportsDedicatedPreview: boolean;
+} {
+  const resolved = applyTeamHubDocumentPreviewEnv(
+    options.baseEnv,
+    options.parsedNativeEnv,
+    options.origin,
+    options.support.supportsDedicatedPreview,
+  );
+  const finalEnv: NodeJS.ProcessEnv =
+    !options.support.supportsDedicatedPreview && options.support.isSourceLaunch
+      ? { ...resolved.env, TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS: "" }
+      : resolved.env;
+  return {
+    env: finalEnv,
+    previewOrigin: resolved.previewOrigin,
+    supportsDedicatedPreview: options.support.supportsDedicatedPreview,
+  };
+}
+
+/**
+ * Resolves TeamHub's launch environment for cold startup/resume according to
+ * whether the active V2 bundle (referenced by `<home>/state/current.json`) or
+ * baseline source checkout supports the dedicated document preview listener.
+ */
+export async function resolveColdStartTeamHubEnv(options: {
+  readonly home: string;
+  readonly activeBundleRelease?: LocalReleaseDescriptor;
+  readonly repo?: string;
+  readonly origin: string;
+  readonly baseEnv: NodeJS.ProcessEnv;
+  readonly parsedNativeEnv: Readonly<Record<string, string | undefined>>;
+}): Promise<{
+  readonly env: NodeJS.ProcessEnv;
+  readonly previewOrigin: string;
+  readonly supportsDedicatedPreview: boolean;
+}> {
+  const support = await detectColdStartTeamHubPreviewSupport({
+    home: options.home,
+    activeBundleRelease: options.activeBundleRelease,
+    repo: options.repo,
+  });
+  return buildColdStartTeamHubEnv({
+    baseEnv: options.baseEnv,
+    parsedNativeEnv: options.parsedNativeEnv,
+    origin: options.origin,
+    support,
+  });
 }
 
 /**
@@ -1592,7 +1708,7 @@ async function runNativeSource(
           };
       const runtime = (async () => {
         try {
-          if (restoredByok) {
+          if (restoredByok || saved?.remoteKit) {
             runtimeOutcome = await prepareByokNativeRuntime("pi", {
               home,
               signal: runtimeSignal,
@@ -1604,7 +1720,7 @@ async function runNativeSource(
             // A failed BYOK reconciliation still leaves the services usable,
             // so reconcile in the background without blocking migrations. Local
             // model startup restore is owned solely by the Go Computer Daemon.
-            if (!runtimeOutcome) {
+            if (restoredByok && !runtimeOutcome) {
               startRuntimeRecovery(async () => {
                 byokGateway = await callRestoreByokSource(
                   initialDaemonExecutable,
@@ -1671,6 +1787,7 @@ async function runNativeSource(
               !explicitLocal && (saved?.mode ?? "local") !== "local";
             if (!switchedAway) {
               runtimeOutcome = await prepareByokNativeRuntime("pi", {
+                source: "local",
                 home,
                 signal: runtimeSignal,
                 onEvent: emit,
@@ -1751,6 +1868,7 @@ async function runNativeSource(
             // switched to local mode on Settings -> Models. Ensure Pi is
             // available; the Go Computer Daemon restores local models on launch.
             runtimeOutcome = await prepareByokNativeRuntime("pi", {
+              source: "local",
               home,
               signal: runtimeSignal,
               onEvent: emit,
@@ -2482,6 +2600,12 @@ async function runNativeSource(
           )
             ? await resolveBundleReleaseDescriptor(home).catch(() => undefined)
             : undefined;
+          const teamhubPreviewSupport =
+            await detectColdStartTeamHubPreviewSupport({
+              home,
+              activeBundleRelease,
+              repo: current.source?.repo,
+            });
           const webControlToken =
             env.LINGER_WEB_CONTROL_TOKEN?.trim() ||
             process.env.LINGER_WEB_CONTROL_TOKEN?.trim();
@@ -2507,15 +2631,27 @@ async function runNativeSource(
           const serviceOptions = (
             name: "teamhub" | "node-services" | "web",
           ) => {
+            // Resolve TeamHub's document preview env lazily from the latest
+            // `env` so late updates (such as `finalizeServiceRegion()`) are
+            // never lost behind an earlier snapshot.
+            const resolvedTeamhubPreview =
+              name === "teamhub"
+                ? buildColdStartTeamHubEnv({
+                    baseEnv: {
+                      ...env,
+                      ...proxyEnv,
+                      TEAMHUB_LOCAL_IDENTITY_KEY: identityKey,
+                      TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
+                      ...(voice ? { TEAMHUB_VOICE_TOOLS_BIN: voice.bin } : {}),
+                    },
+                    parsedNativeEnv: env,
+                    origin: current.origin,
+                    support: teamhubPreviewSupport,
+                  })
+                : undefined;
             const baseServiceEnv: NodeJS.ProcessEnv =
               name === "teamhub"
-                ? {
-                    ...env,
-                    ...proxyEnv,
-                    TEAMHUB_LOCAL_IDENTITY_KEY: identityKey,
-                    TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
-                    ...(voice ? { TEAMHUB_VOICE_TOOLS_BIN: voice.bin } : {}),
-                  }
+                ? resolvedTeamhubPreview!.env
                 : name === "node-services"
                   ? { ...env, ...proxyEnv }
                   : { ...env, ...webControlEnv };
@@ -2624,11 +2760,15 @@ async function runNativeSource(
           // node-services is left alone so it can reconnect.
           let preStopped = false;
           let webPreStop = false;
+          let teamhubPreStop = false;
           if (await nativeConfigurationChanged(serviceOptions("teamhub"))) {
-            const [nodeServicesState, webState] = await inspectNativeProcesses(
-              current.root,
-              ["node-services", "web"],
-            );
+            const [teamhubCurrentState, nodeServicesState, webState] =
+              await inspectNativeProcesses(current.root, [
+                "teamhub",
+                "node-services",
+                "web",
+              ]);
+            teamhubPreStop = Boolean(teamhubCurrentState?.running);
             preStopped = Boolean(nodeServicesState?.running);
             webPreStop =
               preStopped &&
@@ -2657,6 +2797,25 @@ async function runNativeSource(
               await stopNativeProcess(current.root, "node-services");
             }
           }
+          // When upgrading a running TeamHub (for example a legacy backend
+          // that did not bind the saved preview port while another program took
+          // it), stop the old TeamHub first and revalidate the preview port
+          // before starting the replacement backend.
+          if (
+            teamhubPreStop &&
+            teamhubPreviewSupport.supportsDedicatedPreview
+          ) {
+            await stopNativeProcess(current.root, "teamhub");
+            const revalidatedPreview = await ensureAvailableDocumentPreviewEnv(
+              current,
+              env,
+              (line) => emit({ kind: "log", stage, message: `${line}\n` }),
+            );
+            env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS =
+              revalidatedPreview.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS;
+            env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN =
+              revalidatedPreview.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN;
+          }
           const serviceNames = ["teamhub", "node-services", "web"] as const;
           const states = await inspectNativeProcesses(
             current.root,
@@ -2665,6 +2824,7 @@ async function runNativeSource(
           for (const [index, name] of serviceNames.entries()) {
             if (
               !states[index]!.running &&
+              !(teamhubPreStop && name === "teamhub") &&
               !(preStopped && name === "node-services") &&
               !(webPreStop && name === "web")
             )
@@ -2745,7 +2905,7 @@ async function runNativeSource(
             const foundationMainPlan =
               !restoredByok &&
               !options.byok &&
-              !(!explicitLocal && saved && saved.mode !== "local");
+              !(!explicitLocal && saved && !requiresLocalKit(saved));
             await timed(
               "Preparing foundation services",
               () =>
@@ -3271,11 +3431,13 @@ async function reclaimEarlierProcesses(
   onEvent?: (event: InstallerEvent) => void,
 ) {
   const source = requireNative(instance);
+  const documentPreviewPort = await reclaimableDocumentPreviewPort(instance);
   const liveKit = await readLiveKitSettings(instance.root);
   const rustXNG = await readRustXNGSettings(instance.root);
   const ended = await reclaimNativeOrphans(instance.root, {
     ports: [
       ...Object.values(source.ports),
+      ...(documentPreviewPort !== undefined ? [documentPreviewPort] : []),
       ...(liveKit ? [liveKit.httpPort] : []),
       ...(rustXNG ? [rustXNG.httpPort] : []),
     ],
@@ -3516,6 +3678,7 @@ async function loadSwitchServiceEnvironment(
   signal?: AbortSignal,
 ): Promise<{
   readonly baseEnv: NodeJS.ProcessEnv;
+  readonly parsedNativeEnv: Readonly<Record<string, string | undefined>>;
   readonly proxyEnv: Record<string, string>;
   readonly identityKey: string | undefined;
   readonly voiceBin: string | undefined;
@@ -3541,15 +3704,16 @@ async function loadSwitchServiceEnvironment(
     parsedNativeEnv.SIMPLEX_REGION ||
     process.env.SIMPLEX_REGION ||
     (await readCachedRegion(home).catch(() => undefined));
-  const documentPreviewOrigin =
-    parsedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN ||
-    parsedNativeEnv.WEB_PUBLIC_ORIGIN ||
-    instance.origin;
+  const documentPreviewEnv = resolveTeamHubDocumentPreviewEnv(
+    parsedNativeEnv,
+    instance.origin,
+    true,
+  );
   const baseEnv: NodeJS.ProcessEnv = {
     ...process.env,
     ...parsedNativeEnv,
     ...userEnv,
-    TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN: documentPreviewOrigin,
+    ...documentPreviewEnv,
     ...(region ? { SIMPLEX_REGION: region } : {}),
     ...(liveKit && voiceBin
       ? {
@@ -3561,7 +3725,50 @@ async function loadSwitchServiceEnvironment(
   };
   delete baseEnv.TEAMHUB_LOCAL_IDENTITY_KEY;
   const proxyEnv = systemProxyEnvironment(baseEnv);
-  return { baseEnv, proxyEnv, identityKey, voiceBin };
+  return { baseEnv, parsedNativeEnv, proxyEnv, identityKey, voiceBin };
+}
+
+/**
+ * Re-validates the instance's dedicated document preview port after TeamHub has
+ * stopped during a release switch or baseline restore. If another program or a
+ * sibling instance reserved the port while a legacy backend was active,
+ * relocates it to a free loopback port and persists both `document-preview.env`
+ * and `native.env`.
+ */
+async function ensureAvailableDocumentPreviewEnv(
+  instance: Instance,
+  parsedNativeEnv: Readonly<Record<string, string | undefined>>,
+  log?: (line: string) => void,
+): Promise<Record<string, string | undefined>> {
+  const rawAddr = parsedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS?.trim();
+  const addrPortMatch = rawAddr?.match(/^127\.0\.0\.1:(\d+)$/);
+  const fallbackPort = addrPortMatch ? Number(addrPortMatch[1]) : undefined;
+  const discovery = await collectReservedInstancePortsDetailed(instance, {
+    excludeOwnDocumentPreview: true,
+  });
+  const settings = await prepareDocumentPreviewSettings(
+    instance.root,
+    discovery.ports,
+    {
+      repo: instance.source?.repo,
+      fallbackPort,
+      incompleteDiscovery: discovery.incomplete,
+      onMoved: (message) => log?.(message.trim()),
+    },
+  );
+  const previewEnv = documentPreviewEnvironment(settings);
+  if (
+    parsedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS !==
+      previewEnv.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS ||
+    parsedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN !==
+      previewEnv.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN
+  ) {
+    await syncNativeEnvDocumentPreview(instance.root, settings);
+  }
+  return {
+    ...parsedNativeEnv,
+    ...previewEnv,
+  };
 }
 
 /**
@@ -3592,7 +3799,7 @@ export async function switchNativeRelease(
       );
     }
 
-    const { baseEnv, proxyEnv, identityKey, voiceBin } =
+    const { baseEnv, parsedNativeEnv, proxyEnv, identityKey, voiceBin } =
       await loadSwitchServiceEnvironment(instance, home, signal);
 
     const switchTeamhub = targetServices.has("teamhub");
@@ -3668,6 +3875,31 @@ export async function switchNativeRelease(
       }
 
       if (teamhubCmd) {
+        const supportsDedicatedPreview =
+          await binarySupportsDocumentPreviewListener(teamhubCmd.command);
+        const effectiveNativeEnv = supportsDedicatedPreview
+          ? await ensureAvailableDocumentPreviewEnv(
+              instance,
+              parsedNativeEnv,
+              log,
+            )
+          : parsedNativeEnv;
+        const { env: teamhubEnv, previewOrigin } =
+          applyTeamHubDocumentPreviewEnv(
+            {
+              ...baseEnv,
+              ...proxyEnv,
+              ...teamhubCmd.env,
+              TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
+              ...(identityKey
+                ? { TEAMHUB_LOCAL_IDENTITY_KEY: identityKey }
+                : {}),
+              ...(voiceBin ? { TEAMHUB_VOICE_TOOLS_BIN: voiceBin } : {}),
+            },
+            effectiveNativeEnv,
+            instance.origin,
+            supportsDedicatedPreview,
+          );
         log?.(`Starting teamhub (${release.modules.backend.artifactId}).`);
         await startNativeProcess({
           root: instance.root,
@@ -3675,20 +3907,14 @@ export async function switchNativeRelease(
           executable: teamhubCmd.command,
           args: [...teamhubCmd.args],
           cwd: teamhubCmd.cwd,
-          env: {
-            ...baseEnv,
-            ...proxyEnv,
-            ...teamhubCmd.env,
-            TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
-            ...(identityKey ? { TEAMHUB_LOCAL_IDENTITY_KEY: identityKey } : {}),
-            ...(voiceBin ? { TEAMHUB_VOICE_TOOLS_BIN: voiceBin } : {}),
-          },
+          env: teamhubEnv,
           redactions: identityKey ? [identityKey] : [],
           signal,
           settings: JSON.stringify({
             release: release.appVersion,
             artifactId: release.modules.backend.artifactId,
             proxy: proxyEnv.HTTPS_PROXY ?? "",
+            documentPreviewOrigin: previewOrigin,
           }),
           restartOnConfigurationChange: true,
           restartOnExit: SERVICE_RESTART_POLICY,
@@ -3897,6 +4123,7 @@ async function restoreBaselineServicesLocked(
   const releaseVersion = options.releaseVersion ?? "baseline";
   const {
     baseEnv: loadedEnv,
+    parsedNativeEnv,
     proxyEnv,
     identityKey,
     voiceBin,
@@ -3965,14 +4192,35 @@ async function restoreBaselineServicesLocked(
     }
 
     if (restoreTeamhub) {
-      const teamhubEnv: NodeJS.ProcessEnv = {
-        ...baselineEnv,
-        ...proxyEnv,
-        GIN_MODE: "release",
-        TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
-        ...(identityKey ? { TEAMHUB_LOCAL_IDENTITY_KEY: identityKey } : {}),
-        ...(voiceBin ? { TEAMHUB_VOICE_TOOLS_BIN: voiceBin } : {}),
-      };
+      const supportsDedicatedPreview =
+        await teamHubTargetSupportsDocumentPreviewListener(
+          prebuiltTeamhub ? { binaryPath: prebuiltTeamhub } : { repo },
+        );
+      const effectiveNativeEnv = supportsDedicatedPreview
+        ? await ensureAvailableDocumentPreviewEnv(
+            instance,
+            parsedNativeEnv,
+            log,
+          )
+        : parsedNativeEnv;
+      const { env: teamhubEnv, previewOrigin } = applyTeamHubDocumentPreviewEnv(
+        {
+          ...baselineEnv,
+          ...proxyEnv,
+          GIN_MODE: "release",
+          TEAMHUB_WRITE_FENCE_FILE: upgradeWriteFencePath(home),
+          ...(identityKey ? { TEAMHUB_LOCAL_IDENTITY_KEY: identityKey } : {}),
+          ...(voiceBin ? { TEAMHUB_VOICE_TOOLS_BIN: voiceBin } : {}),
+        },
+        effectiveNativeEnv,
+        instance.origin,
+        supportsDedicatedPreview,
+      );
+      const baselineTeamhubSettings = JSON.stringify({
+        release: releaseVersion,
+        proxy: proxyEnv.HTTPS_PROXY ?? "",
+        documentPreviewOrigin: previewOrigin,
+      });
       if (prebuiltTeamhub) {
         const teamhubCwd = existsSync(path.join(repo, "apps", "teamhub"))
           ? path.join(repo, "apps", "teamhub")
@@ -3987,10 +4235,7 @@ async function restoreBaselineServicesLocked(
           env: teamhubEnv,
           redactions,
           signal,
-          settings: JSON.stringify({
-            release: releaseVersion,
-            proxy: proxyEnv.HTTPS_PROXY ?? "",
-          }),
+          settings: baselineTeamhubSettings,
           restartOnConfigurationChange: true,
           restartOnExit: SERVICE_RESTART_POLICY,
           releaseVersion,
@@ -3998,19 +4243,28 @@ async function restoreBaselineServicesLocked(
         restarted.push("teamhub");
       } else {
         log?.("Restoring baseline teamhub via source-native.mjs.");
+        // Pass LOCAL_ENV_FILE explicitly because `native.env` omits it while
+        // `scripts/source-native.mjs` reads it through `localEnvironment()`.
+        // When the checkout lacks dedicated preview support, set an empty
+        // string so `localEnvironment()` does not re-inject the address from
+        // `native.env`.
+        const sourceTeamhubEnv: NodeJS.ProcessEnv = {
+          ...teamhubEnv,
+          LOCAL_ENV_FILE: path.join(instance.root, "native.env"),
+          ...(!supportsDedicatedPreview
+            ? { TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS: "" }
+            : {}),
+        };
         await startNativeProcess({
           root: instance.root,
           name: "teamhub",
           executable: process.execPath,
           args: [sourceNativeScript, "teamhub"],
           cwd: repo,
-          env: teamhubEnv,
+          env: sourceTeamhubEnv,
           redactions,
           signal,
-          settings: JSON.stringify({
-            release: releaseVersion,
-            proxy: proxyEnv.HTTPS_PROXY ?? "",
-          }),
+          settings: baselineTeamhubSettings,
           restartOnConfigurationChange: true,
           restartOnExit: SERVICE_RESTART_POLICY,
           releaseVersion,
@@ -4058,7 +4312,10 @@ async function restoreBaselineServicesLocked(
           executable: process.execPath,
           args: [sourceNativeScript, "node-services"],
           cwd: repo,
-          env: nsEnv,
+          env: {
+            ...nsEnv,
+            LOCAL_ENV_FILE: path.join(instance.root, "native.env"),
+          },
           redactions,
           signal,
           settings: JSON.stringify({
@@ -4107,7 +4364,10 @@ async function restoreBaselineServicesLocked(
         executable: process.execPath,
         args: [sourceNativeScript, "web"],
         cwd: repo,
-        env: webBaselineEnv,
+        env: {
+          ...webBaselineEnv,
+          LOCAL_ENV_FILE: path.join(instance.root, "native.env"),
+        },
         redactions,
         signal,
         settings: JSON.stringify({ release: releaseVersion }),

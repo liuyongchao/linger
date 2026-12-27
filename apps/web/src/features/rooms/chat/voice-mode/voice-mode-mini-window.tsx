@@ -963,7 +963,7 @@ const Bubble = memo(function Bubble({
       <p
         className={`max-w-[85%] whitespace-pre-wrap break-words text-[14px] leading-5 ${
           own
-            ? "rounded-2xl bg-primary px-3 py-1.5 text-primary-foreground"
+            ? "rounded-2xl bg-(--chat-own-bubble-bg) px-3 py-1.5 text-(--chat-own-bubble-text)"
             : agent
               ? "px-1 text-foreground"
               : "rounded-2xl bg-muted px-3 py-1.5 text-foreground"

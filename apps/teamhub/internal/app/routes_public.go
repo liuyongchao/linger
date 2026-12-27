@@ -232,6 +232,7 @@ func (a *App) publicRoutes() []contractRoute {
 		route(http.MethodPost, "/v0/tenants/:tenantId/me/library/documents/move", nil, session, a.moveLibraryDocuments),
 		route(http.MethodPost, "/v0/tenants/:tenantId/me/library/documents/trash", nil, session, a.trashLibraryDocuments),
 		route(http.MethodDelete, "/v0/tenants/:tenantId/me/meetings/:captureSessionId", nil, session, a.hideMeeting),
+		route(http.MethodPost, "/v0/tenants/:tenantId/me/meetings/:captureSessionId/summary/regenerate", nil, session, a.regenerateMeetingSummary),
 		route(http.MethodGet, "/v0/tenants/:tenantId/me/pocket-notes", httpapi.ListPocketNotesParams{}, session, a.listPocketNotes),
 		route(http.MethodDelete, "/v0/tenants/:tenantId/me/pocket-notes/:noteDate", nil, session, a.deletePocketNote),
 		route(http.MethodPut, "/v0/tenants/:tenantId/me/pocket-notes/today", nil, session, a.putTodayPocketNote),

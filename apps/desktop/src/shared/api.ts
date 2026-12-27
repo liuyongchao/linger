@@ -154,6 +154,10 @@ export interface SetupTelemetryState {
 
 export type SetupTelemetryDecision = "share" | "dismiss";
 
+export type DesktopUpdateFailurePhase = "check" | "install";
+
+export type DesktopUpdateFailureCode = "network" | "server" | "unknown";
+
 // The updater's progress as the page sees it; the same states the tray shows.
 export type DesktopUpdateState =
   | { readonly kind: "idle" }
@@ -174,7 +178,12 @@ export type DesktopUpdateState =
         readonly changedModules: readonly string[];
       };
     }
-  | { readonly kind: "failed"; readonly error: string };
+  | {
+      readonly kind: "failed";
+      readonly error: string;
+      readonly phase?: DesktopUpdateFailurePhase;
+      readonly errorCode?: DesktopUpdateFailureCode;
+    };
 
 // A rectangle in the page's CSS pixels, relative to its viewport.
 export interface PreviewBounds {
@@ -184,12 +193,29 @@ export interface PreviewBounds {
   readonly height: number;
 }
 
-// Reported after each navigation of a view. The page learns the address,
-// which may carry a site's tokens, but never the view's content.
+export type PreviewLoadErrorKind =
+  | "network"
+  | "dns"
+  | "certificate"
+  | "timeout"
+  | "unknown";
+
+export interface PreviewLoadError {
+  readonly code: number;
+  readonly description: string;
+  readonly kind: PreviewLoadErrorKind;
+  readonly url: string;
+}
+
+// Reported after each navigation, loading state change, or main-frame load
+// failure of a view. The page learns the address, loading flag, and error
+// classification, never the view's content.
 export interface PreviewViewState {
   readonly url: string;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
+  readonly loading?: boolean;
+  readonly error?: PreviewLoadError | null;
 }
 
 export type PreviewCommand = "back" | "forward" | "reload";
@@ -558,6 +584,10 @@ export const VOICE_ISLAND_SHADOW_INSET = 16;
 export function framelessVoiceIslandInset(platform: string): number {
   return supportsFramelessVoiceIsland(platform) ? VOICE_ISLAND_SHADOW_INSET : 0;
 }
+
+// The three Windows caption buttons drawn over the page's top right corner, in
+// pixels at 100% page zoom. The height is the page's header height.
+export const CAPTION_BUTTONS = { width: 138, height: 44 } as const;
 
 export const IPC = {
   computerStatus: "computer.status",

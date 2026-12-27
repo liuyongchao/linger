@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type { LiveTool } from "@linger/service-kit/live-voice-prompt";
 import type {
   components as NodeServicesInternalComponents,
   paths as NodeServicesInternalPaths,
 } from "@linger/wire-contracts/node-services-internal/types";
-import type { LiveFunctionCall, LiveTool } from "./live-session.js";
+import type { LiveFunctionCall } from "./live-session.js";
 
 const SSE_EVENT_SEPARATOR_RE = /\r?\n\r?\n/;
 

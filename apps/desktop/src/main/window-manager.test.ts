@@ -1412,7 +1412,6 @@ describe("WindowManagerModule", () => {
         .mock.calls.filter(([channel]) => channel === SHELL_IPC.state)
         .at(-1)![1];
       expect(await getState(sender as never)).toEqual({
-        platform: "linux",
         maximized: false,
         focused: true,
       });
@@ -1457,28 +1456,43 @@ describe("WindowManagerModule", () => {
 
   it("keeps keyboard focus on another child view (such as a preview) when the window is refocused", async () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-    for (const value of ["linux", "win32"] as const) {
-      Object.defineProperty(process, "platform", { value });
-      try {
-        state.windows.length = 0;
-        state.views.length = 0;
-        const { host } = setup({ serverUrl: "http://localhost:3000" });
-        await host.start();
-        const titlebar = titlebarView()!.webContents;
-        const content = contentView().webContents;
-        const preview = new state.MockWebContentsView();
-        preview.webContents.focused = true;
-        titlebar.focused = false;
-        content.focused = false;
+    Object.defineProperty(process, "platform", { value: "linux" });
+    try {
+      const { host } = setup({ serverUrl: "http://localhost:3000" });
+      await host.start();
+      const titlebar = titlebarView()!.webContents;
+      const content = contentView().webContents;
+      const preview = new state.MockWebContentsView();
+      preview.webContents.focused = true;
+      titlebar.focused = false;
+      content.focused = false;
 
-        const before = vi.mocked(content.focus).mock.calls.length;
-        state.windows.at(-1)!.emit("focus");
-        expect(content.focus).toHaveBeenCalledTimes(before);
-        expect(preview.webContents.isFocused()).toBe(true);
-        await host.stop("quit");
-      } finally {
-        Object.defineProperty(process, "platform", platform);
-      }
+      const before = vi.mocked(content.focus).mock.calls.length;
+      state.windows.at(-1)!.emit("focus");
+      expect(content.focus).toHaveBeenCalledTimes(before);
+      expect(preview.webContents.isFocused()).toBe(true);
+      await host.stop("quit");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+
+  it("runs the page full height under the Windows caption buttons", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const { host } = setup({ serverUrl: "http://localhost:3000" });
+      await host.start();
+      expect(titlebarView()).toBeUndefined();
+      expect(contentView().setBounds).toHaveBeenLastCalledWith({
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 820,
+      });
+      await host.stop("quit");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
     }
   });
 
@@ -2589,8 +2603,8 @@ describe("WindowManagerModule macOS microphone permissions", () => {
 
   it("allows fullscreen permission for the trusted server origin and hides titlebar/traffic lights during HTML fullscreen", async () => {
     const platformDesc = Object.getOwnPropertyDescriptor(process, "platform")!;
-    // 1. Linux/Windows: custom titlebar collapses on enter-html-full-screen and restores on leave.
-    Object.defineProperty(process, "platform", { value: "win32" });
+    // 1. Linux: custom titlebar collapses on enter-html-full-screen and restores on leave.
+    Object.defineProperty(process, "platform", { value: "linux" });
     try {
       const { host } = setup({ serverUrl: "http://127.0.0.1:3000" });
       await host.start();

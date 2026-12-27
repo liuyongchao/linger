@@ -25,6 +25,7 @@ import { useT } from "@/i18n/use-translation";
 import {
   requestedVoiceModelSnapshot,
   useVoiceModelActionState,
+  useVoiceModelPrewarm,
   type RequestedVoiceModelSnapshot,
 } from "./use-voice-model-action-state";
 import { voiceSettingsMessages as m } from "./voice-settings.messages";
@@ -174,7 +175,7 @@ function useLocalTtsLibrary({
   const canRefresh = Boolean(
     computerId && !computerOffline && view?.viewer_is_owner,
   );
-  const canAct = Boolean(canRefresh && view?.available);
+  const canAct = Boolean(canRefresh && view?.available && !view.remote);
 
   const refreshMutation = useMutation({
     mutationFn: async () => {
@@ -459,46 +460,16 @@ export function VoiceTtsSection({
       library.selectedModel.state === "loaded"),
   );
 
-  // Silently pre-warm the active idle local TTS model while the user visits
-  // Voice Settings or switches models so Voice Mode starts hot.
-  const prewarmedModelRef = useRef<string | null>(null);
-  const selectedModelId = library.selectedModel?.id;
-  const selectedModelState = library.selectedModel?.state;
-  const selectedModelHasError = Boolean(library.selectedModel?.error);
-  useEffect(() => {
-    if (
-      !localEngineActive ||
-      !library.canAct ||
-      !computerId ||
-      !selectedModelId ||
-      selectedModelState !== "idle" ||
-      selectedModelHasError
-    ) {
-      return;
-    }
-    const key = `${computerId}:${selectedModelId}`;
-    if (prewarmedModelRef.current === key) return;
-    prewarmedModelRef.current = key;
-    const keepLoadedSeconds =
-      settings.tts_coexist_policy === "keep_both" ? 900 : 600;
-    void actOnLocalComputerTts(client, tenantId, computerId, {
-      action: "load",
-      keep_loaded_seconds: keepLoadedSeconds,
-      model_id: selectedModelId,
-      use_gpu: settings.use_gpu,
-    }).catch(() => undefined);
-  }, [
-    client,
+  useVoiceModelPrewarm(
     computerId,
-    library.canAct,
-    localEngineActive,
-    selectedModelHasError,
-    selectedModelId,
-    selectedModelState,
-    settings.tts_coexist_policy,
-    settings.use_gpu,
-    tenantId,
-  ]);
+    localEngineActive && library.canAct ? library.selectedModel : undefined,
+    (target, modelId) =>
+      actOnLocalComputerTts(client, tenantId, target, {
+        action: "load",
+        model_id: modelId,
+        use_gpu: settings.use_gpu,
+      }),
+  );
 
   const staticPreviewUrl = staticTtsPreviewUrl(
     library.selectedModel?.id,

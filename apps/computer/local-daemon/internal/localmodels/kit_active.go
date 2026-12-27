@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
 
@@ -520,8 +521,8 @@ func verifyKitDirectory(cleanRoot, rawKitDir, target string, expected *KitManife
 	}
 	if doc.Platform+"-"+doc.Arch != target ||
 		(expected != nil && doc.SourceCommit != expected.SourceCommit) ||
-		!safeRelativeKitPath(doc.Python) ||
-		!safeRelativeKitPath(doc.ModuleDir) ||
+		!artifact.SafeRelativePath(doc.Python) ||
+		!artifact.SafeRelativePath(doc.ModuleDir) ||
 		len(doc.Assets) == 0 {
 		return "", "", "", fmt.Errorf("%s kit tool.json metadata invalid", kind)
 	}
@@ -565,7 +566,7 @@ func verifyToolPythonRuntimeMatch(target, docPython string, rt kitToolPythonRunt
 		!kitHex64Pattern.MatchString(rt.SHA256) ||
 		!kitHex64Pattern.MatchString(rt.ManifestSHA256) ||
 		rt.Bytes <= 0 || rt.Bytes > MaxKitArchiveBytes ||
-		!safeRelativeKitPath(rt.Python) ||
+		!artifact.SafeRelativePath(rt.Python) ||
 		rt.Python != docPython {
 		return errors.New("tool.json pythonRuntime metadata invalid")
 	}
@@ -598,7 +599,7 @@ func manifestRuntimeToToolRuntime(rt KitManifestPythonRuntime) kitToolPythonRunt
 }
 
 func verifyRuntimeDirectory(cleanRoot, target string, rt kitToolPythonRuntime) (pythonPath, runtimeDir string, err error) {
-	if !kitHex64Pattern.MatchString(rt.SHA256) || !kitHex64Pattern.MatchString(rt.ManifestSHA256) || !safeRelativeKitPath(rt.Python) {
+	if !kitHex64Pattern.MatchString(rt.SHA256) || !kitHex64Pattern.MatchString(rt.ManifestSHA256) || !artifact.SafeRelativePath(rt.Python) {
 		return "", "", errors.New("invalid pythonRuntime reference")
 	}
 	pythonRoot := filepath.Join(cleanRoot, kitRuntimesDirName)
@@ -646,28 +647,8 @@ func verifyRuntimeDirectory(cleanRoot, target string, rt kitToolPythonRuntime) (
 	return pythonPath, expectedDir, nil
 }
 
-func safeRelativeKitPath(raw string) bool {
-	if raw == "" || strings.HasPrefix(raw, "/") || strings.Contains(raw, "\\") || strings.Contains(raw, ":") {
-		return false
-	}
-	for segment := range strings.SplitSeq(raw, "/") {
-		if segment == "" || segment == "." || segment == ".." {
-			return false
-		}
-		for i := range len(segment) {
-			if segment[i] < 32 {
-				return false
-			}
-		}
-		if strings.HasSuffix(segment, ".") || strings.HasSuffix(segment, " ") {
-			return false
-		}
-	}
-	return true
-}
-
 func verifyRelativeKitEntry(kitDir, rel string, expectDir bool) (string, error) {
-	if !safeRelativeKitPath(rel) {
+	if !artifact.SafeRelativePath(rel) {
 		return "", errors.New("unsafe relative path")
 	}
 	segments := strings.Split(rel, "/")

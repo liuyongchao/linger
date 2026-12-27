@@ -608,6 +608,7 @@ export class RunLoop {
         signal,
       });
       if (result.status !== "compacted") return result;
+      this.#state.onSessionCompacted?.();
       await this.#commitDurably(() =>
         this.#state.setRuntimeSession(this.#runtimeSession),
       );
@@ -2377,6 +2378,13 @@ export class RunLoop {
       });
       return;
     }
+    // The Daemon reports a compaction that ends before run.started only as this
+    // return to working.
+    if (
+      event.status === "working" &&
+      execution.startupActivity?.title === "context_compaction"
+    )
+      this.#state.onSessionCompacted?.();
     this.#finishStartupActivity(execution, "succeeded");
     this.#queuePreStartUpdate(execution, {
       type: "status.changed",
@@ -2616,19 +2624,24 @@ export class RunLoop {
         onProgressEvent?.(event);
         // The first native compaction continues the recovery already visible during startup.
         if (
+          event.type === "activity.started" &&
+          event.kind === "recovery" &&
+          event.title === "context_compaction"
+        ) {
+          nativeCompactionId = event.activityId;
+        } else if (
           startupCompactionId &&
           !nativeCompactionId &&
           event.type !== "run.started"
         ) {
-          if (
-            event.type === "activity.started" &&
-            event.kind === "recovery" &&
-            event.title === "context_compaction"
-          ) {
-            nativeCompactionId = event.activityId;
-          } else {
-            cancelUnfinishedCompaction();
-          }
+          cancelUnfinishedCompaction();
+        }
+        if (
+          event.type === "activity.finished" &&
+          event.activityId === nativeCompactionId &&
+          event.outcome === "succeeded"
+        ) {
+          this.#state.onSessionCompacted?.();
         }
         for (const update of this.#onRunEvent(event)) {
           if (

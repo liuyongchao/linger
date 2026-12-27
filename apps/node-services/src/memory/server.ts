@@ -45,6 +45,11 @@ import {
   listMemoryEntries,
   MemoryBrowserNotFoundError,
 } from "./memory-browser.js";
+import {
+  MeetingRegenerateNotFoundError,
+  MeetingSummaryRegenerateUnavailableError,
+} from "./meeting-browser.js";
+import { SESSION_ID_PATTERN } from "./session-source.js";
 import type { ChunkSearchProvider, MemoryChunkIndex } from "./chunk-index.js";
 import type { SessionFactIndex } from "./session-fact-index.js";
 import { writeMemoryLog } from "./run-telemetry.js";
@@ -71,6 +76,13 @@ export async function startMemoryServer(options: {
   contextWindow?: typeof memoryContextWindow;
   listMemoryEntries?: typeof listMemoryEntries;
   getMemoryEntry?: typeof getMemoryEntry;
+  regenerateMeetingSummary?: (input: {
+    tenantId: string;
+    ownerActorId: string;
+    captureId: string;
+  }) => Promise<
+    NodeServicesInternal["schemas"]["MeetingSummaryRegenerateResult"]
+  >;
   chunkSearch?: ChunkSearchProvider;
   chunkFailures?: Pick<MemoryChunkIndex, "failedSources">;
   factFailures?: Pick<SessionFactIndex, "failures">;
@@ -152,6 +164,61 @@ export async function startMemoryServer(options: {
             404,
             "memory_not_found",
             "Memory entry was not found",
+          );
+        }
+        throw error;
+      }
+    },
+  );
+  app.post(
+    "/internal/v1/memory/meetings/:captureSessionId/regenerate",
+    requireAuth,
+    async (context) => {
+      const captureId = context.req.param("captureSessionId");
+      if (!SESSION_ID_PATTERN.test(captureId)) {
+        return respondError(
+          context,
+          400,
+          "invalid_request",
+          "Capture ID is invalid",
+        );
+      }
+      const input = parseMeetingSummaryRegenerateRequest(
+        await readJsonBody(context),
+      );
+      if (!options.regenerateMeetingSummary) {
+        return respondError(
+          context,
+          503,
+          "query_unavailable",
+          "Meeting summary regeneration is unavailable",
+        );
+      }
+      try {
+        return respondJson(
+          context,
+          200,
+          await options.regenerateMeetingSummary({
+            tenantId: input.tenant_id,
+            ownerActorId: input.owner_actor_id,
+            captureId,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof MeetingRegenerateNotFoundError) {
+          return respondError(
+            context,
+            404,
+            "memory_not_found",
+            "Meeting was not found",
+          );
+        }
+        if (error instanceof MeetingSummaryRegenerateUnavailableError) {
+          return respondError(
+            context,
+            409,
+            "regeneration_unavailable",
+            error.message,
           );
         }
         throw error;
@@ -785,6 +852,25 @@ type PocketNoteTrackingRefreshRequest =
   NodeServicesInternal["schemas"]["PocketNoteTrackingRefreshRequest"];
 type ProfileMemorySyncRequest =
   NodeServicesInternal["schemas"]["ProfileMemorySyncRequest"];
+type MeetingSummaryRegenerateRequest =
+  NodeServicesInternal["schemas"]["MeetingSummaryRegenerateRequest"];
+
+function parseMeetingSummaryRegenerateRequest(
+  value: unknown,
+): MeetingSummaryRegenerateRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("Request body must be an object");
+  }
+  const input = value as Record<string, unknown>;
+  if (
+    Object.keys(input).sort().join("\0") !== "owner_actor_id\0tenant_id" ||
+    !isId(input.owner_actor_id) ||
+    !isId(input.tenant_id)
+  ) {
+    throw new TypeError("Request body is invalid");
+  }
+  return input as unknown as MeetingSummaryRegenerateRequest;
+}
 
 function parsePocketNoteTrackingRefresh(
   value: unknown,

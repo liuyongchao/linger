@@ -30,6 +30,7 @@ export function parseInstallerArguments(args: string[]) {
     migrate?: boolean;
     stop?: boolean;
     skipLocalModels?: boolean;
+    appDir?: string;
     daemonStateDirectory?: string;
     requestedAt?: number;
     stopServices?: ("teamhub" | "node-services" | "web")[];
@@ -110,6 +111,7 @@ export function parseInstallerArguments(args: string[]) {
       ![
         "--home",
         "--extra-home",
+        "--app-dir",
         "--daemon-state-dir",
         "--requested-at",
         "--port",
@@ -133,7 +135,8 @@ export function parseInstallerArguments(args: string[]) {
     else if (flag === "--extra-home") {
       options.extraHomes ??= [];
       options.extraHomes.push(path.resolve(value));
-    } else if (flag === "--daemon-state-dir")
+    } else if (flag === "--app-dir") options.appDir = path.resolve(value);
+    else if (flag === "--daemon-state-dir")
       options.daemonStateDirectory = path.resolve(value);
     else if (flag === "--inspect-target")
       options.inspectTarget = path.resolve(value);
@@ -226,6 +229,8 @@ export function parseInstallerArguments(args: string[]) {
     throw new Error("Stop needs an instance.");
   if (options.extraHomes && !options.stop)
     throw new Error("--extra-home requires --stop.");
+  if (options.appDir && !options.stop)
+    throw new Error("--app-dir requires --stop.");
   if (options.skipLocalModels && !options.stop)
     throw new Error("--skip-localmodels requires --stop.");
   if (options.requestedAt !== undefined && !options.stop)
@@ -549,6 +554,7 @@ async function stopInstallation(
     home: options.home,
     ...(options.extraHomes ? { extraHomes: options.extraHomes } : {}),
     ...(options.skipLocalModels ? { skipLocalModels: true } : {}),
+    ...(options.appDir ? { appDir: options.appDir } : {}),
     ...(options.daemonStateDirectory
       ? { daemonStateDirectory: options.daemonStateDirectory }
       : {}),

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 )
 
 func TestDownloadSourcePreferenceSurvivesRedetectAndRejectsSymlinks(t *testing.T) {
@@ -36,7 +38,7 @@ func TestDownloadSourcePreferenceSurvivesRedetectAndRejectsSymlinks(t *testing.T
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal(raw, &saved); err != nil || saved["schema"] != installerRegionSchema || saved["method"] != "user" || saved["region"] != "cn" {
+	if err := json.Unmarshal(raw, &saved); err != nil || saved["schema"] != artifact.InstallerRegionSchema || saved["method"] != "user" || saved["region"] != "cn" {
 		t.Fatalf("region file = %s (%v)", raw, err)
 	}
 	again, err := RedetectDownloadSource(nil, regionPath, legacyPath)
@@ -63,7 +65,7 @@ func TestDownloadSourcePreferenceSurvivesRedetectAndRejectsSymlinks(t *testing.T
 	if err := os.Symlink(outside, regionPath); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if got := ReadDownloadSourceState(nil, regionPath, legacyPath, time.Now().UTC()); got.EffectiveRegion != "" || got.Preference != "auto" {
+	if got := artifact.ReadDownloadSourceState(nil, regionPath, legacyPath, time.Now().UTC()); got.EffectiveRegion != "" || got.Preference != "auto" {
 		t.Fatalf("symlink state = %+v", got)
 	}
 	if _, err := SetDownloadSourcePreference(map[string]string{"SIMPLEX_REGION": "global"}, regionPath, legacyPath, "cn"); !errors.Is(err, ErrDownloadSourceEnvForced) {
@@ -79,7 +81,7 @@ func TestReadDownloadSourceStateUsesTheValidatedProbeRegion(t *testing.T) {
 	if err := os.WriteFile(regionPath, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadDownloadSourceState(nil, regionPath, "", time.Now().UTC())
+	got := artifact.ReadDownloadSourceState(nil, regionPath, "", time.Now().UTC())
 	if got.Preference != "auto" || got.EffectiveRegion != "cn" || got.Method != "probe" {
 		t.Fatalf("probe state = %+v", got)
 	}
@@ -143,27 +145,34 @@ func TestReadDownloadSourceStateLegacyConvergenceAndProxyReuse(t *testing.T) {
 		localmodelsPath := filepath.Join(state, "region.json")
 
 		writeJSON(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "global",
 			"resolved_at": resolved,
 			"method":      "probe",
 		})
 		writeJSON(t, legacyPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": now.Add(-72 * time.Hour).Format(time.RFC3339Nano),
 			"method":      "user",
 		})
 		writeJSON(t, localmodelsPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "global",
 			"resolved_at": resolved,
 			"method":      "probe",
 		})
 
-		got := ReadDownloadSourceState(nil, installerPath, legacyPath, now)
+		got := artifact.ReadDownloadSourceState(nil, installerPath, legacyPath, now)
 		if got.Preference != "cn" || got.EffectiveRegion != "cn" || got.Method != "user" {
 			t.Fatalf("legacy user state = %+v, want cn/user", got)
+		}
+
+		if region := artifact.RuntimeRegion(nil, filepath.Join(root, "runtime"), now); region != "cn" {
+			t.Fatalf("subscription download ignored legacy preference: %q", region)
+		}
+		if region := artifact.RuntimeRegion(nil, filepath.Join(root, "custom"), now); region != "" {
+			t.Fatalf("custom root inherited unrelated download preference: %q", region)
 		}
 
 		cleared, err := SetDownloadSourcePreference(nil, installerPath, legacyPath, "auto")
@@ -187,12 +196,12 @@ func TestReadDownloadSourceStateLegacyConvergenceAndProxyReuse(t *testing.T) {
 		installerPath := InstallerRegionFile(state)
 		legacyPath := LegacyRuntimeRegionFile(state)
 		writeJSON(t, legacyPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": resolved,
 			"method":      "probe",
 		})
-		got := ReadDownloadSourceState(nil, installerPath, legacyPath, now)
+		got := artifact.ReadDownloadSourceState(nil, installerPath, legacyPath, now)
 		if got.Preference != "auto" || got.EffectiveRegion != "" || got.Method != "" {
 			t.Fatalf("legacy probe state = %+v, want empty auto", got)
 		}
@@ -201,59 +210,59 @@ func TestReadDownloadSourceStateLegacyConvergenceAndProxyReuse(t *testing.T) {
 	t.Run("installer probe/fallback cache is reused across daemon proxy env and schema skew", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "region.json")
 		writeJSON(t, path, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": resolved,
 			"method":      "probe",
 		})
-		if got := ReadDownloadSourceState(nil, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
+		if got := artifact.ReadDownloadSourceState(nil, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
 			t.Fatalf("direct probe state = %+v, want cn/probe", got)
 		}
 		// Desktop injects system/login-shell HTTPS_PROXY into the daemon while the
 		// installer writes installer/region.json without HTTPS_PROXY; the daemon
 		// must still reuse the fresh cn probe.
-		if got := ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
+		if got := artifact.ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
 			t.Fatalf("daemon proxied probe state = %+v, want cn/probe", got)
 		}
 
 		// Older simplex.region/v1 schema stays readable.
 		writeJSON(t, path, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": resolved,
 			"method":      "probe",
 		})
-		if got := ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
+		if got := artifact.ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Method != "probe" {
 			t.Fatalf("legacy schema probe state = %+v, want cn/probe", got)
 		}
 
 		// Extra unknown future fields are tolerated on read.
 		writeJSON(t, path, map[string]any{
-			"schema":         installerRegionSchema,
+			"schema":         artifact.InstallerRegionSchema,
 			"region":         "global",
 			"resolved_at":    resolved,
 			"method":         "fallback",
 			"future_v2_meta": map[string]any{"nested": true},
 		})
-		if got := ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "global" || got.Method != "fallback" {
+		if got := artifact.ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "global" || got.Method != "fallback" {
 			t.Fatalf("future-field fallback state = %+v, want global/fallback", got)
 		}
-		if got := ReadDownloadSourceState(nil, path, "", now); got.EffectiveRegion != "global" || got.Method != "fallback" {
+		if got := artifact.ReadDownloadSourceState(nil, path, "", now); got.EffectiveRegion != "global" || got.Method != "fallback" {
 			t.Fatalf("direct fallback state = %+v, want global/fallback", got)
 		}
 
 		// User preference and env override remain authoritative under proxy env.
 		writeJSON(t, path, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": now.Add(-48 * time.Hour).Format(time.RFC3339Nano),
 			"method":      "user",
 		})
-		if got := ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Preference != "cn" || got.Method != "user" {
+		if got := artifact.ReadDownloadSourceState(proxyEnv, path, "", now); got.EffectiveRegion != "cn" || got.Preference != "cn" || got.Method != "user" {
 			t.Fatalf("user under proxy = %+v, want cn/user", got)
 		}
 		envForced := map[string]string{"SIMPLEX_REGION": "global", "HTTPS_PROXY": "http://127.0.0.1:7890"}
-		if got := ReadDownloadSourceState(envForced, path, "", now); got.EffectiveRegion != "global" || !got.EnvForced || got.Method != "env" {
+		if got := artifact.ReadDownloadSourceState(envForced, path, "", now); got.EffectiveRegion != "global" || !got.EnvForced || got.Method != "env" {
 			t.Fatalf("env forced under proxy = %+v, want global/env", got)
 		}
 	})
@@ -266,13 +275,13 @@ func TestReadDownloadSourceStateLegacyConvergenceAndProxyReuse(t *testing.T) {
 		localmodelsPath := filepath.Join(state, "region.json")
 
 		writeJSON(t, legacyPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "global",
 			"resolved_at": resolved,
 			"method":      "user",
 		})
 		writeJSON(t, localmodelsPath, map[string]any{
-			"schema":      legacyRegionSchema,
+			"schema":      artifact.LegacyRegionSchema,
 			"region":      "cn",
 			"resolved_at": resolved,
 			"method":      "probe",
@@ -287,7 +296,7 @@ func TestReadDownloadSourceStateLegacyConvergenceAndProxyReuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeJSON(t, installerPath, map[string]any{
-			"schema":      installerRegionSchema,
+			"schema":      artifact.InstallerRegionSchema,
 			"region":      "cn",
 			"resolved_at": resolved,
 			"method":      "probe",

@@ -40,7 +40,6 @@ export type DesktopAppManifestErrorCode =
   | "invalid_manifest"
   | "incompatible_cli_contract"
   | "incompatible_linger_version"
-  | "incompatible_runtime_baseline"
   | "unsupported_target"
   | "invalid_kit";
 
@@ -79,8 +78,6 @@ export interface VerifiedDesktopAppLocalmodelsTarget {
   readonly sha256: string;
   readonly bytes: number;
   readonly manifestSha256: string;
-  readonly runtimeVersions: Record<string, string>;
-  readonly runtimeBaselines: Record<string, string>;
   readonly pythonRuntime?: VerifiedDesktopAppPythonRuntime;
 }
 
@@ -89,8 +86,6 @@ export interface VerifyDesktopAppLocalmodelsOptions {
   readonly target: string;
   readonly lingerVersion?: string;
   readonly supportedCliContractMajors: readonly number[];
-  readonly minimumRuntimeBaselines: Readonly<Record<string, string>>;
-  readonly managedHarnessRuntimes: readonly string[];
   readonly isValidSemver: (value: string) => boolean;
   readonly compareSemver: (a: string, b: string) => -1 | 0 | 1;
 }
@@ -233,19 +228,6 @@ function validateExternalMirrors(
   );
 }
 
-function parseNonEmptyStringMap(value: unknown): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!isPlainRecord(value)) {
-    return result;
-  }
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === "string" && entry.trim()) {
-      result[key] = entry.trim();
-    }
-  }
-  return result;
-}
-
 function validateDesktopEnvelope(
   parsed: unknown,
   options: VerifyDesktopAppLocalmodelsOptions,
@@ -334,29 +316,6 @@ function validateCliContract(
     );
   }
   return cliContract;
-}
-
-function validateRuntimeBaselines(
-  rawBaselines: unknown,
-  options: VerifyDesktopAppLocalmodelsOptions,
-): Record<string, string> {
-  const runtimeBaselines = parseNonEmptyStringMap(rawBaselines);
-  for (const rt of options.managedHarnessRuntimes) {
-    const minVer = options.minimumRuntimeBaselines[rt]?.trim();
-    const gotVer = runtimeBaselines[rt];
-    if (minVer && gotVer) {
-      if (
-        !options.isValidSemver(gotVer) ||
-        options.compareSemver(gotVer, minVer) < 0
-      ) {
-        throw new DesktopAppManifestError(
-          "incompatible_runtime_baseline",
-          `runtime baseline ${rt}="${gotVer}" is below minimum ${minVer}`,
-        );
-      }
-    }
-  }
-  return runtimeBaselines;
 }
 
 function validatePythonRuntimeTarget(
@@ -468,11 +427,6 @@ export function verifyDesktopAppManifestLocalmodelsTarget(
     lmBundle,
     options.supportedCliContractMajors,
   );
-  const runtimeBaselines = validateRuntimeBaselines(
-    rawKit.runtimeBaselines,
-    options,
-  );
-  const runtimeVersions = parseNonEmptyStringMap(rawKit.runtimeVersions);
 
   const pyBundle = isPlainRecord(bundles?.["localmodels-python"])
     ? bundles["localmodels-python"]
@@ -499,8 +453,6 @@ export function verifyDesktopAppManifestLocalmodelsTarget(
     sha256,
     bytes: size,
     manifestSha256,
-    runtimeVersions,
-    runtimeBaselines,
     ...(pythonRuntime ? { pythonRuntime } : {}),
   };
 }

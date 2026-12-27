@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fetchArtifactBytes } from "./fetch.mjs";
 import { DEFAULT_FEED_BASE_URL, validateFeedUrl } from "./url.mjs";
 
-export const NEXT_CHANNEL_RELATIVE_PATH = "channels/v4/next/manifest.json";
+export const NEXT_CHANNEL_RELATIVE_PATH = "channels/v5/next/manifest.json";
 export const DEFAULT_NEXT_CHANNEL_URL = `${DEFAULT_FEED_BASE_URL}/${NEXT_CHANNEL_RELATIVE_PATH}`;
 
 const MAX_SIGNATURE_BYTES = 4096;
@@ -13,7 +13,7 @@ const FORBIDDEN_STABLE_CHANNEL_RE =
 function assertNotStableChannelPath(pathname, rawUrl) {
   if (FORBIDDEN_STABLE_CHANNEL_RE.test(pathname.replace(/\\/g, "/"))) {
     throw new Error(
-      `Refusing stable channel URL "${rawUrl}": polling must target channels/v4/next, never stable`,
+      `Refusing stable channel URL "${rawUrl}": polling must target channels/v5/next, never stable`,
     );
   }
 }

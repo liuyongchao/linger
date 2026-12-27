@@ -350,6 +350,12 @@ func TestProviderInstallationsMarkTheAPILink(t *testing.T) {
 	}
 }
 
+// A nil library catalog models a Computer without an installed Kit.
+func byokRuntimeCatalogs(diagnostics []provider.RuntimeDiagnostic, source *localmodels.OverlayState, creds *localmodels.ByokCredentials) []provider.RuntimeDiagnostic {
+	var catalog *localmodels.PiCatalog
+	return catalog.Merge(diagnostics, source, creds.PiCapabilities(), nil)
+}
+
 func TestByokRuntimeCatalogsShowTheEnteredModel(t *testing.T) {
 	diagnostics := []provider.RuntimeDiagnostic{
 		{Type: "pi", Models: []provider.RuntimeModel{
@@ -610,16 +616,15 @@ func TestByokRuntimeCatalogsAttachesEffectiveConcurrencyOnlyToByokModels(t *test
 		ModelLabel:   "vendor/model",
 	}
 
-	// Manual concurrency takes precedence over probed_slots and never touches local models.
-	manual := byokRuntimeCatalogs(diagnostics, byok, &localmodels.ByokCredentials{Concurrency: 6, ProbedSlots: 4})
+	// Manual concurrency never touches local models.
+	manual := byokRuntimeCatalogs(diagnostics, byok, &localmodels.ByokCredentials{Concurrency: 6})
 	if manual[0].Models[0].Concurrency != 6 || manual[0].Models[1].Concurrency != 0 {
 		t.Fatalf("manual concurrency models = %+v, want BYOK=6 local=0", manual[0].Models)
 	}
 
-	// Probed slots are used when manual concurrency is unset.
-	probed := byokRuntimeCatalogs(diagnostics, byok, &localmodels.ByokCredentials{ProbedSlots: 4})
-	if probed[0].Models[0].Concurrency != 4 || probed[0].Models[1].Concurrency != 0 {
-		t.Fatalf("probed concurrency models = %+v, want BYOK=4 local=0", probed[0].Models)
+	automatic := byokRuntimeCatalogs(diagnostics, byok, &localmodels.ByokCredentials{})
+	if automatic[0].Models[0].Concurrency != 0 {
+		t.Fatal("BYOK must leave automatic concurrency to the scheduler")
 	}
 
 	// Coexisting BYOK in local mode receives concurrency only on the BYOK entry
@@ -2943,7 +2948,7 @@ func TestDaemonPiDiscoveryPrecedence(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	stateDir := filepath.Join(home, "runtime", "localmodels", "state")
-	harness := localmodels.HarnessRoot(stateDir)
+	harness := provider.HarnessRoot(stateDir)
 	userBin := filepath.Join(root, "user-bin")
 	emptyBin := filepath.Join(root, "empty-bin")
 	bundledBin := filepath.Join(root, "bundled-bin")
@@ -3452,5 +3457,92 @@ func TestSyncManagedPiCompactionThresholdsUsesWithPiSettingsSync(t *testing.T) {
 	got, ok := parsed.Compaction.ModelOverrides["local-llama/qwen3.5"]
 	if !ok || got.ReserveTokens != 6144 || got.KeepRecentTokens != 2048 {
 		t.Fatalf("override = (%+v, %v), want reserve=6144 keep=2048", got, ok)
+	}
+}
+
+func TestOfflineInferenceStartup(t *testing.T) {
+	for _, tt := range []struct{ mode, runtime string }{{"subscription", "claude"}, {"byok", "pi"}} {
+		t.Run(tt.mode, func(t *testing.T) {
+			state := t.TempDir()
+			raw := []byte(`{"schema":"localmodels.model-source/v1","mode":"` + tt.mode + `","runtime":"` + tt.runtime + `","environment":{}}`)
+			path := filepath.Join(state, "model-source.json")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if overlay := localmodels.ReadOverlay(state); overlay == nil || overlay.Mode != tt.mode {
+				t.Fatal("missing saved source")
+			}
+			tool := &localmodels.Tool{ModuleDirectory: filepath.Join(state, "obsolete"), StateDirectory: state}
+			h := localmodels.NewToolHandleWithOrigin(tool, localmodels.KitOriginDev)
+			if err := prepareStartupKit(t.Context(), computerconfig.Config{LocalModels: &computerconfig.LocalModels{}}, state, h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Current() != nil {
+				t.Fatal("obsolete Kit was activated")
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(raw) {
+				t.Fatal("startup replaced saved source")
+			}
+		})
+	}
+}
+
+func TestOfflineKitUpdateRecovery(t *testing.T) {
+	for _, tc := range []string{"configured", "first install", "desktop"} {
+		t.Run(tc, func(t *testing.T) {
+			root := t.TempDir()
+			state := filepath.Join(root, "model-source")
+			computer := computerconfig.Config{StateDirectory: root}
+			doc := map[string]any{"state_directory": root}
+			tools, base := filepath.Join(root, "tools", "localmodels"), filepath.Join(root, "models")
+			if tc == "configured" {
+				tools, base = filepath.Join(root, "custom-tools"), filepath.Join(root, "custom-base")
+				dir := filepath.Join(tools, strings.Repeat("a", 64))
+				computer.LocalModels = &computerconfig.LocalModels{Python: filepath.Join(dir, "python"), ModuleDirectory: filepath.Join(dir, "modules"), StateDirectory: state, BaseDirectory: base}
+				doc["local_models"] = map[string]any{"state_directory": state, "base_directory": base}
+			}
+			if tc == "desktop" {
+				computer.Desktop = &computerconfig.Desktop{}
+				home := t.TempDir()
+				state = filepath.Join(home, "runtime", "localmodels", "state")
+				tools = filepath.Join(home, "tools", "localmodels")
+				base = filepath.Join(home, "runtime", "localmodels", "models")
+			}
+			path := filepath.Join(root, "computer.json")
+			raw, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			h := localmodels.NewToolHandle(nil)
+			feed := ""
+			if tc == "first install" {
+				feed = "https://example.test"
+			}
+			opts := buildDaemonKitUpdaterOptions(computer, path, h, nil, state, "0.2.6", feed, nil, nil, nil, nil, nil)
+			if opts.ToolsRoot != tools || opts.BaseDirectory != base || opts.StateDirectory != state {
+				t.Fatalf("lost recovery paths: %q %q %q", opts.ToolsRoot, opts.BaseDirectory, opts.StateDirectory)
+			}
+			u := localmodels.NewKitUpdater(opts)
+			defer u.Close()
+			if u.Status().State == localmodels.KitUpdateStateDisabled || h.Current() != nil {
+				t.Fatal("offline recovery needs an enabled updater without a runnable Kit")
+			}
+			for _, version := range []string{"first", "second"} {
+				py, mod := filepath.Join(root, version, "python"), filepath.Join(root, version, "modules")
+				if err := opts.UpdateComputerConfig(py, mod); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				var got struct {
+					LocalModels map[string]string `json:"local_models"`
+				}
+				if err != nil || json.Unmarshal(data, &got) != nil || got.LocalModels["python"] != py || got.LocalModels["module_directory"] != mod || got.LocalModels["state_directory"] != state || got.LocalModels["base_directory"] != base {
+					t.Fatal("incorrect installed Kit paths")
+				}
+			}
+		})
 	}
 }

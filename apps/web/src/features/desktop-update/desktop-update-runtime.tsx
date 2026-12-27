@@ -422,8 +422,17 @@ export function DesktopUpdateRuntime() {
         <DesktopUpdateOrb
           kind={orbKind}
           onToggle={() => {
-            if (open) setOpen(false);
-            else openPanelAndClearToast();
+            if (open) {
+              setOpen(false);
+            } else {
+              // Promote an in-flight background download when the user inspects
+              // its progress sheet so an interruption surfaces a retryable
+              // failure instead of reverting to idle ("Linger is up to date").
+              if (state?.kind === "downloading") {
+                void api.check().catch(() => undefined);
+              }
+              openPanelAndClearToast();
+            }
           }}
           open={open}
           state={state}

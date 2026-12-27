@@ -125,6 +125,15 @@ export {
   voiceSettingsQueryKey,
 };
 
+// Remote Kit publishes installed models. Selection is a user preference,
+// while configuration and model lifecycle belong to the deployment host.
+export function isRemoteAudio(
+  client: QueryClient | undefined,
+  key: ReturnType<typeof localSpeechQueryKey | typeof localTtsQueryKey>,
+) {
+  return client?.getQueryData<{ remote?: boolean }>(key)?.remote === true;
+}
+
 export function localSpeechActionMutationKey(
   tenantId: string,
   computerId: string,
@@ -262,20 +271,22 @@ export async function activateLocalSpeechModel(
     speech_provider: "local",
   });
   queryClient?.setQueryData(voiceSettingsQueryKey(tenantId), settings);
-  await configureLocalComputerSpeech(
-    client,
-    tenantId,
-    computerId,
-    settings,
-    modelId,
-  );
-  // Best-effort non-blocking prewarm so first-time runtime setup and weight
-  // loading happen before the user presses record.
-  void actOnLocalComputerSpeech(client, tenantId, computerId, {
-    action: "load",
-    model_id: modelId,
-    use_gpu: settings.use_gpu,
-  }).catch(() => undefined);
+  if (!isRemoteAudio(queryClient, localSpeechQueryKey(tenantId, computerId))) {
+    await configureLocalComputerSpeech(
+      client,
+      tenantId,
+      computerId,
+      settings,
+      modelId,
+    );
+    // Best-effort non-blocking prewarm so first-time runtime setup and weight
+    // loading happen before the user presses record.
+    void actOnLocalComputerSpeech(client, tenantId, computerId, {
+      action: "load",
+      model_id: modelId,
+      use_gpu: settings.use_gpu,
+    }).catch(() => undefined);
+  }
   const policy = await refreshVoiceMediaPolicy(client, tenantId);
   return { policy, settings };
 }

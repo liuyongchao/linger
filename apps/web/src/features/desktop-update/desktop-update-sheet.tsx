@@ -20,6 +20,10 @@ import {
 import { useTranslation } from "@/i18n/use-translation";
 
 import { desktopUpdateMessages as m } from "./desktop-update.messages";
+import {
+  resolveDesktopUpdateFailureCode,
+  resolveDesktopUpdateFailurePhase,
+} from "./update-error-copy";
 
 export type ResolvedSheetKind =
   | "ready"
@@ -205,6 +209,15 @@ export function DesktopUpdateSheet({
     normalizedCurrentVersion !== normalizedTargetVersion,
   );
 
+  const failedPhase =
+    state?.kind === "failed"
+      ? resolveDesktopUpdateFailurePhase(state)
+      : undefined;
+  const failedCode =
+    state?.kind === "failed"
+      ? resolveDesktopUpdateFailureCode(state)
+      : undefined;
+
   const subtitle = (() => {
     switch (kind) {
       case "ready": {
@@ -236,12 +249,26 @@ export function DesktopUpdateSheet({
         return t(m.subRollback, { version: fallbackVersion });
       }
       case "failed":
-        return t(m.subFailed, { version: normalizedCurrentVersion });
+        return failedPhase === "check"
+          ? t(m.subCheckFailed)
+          : t(m.subFailed, { version: normalizedCurrentVersion });
       case "checking":
         return t(m.subChecking);
       case "idle":
         return justUpdated ? t(m.subUpdated) : t(m.subUpToDate);
     }
+  })();
+
+  const failedBannerText = (() => {
+    if (kind !== "failed" || !failedPhase || !failedCode) return null;
+    if (failedPhase === "check") {
+      return failedCode === "network"
+        ? t(m.checkFailedNetworkBanner)
+        : t(m.checkFailedGenericBanner);
+    }
+    return failedCode === "network"
+      ? t(m.installFailedNetworkBanner)
+      : t(m.installFailedGenericBanner);
   })();
 
   const dlProgress = state?.kind === "downloading" ? state.progress : undefined;
@@ -440,14 +467,10 @@ export function DesktopUpdateSheet({
           </div>
         ) : null}
 
-        {kind === "failed" && state?.kind === "failed" ? (
-          <div
-            className="linger-upd-err-footnote"
-            role="alert"
-            title={state.error}
-          >
+        {kind === "failed" && failedBannerText ? (
+          <div className="linger-upd-err-footnote" role="alert">
             <span aria-hidden="true" className="linger-upd-err-dot" />
-            <span>{t(m.failedBanner, { error: state.error })}</span>
+            <span>{failedBannerText}</span>
           </div>
         ) : null}
 
@@ -460,7 +483,7 @@ export function DesktopUpdateSheet({
           <div className="linger-upd-actions">
             {kind === "downloading" ? (
               <button
-                className="linger-upd-btn linger-upd-btn-white"
+                className="linger-upd-btn"
                 data-autofocus-target
                 data-voice-close
                 onClick={onClose}
@@ -469,17 +492,13 @@ export function DesktopUpdateSheet({
                 {t(m.hide)}
               </button>
             ) : kind === "installing" ? (
-              <button
-                className="linger-upd-btn linger-upd-btn-primary"
-                disabled
-                type="button"
-              >
+              <button className="linger-upd-btn" disabled type="button">
                 {t(m.updatingCta)}
               </button>
             ) : kind === "waiting" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   data-voice-close
                   onClick={onClose}
@@ -487,18 +506,14 @@ export function DesktopUpdateSheet({
                 >
                   {t(m.notNow)}
                 </button>
-                <button
-                  className="linger-upd-btn linger-upd-btn-primary"
-                  disabled
-                  type="button"
-                >
+                <button className="linger-upd-btn" disabled type="button">
                   {t(m.waitingCta)}
                 </button>
               </>
             ) : kind === "rollback" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-voice-close
                   onClick={() => {
                     onDismissRollback();
@@ -509,7 +524,7 @@ export function DesktopUpdateSheet({
                   {t(m.notNow)}
                 </button>
                 <button
-                  className="linger-upd-btn linger-upd-btn-primary"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   onClick={() => {
                     onDismissRollback();
@@ -523,7 +538,7 @@ export function DesktopUpdateSheet({
             ) : kind === "failed" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-voice-close
                   onClick={onClose}
                   type="button"
@@ -531,18 +546,18 @@ export function DesktopUpdateSheet({
                   {t(m.notNow)}
                 </button>
                 <button
-                  className="linger-upd-btn linger-upd-btn-primary"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   onClick={onCheck}
                   type="button"
                 >
-                  {t(m.tryAgain)}
+                  {failedPhase === "check" ? t(m.tryCheckAgain) : t(m.tryAgain)}
                 </button>
               </>
             ) : kind === "available" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-voice-close
                   onClick={onClose}
                   type="button"
@@ -550,7 +565,7 @@ export function DesktopUpdateSheet({
                   {t(m.notNow)}
                 </button>
                 <button
-                  className="linger-upd-btn linger-upd-btn-primary"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   data-voice-risk="confirm"
                   onClick={() => {
@@ -565,7 +580,7 @@ export function DesktopUpdateSheet({
             ) : kind === "ready" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-voice-close
                   onClick={onClose}
                   type="button"
@@ -573,7 +588,7 @@ export function DesktopUpdateSheet({
                   {t(m.notNow)}
                 </button>
                 <button
-                  className="linger-upd-btn linger-upd-btn-primary"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   data-voice-risk="confirm"
                   onClick={onInstall}
@@ -585,7 +600,7 @@ export function DesktopUpdateSheet({
             ) : kind === "checking" ? (
               <>
                 <button
-                  className="linger-upd-btn linger-upd-btn-white"
+                  className="linger-upd-btn"
                   data-autofocus-target
                   data-voice-close
                   onClick={onClose}
@@ -593,17 +608,13 @@ export function DesktopUpdateSheet({
                 >
                   {t(m.close)}
                 </button>
-                <button
-                  className="linger-upd-btn linger-upd-btn-primary"
-                  disabled
-                  type="button"
-                >
+                <button className="linger-upd-btn" disabled type="button">
                   {t(m.checkingCta)}
                 </button>
               </>
             ) : (
               <button
-                className="linger-upd-btn linger-upd-btn-white"
+                className="linger-upd-btn"
                 data-autofocus-target
                 data-voice-close
                 onClick={onClose}

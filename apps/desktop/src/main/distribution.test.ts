@@ -40,8 +40,8 @@ const read = (target: string) =>
       url: string;
       sha256: string;
       sourceCommit: string;
-      runtimeVersions: Record<string, string>;
-      runtimeBaselines: Record<string, string>;
+      runtimeVersions?: Record<string, string>;
+      runtimeBaselines?: Record<string, string>;
     };
     nativeSources: unknown[];
     voiceTools: unknown[];
@@ -65,7 +65,9 @@ const ps1Pin = (name: string) =>
 // The release pins a Runtime set as `claude=2.1.311 codex=0.171.0 pi=1.5.2`.
 const runtimes = (name: string) =>
   Object.fromEntries(
-    (pin(name) ?? "").split(" ").map((entry) => entry.split("=")),
+    pin(name)!
+      .split(" ")
+      .map((entry) => entry.split("=")),
   );
 
 function parseStackKits(source: string): Record<string, string> {
@@ -156,14 +158,15 @@ describe("desktop distributions", () => {
       expect(value.localmodelsTool.sourceCommit).toBe(
         pin("STACK_SOURCE_COMMIT"),
       );
-      // The Daemon's Go tests check these against its Runtime minimums, so
-      // they must be the pinned release's, not a hand-entered copy.
-      expect(value.localmodelsTool.runtimeVersions).toEqual(
-        runtimes("STACK_RUNTIMES"),
-      );
-      expect(value.localmodelsTool.runtimeBaselines).toEqual(
-        runtimes("STACK_RUNTIME_BASELINES"),
-      );
+      // Older signed releases also carry Agent CLI metadata.
+      if (pin("STACK_RUNTIMES")) {
+        expect(value.localmodelsTool.runtimeVersions).toEqual(
+          runtimes("STACK_RUNTIMES"),
+        );
+        expect(value.localmodelsTool.runtimeBaselines).toEqual(
+          runtimes("STACK_RUNTIME_BASELINES"),
+        );
+      }
       const ps1Kit = stackKits[target];
       expect(ps1Kit).toBeTruthy();
       expect(tool.sha256).toBe(ps1Kit);

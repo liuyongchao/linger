@@ -2527,4 +2527,84 @@ describe("ReleaseOrchestratorModule & HealthWatchdogModule", () => {
       await host.stop("quit");
     }
   });
+
+  it("clears waiting/staged local updates on server.changed -> remote and blocks applyStaged on subsequent runtime.activity", async () => {
+    const home = await makeTempDir("linger-orch-remote-switch-");
+    const store = new BundleStoreModule({ home, target: "darwin-arm64" });
+    const watchdog = new HealthWatchdogModule();
+    const bus = new EventBus();
+    let localMode = true;
+    let activeOps = 1;
+    const restartServices = vi.fn(async () => {});
+
+    const orch = new ReleaseOrchestratorModule({
+      activeOperations: () => activeOps,
+      isLocalMode: async () => localMode,
+      completePauseMs: 0,
+      rollbackPauseMs: 0,
+      restartServices,
+      buildHealthProbes: () => [{ name: "backend", check: async () => true }],
+    });
+    const host = new ModuleHost(
+      [
+        {
+          name: "Config",
+          dependsOn: [],
+          start: async () => {},
+          stop: async () => {},
+        },
+        store,
+        watchdog,
+        orch,
+      ],
+      {
+        config: new ConfigStore(path.join(home, "config.json")),
+        log: noopLog,
+        bus,
+      },
+    );
+    await host.start();
+    try {
+      await store.writeReleaseDescriptor(
+        makeRelease("0.2.5", { backend: "1" }),
+      );
+      await store.beginPending({
+        appVersion: "0.2.5",
+        releaseFile: "releases/0.2.5/release.json",
+        updatedAt: new Date().toISOString(),
+      });
+      await store.commitPending();
+
+      await store.writeReleaseDescriptor(
+        makeRelease("0.2.6", { backend: "2" }),
+      );
+      await orch.onBundleStaged("0.2.6");
+      expect(orch.state()).toMatchObject({ kind: "ready", version: "0.2.6" });
+
+      // User requests install while a task is running -> orchestrator enters waiting state.
+      expect(await orch.applyStaged()).toBe(false);
+      expect(orch.state()).toMatchObject({ kind: "waiting", version: "0.2.6" });
+
+      // User switches to a remote server in the same process.
+      localMode = false;
+      bus.emit("server.changed", "https://team.example.com");
+      await vi.waitFor(() => {
+        expect(orch.state()).toEqual({ kind: "idle" });
+      });
+
+      // When running tasks later finish, runtime.activity(0) must NOT apply the old local bundle.
+      activeOps = 0;
+      bus.emit("runtime.activity", 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(restartServices).not.toHaveBeenCalled();
+
+      // Direct applyStaged() and late onBundleStaged() are also blocked in remote mode.
+      expect(await orch.applyStaged()).toBe(false);
+      await orch.onBundleStaged("0.2.6");
+      expect(orch.state()).toEqual({ kind: "idle" });
+      expect(restartServices).not.toHaveBeenCalled();
+    } finally {
+      await host.stop("quit");
+    }
+  });
 });

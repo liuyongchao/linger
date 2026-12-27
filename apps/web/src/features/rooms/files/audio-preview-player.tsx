@@ -206,7 +206,7 @@ export function AudioPreviewPlayer({
       <div className="mt-5 flex items-center">
         <button
           aria-label={t(playing ? m.pause : m.play)}
-          className="flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-app-focus"
+          className="flex size-12 items-center justify-center rounded-full bg-app-button text-foreground transition-colors hover:bg-app-button-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-app-focus"
           onClick={() => void togglePlayback()}
           type="button"
         >

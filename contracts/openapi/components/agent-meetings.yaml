@@ -1,0 +1,69 @@
+components:
+  schemas:
+    AgentMeetingListRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        cursor:
+          type: string
+          pattern: ^[0-9]{1,9}$
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+    AgentMeetingSummary:
+      type: object
+      additionalProperties: false
+      required:
+        [
+          capture_id,
+          title,
+          started_at,
+          summary_ready,
+          summary_status,
+          can_regenerate,
+        ]
+      properties:
+        capture_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        title:
+          type: string
+          minLength: 1
+          maxLength: 240
+        date:
+          type: string
+          format: date
+        started_at:
+          type: string
+          format: date-time
+        summary_ready:
+          type: boolean
+        summary_status:
+          $ref: "./memory-browser.yaml#/components/schemas/MeetingSummaryStatus"
+        can_regenerate:
+          type: boolean
+    AgentMeetingListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/AgentMeetingSummary"
+        next_cursor:
+          type: string
+          pattern: ^[0-9]{1,9}$
+    AgentMeetingRegenerateRequest:
+      type: object
+      additionalProperties: false
+      required: [capture_id]
+      properties:
+        capture_id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$

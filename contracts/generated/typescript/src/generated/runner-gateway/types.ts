@@ -76,11 +76,13 @@ export type ServiceFeature =
   | "local_models_download_source"
   | "local_models_forward_compat"
   | "local_speech_forward_compat"
+  | "remote_audio_metadata"
   | "windows_git_bash"
   | "local_models_kit_update"
   | "local_models_kit_current_engines"
   | "local_models_kit_auto_update"
   | "local_models_engine_upgrade"
+  | "local_models_inactive"
   | "byok_concurrency"
   | "model_invoke_delta"
   | "antigravity_model_source"
@@ -243,6 +245,10 @@ export type CapabilityLocalAsrTranscribeExecute = LocalSkillCommandIdentity & {
   language?: LocalSpeechLanguage;
   use_gpu?: boolean;
   keep_loaded_seconds?: number;
+  /**
+   * True for finals, false for previews. Presence negotiates loop feedback with this Agent.
+   */
+  is_final?: boolean;
   audio_wav_base64: string;
 };
 /**
@@ -568,9 +574,12 @@ export type ActiveOperation = OperationScope & {
 };
 export type NonNegativeInteger = number;
 /**
- * Why a Computer reports no model library: TOOL_NOT_INSTALLED when the Computer config names no localmodels tool, TOOL_FAILED when the tool did not answer library status.
+ * TOOL_NOT_INSTALLED means there is no Kit. TOOL_INACTIVE means an installed Kit is idle until requested. TOOL_FAILED means setup or library status failed.
  */
-export type LocalModelsUnavailableCode = "TOOL_NOT_INSTALLED" | "TOOL_FAILED";
+export type LocalModelsUnavailableCode =
+  | "TOOL_NOT_INSTALLED"
+  | "TOOL_INACTIVE"
+  | "TOOL_FAILED";
 /**
  * A place a model can live: gpu:<index>, system (RAM beside GPUs) or unified (RAM of a GPU-less or Apple silicon host).
  */
@@ -972,6 +981,10 @@ export type CapabilityLocalAsrTranscribeSucceeded =
     kind: "local_asr_transcribe";
     outcome: "succeeded";
     text: string;
+    /**
+     * A guarded preview needs a fresh final decode. Only send to Agents that supplied is_final.
+     */
+    loop_detected?: boolean;
     language?: string;
     duration?: number;
     model: string;
@@ -2945,6 +2958,10 @@ export interface RunnerLocalSpeech {
   local_speech: LocalSpeechSnapshot;
 }
 export interface LocalSpeechSnapshot {
+  /**
+   * The remote Kit host manages this deployment.
+   */
+  remote?: boolean;
   available: boolean;
   reason?: LocalSpeechUnavailableReason;
   observed_at: Timestamp;
@@ -3027,6 +3044,10 @@ export interface RunnerLocalTts {
   local_tts: LocalTtsSnapshot;
 }
 export interface LocalTtsSnapshot {
+  /**
+   * The remote Kit host manages this deployment.
+   */
+  remote?: boolean;
   available: boolean;
   reason?: LocalTtsUnavailableReason;
   observed_at: Timestamp;
