@@ -51,6 +51,10 @@ paths:
     $ref: "../paths/agent-cli-capabilities.yaml#/knowledgeSearch"
   /api/agent/v1/knowledge/read:
     $ref: "../paths/agent-cli-capabilities.yaml#/knowledgeRead"
+  /api/agent/v1/meetings/list:
+    $ref: "../paths/agent-meetings.yaml#/list"
+  /api/agent/v1/meetings/regenerate:
+    $ref: "../paths/agent-meetings.yaml#/regenerate"
   /api/agent/v1/personal-profile/query:
     $ref: "../paths/agent-personal-profile.yaml#/personalProfileQuery"
   /api/agent/v1/personal-profile/builds:

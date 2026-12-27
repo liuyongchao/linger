@@ -157,3 +157,55 @@ func TestClientNeverFollowsARedirectWithItsToken(t *testing.T) {
 		t.Fatalf("status=%d err=%v", status, err)
 	}
 }
+
+func TestClientRegenerateMeetingSummaryMapsResponses(t *testing.T) {
+	var (
+		statusCode int
+		respBody   string
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/memory/meetings/capture_1/regenerate" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer token" {
+			t.Error("unexpected authorization header")
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if body["tenant_id"] != "tenant_a" || body["owner_actor_id"] != "owner_a" {
+			t.Errorf("unexpected body: %+v", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(statusCode)
+		_, _ = w.Write([]byte(respBody))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	statusCode, respBody = http.StatusOK, `{"capture_id":"capture_1","summary_status":"pending"}`
+	result, err := client.RegenerateMeetingSummary(t.Context(), "tenant_a", "owner_a", "capture_1")
+	if err != nil || result.CaptureId != "capture_1" || result.SummaryStatus != "pending" {
+		t.Fatalf("got (%+v, %v), want pending result", result, err)
+	}
+
+	for _, tc := range []struct {
+		code int
+		want error
+	}{
+		{http.StatusBadRequest, ErrInvalidMeetingRequest},
+		{http.StatusNotFound, ErrMemoryEntryNotFound},
+		{http.StatusConflict, ErrMeetingRegenerationUnavailable},
+	} {
+		statusCode, respBody = tc.code, `{"error":{"code":"err","message":"msg"}}`
+		_, err := client.RegenerateMeetingSummary(t.Context(), "tenant_a", "owner_a", "capture_1")
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("status %d: got err=%v, want %v", tc.code, err, tc.want)
+		}
+	}
+}

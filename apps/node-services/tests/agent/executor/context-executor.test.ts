@@ -46,6 +46,7 @@ import {
   createBuiltinAgentFeatures,
   type BuiltinAgentFeatures,
 } from "../../../src/agent/agent-features/builtin.js";
+import { createContextInstructionsFeature } from "../../../src/agent/agent-features/context-instructions/feature.js";
 import { composeContextFeatures } from "../../../src/agent/agent-features/compose.js";
 import {
   defineFeature,
@@ -889,6 +890,80 @@ describe("ContextExecutor Runtime", () => {
     expect(clearSession).not.toHaveBeenCalled();
     expect(harness.activations).toEqual([]);
     await harness.executor.stop();
+  });
+
+  it("preserves the Pi Room prompt across a profile edit and restart", async () => {
+    let stored: TeamHubRuntimeSession | undefined;
+    const client = createTeamHubRuntimeStateClientFake({
+      getWorkState: async () => ({
+        has_pending_work: false,
+        has_queued_runs: false,
+      }),
+      getSession: async () =>
+        stored
+          ? { available: true, session: structuredClone(stored) }
+          : { available: false },
+      checkpointSession: async ({ checkpoint }) => {
+        stored = {
+          ...checkpoint,
+          revision: "1",
+          updated_at: new Date().toISOString(),
+        };
+        return structuredClone(stored);
+      },
+    });
+    const activate = async (name: string, instructions: string) => {
+      const harness = await createHarness(
+        new RecordingProvider(),
+        undefined,
+        undefined,
+        () =>
+          ({ ref, configurationRevision }) =>
+            createTeamHubContextRuntimeState({
+              client,
+              ref,
+              configurationRevision,
+              providerKind: "local",
+              nativeProviderType: "pi",
+            }),
+      );
+      const agent = { name, instructions };
+      const { composed } = createTestFeatureAssembly({
+        ref: metaRef,
+        agent,
+        declarations: [createContextInstructionsFeature()],
+      });
+      await harness.create({
+        ...harness.createOptions,
+        agent,
+        renderDeveloperInstructions: composed.contextInstructions,
+        configurationRevision: stored ? "2" : "1",
+      });
+      await harness.executor.start();
+      await harness.executor.stop();
+      return harness.activations[0]!;
+    };
+
+    const first = await activate("New Agent", "Initialize once.");
+    stored = { ...stored!, compatible_configuration_revision: "2" };
+    const resumed = await activate("Planner", "Plan the release.");
+    expect(resumed.mode).toBe("resume");
+    expect(resumed.agent.name).toBe(first.agent.name);
+    expect(resumed.agent.instructions).toBe(first.agent.instructions);
+    const render = (
+      activation: typeof first,
+      tier: "minimal" | "compact" | "full",
+    ) =>
+      activation.renderDeveloperInstructions!({
+        instructionTier: tier,
+        connectedApps: true,
+        connectedAppKeys: [],
+        connectableAppKeys: [],
+      });
+    for (const tier of ["minimal", "compact", "full"] as const) {
+      expect(render(first, tier)).toContain('"display_name":"New Agent"');
+      expect(render(resumed, tier)).toBe(render(first, tier));
+    }
   });
 
   it("preserves queued canonical Message IDs across a Shell restart", async () => {

@@ -1800,6 +1800,8 @@ components:
           type: boolean
           description: >-
             Whether TeamHub currently has a Runtime permission judge enabled.
+        voice_prefix:
+          $ref: "./voice-live.yaml#/components/schemas/VoiceLivePrefix"
     TouchAgentRuntimeLocalComputerRequest:
       type: object
       additionalProperties: false

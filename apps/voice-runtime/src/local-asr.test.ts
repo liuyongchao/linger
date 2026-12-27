@@ -1555,6 +1555,60 @@ describe("LocalASRProvider", () => {
     }
   });
 
+  it.each(["relay", "direct"])(
+    "re-decodes a guarded preview on %s even with no new speech",
+    async (transport) => {
+      const phases: Array<string | null> = [];
+      const provider = new LocalASRProvider({
+        mode: "chat_dictation",
+        modelId: "qwen3-asr-0.6b",
+        preRollMs: 0,
+        segmentCloseMs: 200,
+        turnEndMs: 600,
+        firstPartialMs: 300,
+        partialIntervalMs: 700,
+        reusePartialMaxNewSpeechMs: 64,
+        createVad: async () => new ScriptedVad(),
+        ...(transport === "relay"
+          ? {
+              relay: {
+                url: "http://127.0.0.1:4319",
+                token: "test",
+                tenantId: "t",
+                ownerActorId: "a",
+                computerId: "c",
+              },
+            }
+          : { directUrl: "http://127.0.0.1:18771" }),
+        fetchImpl: async (_url, init) => {
+          phases.push(new Headers(init?.headers).get("X-Linger-ASR-Final"));
+          return Response.json(
+            phases.length === 1
+              ? { text: "Preview", loop_detected: true }
+              : { text: "Complete sentence" },
+          );
+        },
+      });
+      const stream = await provider.open(new AbortController().signal);
+      const events: ASREvent[] = [];
+      const reading = (async () => {
+        for await (const event of stream.events()) events.push(event);
+      })();
+      await sendChunked(stream, makePcm(352, 8_000));
+      await vi.waitFor(() =>
+        expect(events.some((e) => e.kind === "partial")).toBe(true),
+      );
+      await sendChunked(stream, makePcm(256, 0));
+      await stream.finish();
+      await reading;
+      await stream.close();
+      expect(phases).toEqual(["0", "1"]);
+      expect(
+        events.filter((e) => e.kind === "final").map((e) => e.text),
+      ).toEqual(["Complete sentence"]);
+    },
+  );
+
   it("reuses a completed or in-flight fresh partial as the final and falls back when new speech arrives or partial fails", async () => {
     const events: ASREvent[] = [];
     let partialCalls = 0;

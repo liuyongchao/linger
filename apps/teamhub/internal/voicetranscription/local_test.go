@@ -32,7 +32,7 @@ func testHandlerClient(handler http.HandlerFunc) *http.Client {
 }
 
 func TestLocalTranscriberRelayAndSegments(t *testing.T) {
-	var gotAuth string
+	var gotAuth, gotPhase string
 	var gotBody map[string]any
 	client := testHandlerClient(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/internal/v1/voice/local-asr/transcribe" {
@@ -40,6 +40,7 @@ func TestLocalTranscriberRelayAndSegments(t *testing.T) {
 			return
 		}
 		gotAuth = r.Header.Get("Authorization")
+		gotPhase = r.Header.Get("X-Linger-ASR-Final")
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -58,11 +59,12 @@ func TestLocalTranscriberRelayAndSegments(t *testing.T) {
 
 	useGPU := true
 	keepLoaded := 900
-	transcriber, err := NewLocalTranscriber(LocalConfig{
+	cfg := LocalConfig{
 		RelayURL:   "http://node-services.local",
 		RelayToken: "internal-secret",
 		HTTPClient: client,
-	}, LocalTarget{
+	}
+	target := LocalTarget{
 		TenantID:          "tenant_1",
 		OwnerActorID:      "actor_1",
 		ComputerID:        "computer_1",
@@ -70,7 +72,8 @@ func TestLocalTranscriberRelayAndSegments(t *testing.T) {
 		Language:          "auto",
 		UseGPU:            &useGPU,
 		KeepLoadedSeconds: &keepLoaded,
-	})
+	}
+	transcriber, err := NewLocalTranscriber(cfg, target)
 	if err != nil {
 		t.Fatalf("NewLocalTranscriber: %v", err)
 	}
@@ -78,6 +81,9 @@ func TestLocalTranscriberRelayAndSegments(t *testing.T) {
 	segments, err := transcriber.TranscribeArchivePCM(context.Background(), pcm)
 	if err != nil {
 		t.Fatalf("TranscribeArchivePCM: %v", err)
+	}
+	if gotPhase != "" {
+		t.Fatalf("unexpected Whisper phase %q", gotPhase)
 	}
 	if gotAuth != "Bearer internal-secret" {
 		t.Fatalf("Authorization = %q, want Bearer internal-secret", gotAuth)
@@ -99,16 +105,25 @@ func TestLocalTranscriberRelayAndSegments(t *testing.T) {
 	if segments[1].StartMS != 1100 || segments[1].EndMS != 1900 || segments[1].Text != "Second sentence." {
 		t.Fatalf("segment[1] = %+v", segments[1])
 	}
+	target.ModelID = "qwen3-asr-0.6b"
+	transcriber, err = NewLocalTranscriber(cfg, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transcriber.TranscribeArchivePCM(context.Background(), pcm); err != nil || gotPhase != "1" {
+		t.Fatalf("expected Qwen archive final via relay, phase=%q err=%v", gotPhase, err)
+	}
 }
 
 func TestLocalTranscriberDirectFallbackTextAndSilence(t *testing.T) {
 	var responseBody string
-	var gotModel, gotLang, gotFilename string
+	var gotModel, gotLang, gotFilename, gotPhase string
 	client := testHandlerClient(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/audio/transcriptions" {
 			http.NotFound(w, r)
 			return
 		}
+		gotPhase = r.Header.Get("X-Linger-ASR-Final")
 		if err := r.ParseMultipartForm(4 << 20); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -143,6 +158,9 @@ func TestLocalTranscriberDirectFallbackTextAndSilence(t *testing.T) {
 	segments, err := transcriber.TranscribeArchivePCM(context.Background(), pcm)
 	if err != nil {
 		t.Fatalf("TranscribeArchivePCM text fallback: %v", err)
+	}
+	if gotPhase != "1" {
+		t.Fatalf("expected direct archive final, got %q", gotPhase)
 	}
 	if gotModel != "qwen3-asr-0.6b" || gotLang != "" || gotFilename != "archive.wav" {
 		t.Fatalf("unexpected direct form fields: model=%q lang=%q file=%q", gotModel, gotLang, gotFilename)

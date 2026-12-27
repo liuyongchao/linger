@@ -218,6 +218,10 @@ export function supportsProviderPrepareWarmPrefix(
 // Computer rejects unknown envelope fields and closes the connection.
 export const FIRST_MODEL_INVOKE_WARMUP_COMPUTER_VERSION = "0.81.0";
 
+// Older Computers reject unknown execute fields and close the connection.
+// Presence of is_final also negotiates loop_detected on the response.
+export const FIRST_ASR_PHASE_COMPUTER_VERSION = "0.82.0";
+
 const COMPUTER_RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /** Source builds report `dev` and follow the current wire contract. */

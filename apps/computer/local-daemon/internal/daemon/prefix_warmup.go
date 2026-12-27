@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -51,11 +50,21 @@ type staticPrefixBundle struct {
 		Meta     staticPrefixVariants `json:"meta"`
 		AlterEgo staticPrefixVariants `json:"alter_ego"`
 	} `json:"prefixes"`
+	Voice *staticVoicePrefix `json:"voice,omitempty"`
+}
+
+// staticVoicePrefix is the system prompt of a Standard (Cascaded) Live call.
+// Everything before Anchor is the same for every call.
+type staticVoicePrefix struct {
+	Instructions string `json:"instructions"`
+	Anchor       string `json:"anchor"`
+	Effort       string `json:"effort"`
 }
 
 // RoomPrefixWarmupRequest holds the resolved Pi inputs for one detached
 // Layer-2 cold-Room ephemeral prefix warm-up turn.
 type RoomPrefixWarmupRequest struct {
+	Request      native.PiWarmupRequest
 	Model        string
 	Effort       string
 	Engine       string
@@ -65,7 +74,7 @@ type RoomPrefixWarmupRequest struct {
 }
 
 // PrefixWarmupRunner fetches deployment-level static system-prompt prefixes
-// from Agent Service and pre-fills them into loaded PolyStrata models via Pi.
+// from Agent Service and pre-fills them into eligible loaded models via Pi.
 type PrefixWarmupRunner struct {
 	ContentURL           func() string
 	PiInstallation       func() (lingercontext.ProviderInstallation, bool)
@@ -81,22 +90,22 @@ type PrefixWarmupRunner struct {
 	PinnedSkills         *native.PinnedMinimalSkillsCache
 	TempBase             string
 	HTTPClient           *http.Client
-	EndpointHTTPClient   *http.Client
 	Timeout              time.Duration
 	DiskIdleWaitTimeout  time.Duration
 	WarmupMCPServers     func(ctx context.Context) (json.RawMessage, func(), error)
-	ProbeEffortMeta      func(ctx context.Context, target localmodels.PrefixWarmupTarget) localmodels.PolyStrataReasoningEffortMeta
-	RunWarmup            func(ctx context.Context, profile native.Profile, dir, instructionsFile, model, effort string, pin native.StrataPinSpec, mcpConfig json.RawMessage) error
-	RunRoomWarmup        func(ctx context.Context, profile native.Profile, opts native.PiPrefixWarmupOptions, instructionsFile, model, effort string, pin native.StrataPinSpec, mcpConfig json.RawMessage) (int, error)
+	RunWarmup            func(ctx context.Context, profile native.Profile, dir, instructionsFile, model, effort string, request native.PiWarmupRequest, mcpConfig json.RawMessage) error
+	RunWarmupWithOptions func(ctx context.Context, profile native.Profile, opts native.PiPrefixWarmupOptions, instructionsFile, model, effort string, request native.PiWarmupRequest, mcpConfig json.RawMessage) (int, error)
 }
 
-// Warmup fetches the deployment's static prefix bundle and runs one-shot
-// prefill-only Pi warm-ups for both Meta and AlterEgo contexts. It prioritizes
-// the default reasoning effort into RAM ("ram") first; when PolyStrata reports
-// effort_position == "start", it follows up at low priority (yielding while
-// active user leases hold the model) to persist each additional supported
-// effort as an SSD-only lazy pin ("disk"). It returns (false, nil) when
-// prerequisites like ContentURL or Pi are not ready yet.
+// idlePrefixStep is one low-priority prefill that yields to user leases.
+type idlePrefixStep struct {
+	pinBase, effort string
+	run             func(context.Context) error
+}
+
+// Warmup runs the Kit's prefill plan for Meta and AlterEgo through Pi, then
+// prefills the live voice prompt. Disk steps yield to user leases. A missing
+// prerequisite returns (false, nil) so a later refresh can retry.
 func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.PrefixWarmupTarget) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -104,7 +113,7 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 	if strings.TrimSpace(target.PiModel) == "" {
 		return true, nil
 	}
-	if strings.TrimSpace(r.ManagedMCPExtension) == "" {
+	if target.Plan == nil || len(target.Plan.Steps) == 0 || strings.TrimSpace(r.ManagedMCPExtension) == "" {
 		r.PinnedSkills.Invalidate(target.PiModel)
 		return true, nil
 	}
@@ -154,11 +163,10 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 		return true, nil
 	}
 
-	effortMeta := r.probeEffortMeta(ctx, target)
+	first, idle := target.Plan.Steps[0], target.Plan.Steps[1:]
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	ramEffort, diskEfforts := resolvePrefixWarmupEfforts(target, effortMeta)
 
 	minimalLimit := bundle.MinimalMaxContextTokens
 	if native.IsManagedLocalPiModel(target.PiModel) && bundle.LocalMinimalMaxContextTokens > 0 {
@@ -254,6 +262,7 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 	}
 
 	profile := native.Profile{
+		LocalEngine:         target.EngineFamily,
 		Program:             install.ExecutablePath,
 		Env:                 install.Environment,
 		Logger:              slog.Default(),
@@ -272,17 +281,11 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 	// pins so concurrent Runs cannot mix old pinned skills with new RAM state.
 	r.PinnedSkills.ClearIfGen(target.PiModel, gen)
 
-	// Warm the default effort into host RAM first so interactive default
-	// sessions get immediate KV prefix reuse before background SSD pins run.
+	// Both static prefixes share the initial step's deadline.
 	ramCtx, ramCancel := context.WithTimeout(ctx, timeout)
 	for _, item := range prepared {
-		pin := native.StrataPinSpec{
-			Name:        item.pinBase,
-			PrefillOnly: true,
-			Resident:    "ram",
-			Anchor:      bundle.Marker,
-		}
-		if err := run(ramCtx, profile, workDir, item.instructionsPath, target.PiModel, ramEffort, pin, mcpConfig); err != nil {
+		request := first.Bind(item.pinBase, bundle.Marker)
+		if err := run(ramCtx, profile, workDir, item.instructionsPath, target.PiModel, first.Effort, request, mcpConfig); err != nil {
 			ramCancel()
 			return false, err
 		}
@@ -300,81 +303,98 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 	// during disk effort warm-up never discards valid RAM pins.
 	r.PinnedSkills.Commit(target.PiModel, gen, pinnedSkills)
 
-	// When reasoning effort sits in the prompt prefix, warm each remaining
-	// supported effort into SSD-only disk pins at low priority, yielding to
-	// active user leases before and during each step.
+	steps := make([]idlePrefixStep, 0, len(idle)*len(prepared)+1)
+	for _, step := range idle {
+		for _, item := range prepared {
+			request := step.Bind(item.pinBase, bundle.Marker)
+			steps = append(steps, idlePrefixStep{pinBase: item.pinBase, effort: step.Effort, run: func(stepCtx context.Context) error {
+				return run(stepCtx, profile, workDir, item.instructionsPath, target.PiModel, step.Effort, request, mcpConfig)
+			}})
+		}
+	}
+	// Without an idle step the Kit offers no storage outside RAM, and voice
+	// must not hold RAM while nobody is on a call.
+	if voice := bundle.Voice; voice.valid() && len(idle) > 0 {
+		instructionsPath := filepath.Join(workDir, "linger-voice.md")
+		if err := os.WriteFile(instructionsPath, []byte(voice.Instructions), 0o600); err != nil {
+			return false, fmt.Errorf("write voice prefix warm-up instructions: %w", err)
+		}
+		// The step only lends its storage and priority: Pi clamps the voice
+		// effort to the model's levels exactly as it does for a call.
+		request := idle[0].Bind("linger-voice", voice.Anchor)
+		steps = append(steps, idlePrefixStep{pinBase: "linger-voice", effort: voice.Effort, run: func(stepCtx context.Context) error {
+			_, err := r.runWithOptions()(stepCtx, profile, native.PiPrefixWarmupOptions{
+				AllowEffortClamp: true, ToolFree: true, ScratchDir: workDir,
+			}, instructionsPath, target.PiModel, voice.Effort, request, nil)
+			return err
+		}})
+	}
+
+	// Background steps yield to user leases before and during each step.
 	idleWaitTimeout := r.DiskIdleWaitTimeout
 	if idleWaitTimeout <= 0 {
 		idleWaitTimeout = defaultDiskIdleWaitTimeout
 	}
-	for _, effort := range diskEfforts {
-		for _, item := range prepared {
-			pin := native.StrataPinSpec{
-				Name:        item.pinBase + "-" + effort,
-				PrefillOnly: true,
-				Resident:    "disk",
-				Anchor:      bundle.Marker,
+	for _, step := range steps {
+		for attempt := 0; attempt <= maxDiskPinPreemptions; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return false, err
 			}
-			for attempt := 0; attempt <= maxDiskPinPreemptions; attempt++ {
-				if err := ctx.Err(); err != nil {
-					return false, err
-				}
-				baseStepCtx := ctx
-				var isPreempted func() bool
-				var releaseIdle func()
-				idleWaitCtx, idleWaitCancel := context.WithTimeout(ctx, idleWaitTimeout)
-				if target.BeginIdleStep != nil {
-					var idleErr error
-					baseStepCtx, isPreempted, releaseIdle, idleErr = target.BeginIdleStep(ctx, idleWaitCtx)
-					idleWaitCancel()
-					if idleErr != nil {
-						if ctx.Err() != nil {
-							return false, ctx.Err()
-						}
-						slog.Warn("local_models.prefix_warmup_disk_idle_wait_timed_out",
-							"model", target.ModelID,
-							"pi_model", target.PiModel,
-							"effort", effort,
-							"pin", pin.Name,
-							"error", idleErr,
-						)
-						break
+			baseStepCtx := ctx
+			var isPreempted func() bool
+			var releaseIdle func()
+			idleWaitCtx, idleWaitCancel := context.WithTimeout(ctx, idleWaitTimeout)
+			if target.BeginIdleStep != nil {
+				var idleErr error
+				baseStepCtx, isPreempted, releaseIdle, idleErr = target.BeginIdleStep(ctx, idleWaitCtx)
+				idleWaitCancel()
+				if idleErr != nil {
+					if ctx.Err() != nil {
+						return false, ctx.Err()
 					}
-				} else {
-					idleWaitCancel()
-				}
-				stepCtx, stepCancel := context.WithTimeout(baseStepCtx, timeout)
-				stepErr := run(stepCtx, profile, workDir, item.instructionsPath, target.PiModel, effort, pin, mcpConfig)
-				stepCancel()
-				preemptedByLease := isPreempted != nil && isPreempted()
-				if releaseIdle != nil {
-					releaseIdle()
-				}
-				if stepErr == nil {
-					break
-				}
-				if ctx.Err() != nil {
-					return false, ctx.Err()
-				}
-				if preemptedByLease && attempt < maxDiskPinPreemptions {
-					slog.Info("local_models.prefix_warmup_disk_effort_preempted",
+					slog.Warn("local_models.prefix_warmup_disk_idle_wait_timed_out",
 						"model", target.ModelID,
 						"pi_model", target.PiModel,
-						"effort", effort,
-						"pin", pin.Name,
-						"attempt", attempt+1,
+						"effort", step.effort,
+						"prefix", step.pinBase,
+						"error", idleErr,
 					)
-					continue
+					break
 				}
-				slog.Warn("local_models.prefix_warmup_disk_effort_failed",
-					"model", target.ModelID,
-					"pi_model", target.PiModel,
-					"effort", effort,
-					"pin", pin.Name,
-					"error", stepErr,
-				)
+			} else {
+				idleWaitCancel()
+			}
+			stepCtx, stepCancel := context.WithTimeout(baseStepCtx, timeout)
+			stepErr := step.run(stepCtx)
+			stepCancel()
+			preemptedByLease := isPreempted != nil && isPreempted()
+			if releaseIdle != nil {
+				releaseIdle()
+			}
+			if stepErr == nil {
 				break
 			}
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			if preemptedByLease && attempt < maxDiskPinPreemptions {
+				slog.Info("local_models.prefix_warmup_disk_effort_preempted",
+					"model", target.ModelID,
+					"pi_model", target.PiModel,
+					"effort", step.effort,
+					"prefix", step.pinBase,
+					"attempt", attempt+1,
+				)
+				continue
+			}
+			slog.Warn("local_models.prefix_warmup_disk_effort_failed",
+				"model", target.ModelID,
+				"pi_model", target.PiModel,
+				"effort", step.effort,
+				"prefix", step.pinBase,
+				"error", stepErr,
+			)
+			break
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -384,7 +404,7 @@ func (r *PrefixWarmupRunner) Warmup(ctx context.Context, target localmodels.Pref
 }
 
 // WarmupRoomPrefix runs one detached Layer-2 cold-Room ephemeral prefill-only
-// Pi turn (resident: "cache") matching the Room's resolved system prompt,
+// Pi turn matching the Room's resolved system prompt,
 // working directory, skills directory, and managed MCP tool declarations.
 func (r *PrefixWarmupRunner) WarmupRoomPrefix(ctx context.Context, req RoomPrefixWarmupRequest) (int, error) {
 	if err := ctx.Err(); err != nil {
@@ -447,22 +467,13 @@ func (r *PrefixWarmupRunner) WarmupRoomPrefix(ctx context.Context, req RoomPrefi
 		WindowsGitBashPath:  activeGitBashPath,
 		LocalEngine:         req.Engine,
 	}
-	pin := native.StrataPinSpec{
-		Name:                 "linger-room-ephemeral",
-		PrefillOnly:          true,
-		Resident:             "cache",
-		RequireTransactional: true,
-	}
 	opts := native.PiPrefixWarmupOptions{
-		ScratchDir: scratchDir,
-		WorkDir:    req.WorkingDir,
-		SkillsDir:  req.SkillsDir,
+		AllowEffortClamp: true,
+		ScratchDir:       scratchDir,
+		WorkDir:          req.WorkingDir,
+		SkillsDir:        req.SkillsDir,
 	}
-	run := r.RunRoomWarmup
-	if run == nil {
-		run = native.WarmupPiPrefixWithResult
-	}
-	return run(ctx, profile, opts, instructionsPath, req.Model, req.Effort, pin, mcpConfig)
+	return r.runWithOptions()(ctx, profile, opts, instructionsPath, req.Model, req.Effort, req.Request, mcpConfig)
 }
 
 // applyPinnedMinimalSkills embeds a model's warmed minimal <skills> block
@@ -532,95 +543,15 @@ func (d *Daemon) reuseOrApplyPinnedMinimalSkills(
 	d.applyPinnedMinimalSkills(spec)
 }
 
-func (r *PrefixWarmupRunner) probeEffortMeta(ctx context.Context, target localmodels.PrefixWarmupTarget) localmodels.PolyStrataReasoningEffortMeta {
-	if r.ProbeEffortMeta != nil {
-		return r.ProbeEffortMeta(ctx, target)
-	}
-	if strings.TrimSpace(target.EndpointBaseURL) == "" {
-		return localmodels.PolyStrataReasoningEffortMeta{}
-	}
-	return localmodels.ProbePolyStrataReasoningEffort(ctx, r.EndpointHTTPClient, target.EndpointBaseURL, target.EndpointAPIKey)
+func (v *staticVoicePrefix) valid() bool {
+	return v != nil && strings.TrimSpace(v.Anchor) != "" && strings.Contains(v.Instructions, v.Anchor)
 }
 
-func isSupportedWarmupEffort(effort string) bool {
-	switch effort {
-	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
-		return true
-	default:
-		return false
+func (r *PrefixWarmupRunner) runWithOptions() func(context.Context, native.Profile, native.PiPrefixWarmupOptions, string, string, string, native.PiWarmupRequest, json.RawMessage) (int, error) {
+	if r.RunWarmupWithOptions != nil {
+		return r.RunWarmupWithOptions
 	}
-}
-
-func resolvePrefixWarmupEfforts(target localmodels.PrefixWarmupTarget, meta localmodels.PolyStrataReasoningEffortMeta) (ramEffort string, diskEfforts []string) {
-	modelEfforts := make([]string, 0, len(target.Efforts))
-	for _, raw := range target.Efforts {
-		effort := localmodels.CanonicalReasoningEffort(raw)
-		if isSupportedWarmupEffort(effort) && !slices.Contains(modelEfforts, effort) {
-			modelEfforts = append(modelEfforts, effort)
-		}
-	}
-	if len(modelEfforts) > 0 {
-		ramEffort = localmodels.ResolveLocalDefaultEffort(modelEfforts, target.DefaultEffort)
-	}
-	if strings.ToLower(strings.TrimSpace(meta.EffortPosition)) != "start" {
-		return ramEffort, nil
-	}
-
-	serverEfforts := make([]string, 0, len(meta.SupportedEfforts))
-	for _, raw := range meta.SupportedEfforts {
-		effort := localmodels.CanonicalReasoningEffort(raw)
-		if isSupportedWarmupEffort(effort) && !slices.Contains(serverEfforts, effort) {
-			serverEfforts = append(serverEfforts, effort)
-		}
-	}
-	serverDefault := localmodels.CanonicalReasoningEffort(meta.DefaultEffort)
-	if !isSupportedWarmupEffort(serverDefault) {
-		serverDefault = ""
-	}
-
-	if len(modelEfforts) > 0 {
-		candidates := modelEfforts
-		if len(serverEfforts) > 0 {
-			common := make([]string, 0, len(modelEfforts))
-			for _, effort := range modelEfforts {
-				if slices.Contains(serverEfforts, effort) {
-					common = append(common, effort)
-				}
-			}
-			if len(common) == 0 {
-				// Disjoint model and server capabilities: avoid passing unsupported
-				// explicit thinking levels or speculative disk warm-ups.
-				return "", nil
-			}
-			if !slices.Contains(common, ramEffort) {
-				if serverDefault != "" && slices.Contains(common, serverDefault) {
-					ramEffort = serverDefault
-				} else {
-					ramEffort = common[0]
-				}
-			}
-			candidates = common
-		}
-		for _, effort := range candidates {
-			if effort == "" || effort == ramEffort || slices.Contains(diskEfforts, effort) {
-				continue
-			}
-			diskEfforts = append(diskEfforts, effort)
-		}
-		return ramEffort, diskEfforts
-	}
-
-	// When model efforts are absent, only warm server-advertised disk efforts if
-	// the server also declared its default_effort so we never duplicate it.
-	if len(serverEfforts) > 0 && serverDefault != "" {
-		for _, effort := range serverEfforts {
-			if effort == "" || effort == "none" || effort == serverDefault || slices.Contains(diskEfforts, effort) {
-				continue
-			}
-			diskEfforts = append(diskEfforts, effort)
-		}
-	}
-	return ramEffort, diskEfforts
+	return native.WarmupPiPrefixWithResult
 }
 
 func (r *PrefixWarmupRunner) httpClient() *http.Client {

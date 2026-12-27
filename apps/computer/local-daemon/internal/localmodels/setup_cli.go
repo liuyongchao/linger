@@ -1,7 +1,6 @@
 package localmodels
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -141,8 +140,16 @@ func InspectSetup(ctx context.Context, tool Tool, environment map[string]string,
 		doc.Error = &SetupCLIError{Code: CodeToolNotInstalled, Message: "The localmodels tool is not installed."}
 		return doc, errors.New(doc.Error.Message)
 	}
-	args := setupInspectArgs(tool.BaseDirectory, opts.ShareGPU, true)
-	run, err := runTool(ctx, tool, environment, args)
+	client, closeSession, err := tool.managementSession(ctx, environment)
+	defer closeSession()
+	var run toolRun
+	if err == nil {
+		if client != nil {
+			run.stdout, run.exitCode, err = client.runManagement(ctx, "/v1/setup/inspect", map[string]bool{"share_gpu": opts.ShareGPU})
+		} else {
+			run, err = runTool(ctx, tool, environment, setupInspectArgs(tool.BaseDirectory, opts.ShareGPU, true))
+		}
+	}
 	doc.Forks++
 	if err != nil {
 		if ctx.Err() != nil {
@@ -163,6 +170,10 @@ func InspectSetup(ctx context.Context, tool Tool, environment map[string]string,
 	if err := ctx.Err(); err != nil {
 		doc.Error = &SetupCLIError{Code: "CANCELLED", Message: "Setup inspection was cancelled."}
 		return doc, err
+	}
+	if client != nil {
+		doc.Error = setupFailure(nil, "The localmodels setup check failed.")
+		return doc, errors.New(doc.Error.Message)
 	}
 	reportRaw := run.stdout
 	if run.exitCode != 0 || !jsonObject(reportRaw) {
@@ -219,7 +230,9 @@ func CheckSetupModel(ctx context.Context, tool Tool, environment map[string]stri
 		doc.Error = &SetupCLIError{Code: CodeToolNotInstalled, Message: "The localmodels tool is not installed."}
 		return doc, errors.New(doc.Error.Message)
 	}
-	status, err := readLibraryStatus(ctx, tool, environment)
+	session := oneShotLibrary(&tool, environment, "")
+	defer session.Close()
+	status, err := readLibraryStatus(ctx, session)
 	if ctx.Err() != nil {
 		doc.Code = "CANCELLED"
 		doc.Error = &SetupCLIError{Code: "CANCELLED", Message: "Model check was cancelled."}
@@ -229,6 +242,11 @@ func CheckSetupModel(ctx context.Context, tool Tool, environment map[string]stri
 		if checked, decided := checkFromLibraryStatus(modelID, status); decided {
 			return checked, nil
 		}
+	}
+	if tool.hasManagement() {
+		doc.Code = CodeToolFailed
+		doc.Error = &SetupCLIError{Code: doc.Code, Message: "Could not inspect the local model library."}
+		return doc, errors.New(doc.Error.Message)
 	}
 	return checkSetupModelWithStackPlan(ctx, tool, environment, modelID, shareGPU)
 }
@@ -371,13 +389,13 @@ func checkSetupModelWithStackPlan(ctx context.Context, tool Tool, environment ma
 			return doc, nil
 		}
 		if state == "quant_mismatch" {
-			return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, nil)
+			return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, nil), nil
 		}
 		return checkFromPlan(modelID, raw), nil
 	}
 	firstCode := planErrorCode(first.stdout)
 	if quant != "" && (firstCode == "MEMORY_INSUFFICIENT" || firstCode == "DISK_INSUFFICIENT") {
-		return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, &first)
+		return finishPinnedPlan(ctx, tool, environment, id, quant, tool.BaseDirectory, shareGPU, out, modelID, &first), nil
 	}
 	doc.OK = true
 	doc.Fits = false
@@ -414,7 +432,9 @@ func Prepare(ctx context.Context, tool Tool, environment map[string]string, mode
 	if err := WaitForExistingInstallerLock(ctx, tool.StateDirectory); err != nil {
 		return writePrepareError(w, CodeToolFailed, "The local model library is still in use by an older installer.", nil)
 	}
-	status, err := readLibraryStatus(ctx, tool, environment)
+	session := oneShotLibrary(&tool, environment, "")
+	defer session.Close()
+	status, err := readLibraryStatus(ctx, session)
 	if err != nil {
 		return writePrepareError(w, "LOCAL_MODELS_UNAVAILABLE", "Could not inspect the local model library.", nil)
 	}
@@ -425,9 +445,9 @@ func Prepare(ctx context.Context, tool Tool, environment map[string]string, mode
 	state, _ := row["state"].(string)
 	switch state {
 	case "loaded":
-		return finishPrepared(ctx, tool, environment, modelID, row, false, w)
+		return finishPrepared(modelID, row, false, w)
 	case "loading":
-		loaded, waitErr := waitUntilSettled(ctx, tool, environment, modelID)
+		loaded, waitErr := waitUntilSettled(ctx, session, modelID)
 		if waitErr != nil {
 			return writePrepareError(w, "LOCAL_MODELS_RECOVERY_REQUIRED", waitErr.Error(), nil)
 		}
@@ -435,11 +455,11 @@ func Prepare(ctx context.Context, tool Tool, environment map[string]string, mode
 			return writePrepareError(w, "LOCAL_MODELS_RECOVERY_REQUIRED", "Local model "+modelID+" did not finish loading.", nil)
 		}
 		if st, _ := loaded["state"].(string); st == "loaded" {
-			return finishPrepared(ctx, tool, environment, modelID, loaded, false, w)
+			return finishPrepared(modelID, loaded, false, w)
 		}
 		return writeLibraryRowError(w, loaded)
 	case "idle":
-		return loadAndFinish(ctx, tool, environment, modelID, opts, w)
+		return loadAndFinish(ctx, session, modelID, opts, w)
 	case "failed":
 		code := rowErrorCode(row)
 		if code == "INVALID_STATE" {
@@ -450,14 +470,14 @@ func Prepare(ctx context.Context, tool Tool, environment map[string]string, mode
 			return writePrepareError(w, "INVALID_STATE", detail, gpuFromRow(row))
 		}
 		if !isStoppedDownloadCode(code) {
-			if err := unloadModel(ctx, tool, environment, modelID); err != nil {
+			if err := unloadModel(ctx, session, modelID); err != nil {
 				return writePrepareError(w, CodeToolFailed, err.Error(), nil)
 			}
-			return loadAndFinish(ctx, tool, environment, modelID, opts, w)
+			return loadAndFinish(ctx, session, modelID, opts, w)
 		}
-		return downloadAndFinish(ctx, tool, environment, modelID, opts, w)
+		return downloadAndFinish(ctx, session, modelID, opts, w)
 	default:
-		return downloadAndFinish(ctx, tool, environment, modelID, opts, w)
+		return downloadAndFinish(ctx, session, modelID, opts, w)
 	}
 }
 
@@ -611,7 +631,7 @@ func validSetupErrorCode(code string) bool {
 	return true
 }
 
-func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]string, id, quant, baseDir string, shareGPU bool, out, modelID string, fallback *toolRun) (SetupCheckDocument, error) {
+func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]string, id, quant, baseDir string, shareGPU bool, out, modelID string, fallback *toolRun) SetupCheckDocument {
 	doc := SetupCheckDocument{Schema: setupCheckSchema, Library: modelID, OK: true}
 	if quant == "" {
 		if fallback != nil {
@@ -620,17 +640,17 @@ func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]str
 			if doc.Code == "" {
 				doc.Code = "PLAN_FAILED"
 			}
-			return doc, nil
+			return doc
 		}
 		doc.Fits = false
 		doc.Code = "MODEL_SUBSTITUTED"
-		return doc, nil
+		return doc
 	}
 	pinned, err := runStackPlan(ctx, tool, environment, id, quant, baseDir, shareGPU, out)
 	if err != nil {
 		doc.Fits = false
 		doc.Code = CodeToolFailed
-		return doc, nil
+		return doc
 	}
 	if pinned.exitCode != 0 {
 		code := planErrorCode(pinned.stdout)
@@ -640,22 +660,22 @@ func finishPinnedPlan(ctx context.Context, tool Tool, environment map[string]str
 			if doc.Code == "" {
 				doc.Code = "PLAN_FAILED"
 			}
-			return doc, nil
+			return doc
 		}
 		doc.Fits = false
 		if code == "" {
 			code = "PLAN_FAILED"
 		}
 		doc.Code = code
-		return doc, nil
+		return doc
 	}
 	raw, readErr := os.ReadFile(out)
 	if readErr != nil || inspectPlan(raw, id, quant) != "match" {
 		doc.Fits = false
 		doc.Code = "MODEL_SUBSTITUTED"
-		return doc, nil
+		return doc
 	}
-	return checkFromPlan(modelID, raw), nil
+	return checkFromPlan(modelID, raw)
 }
 
 func checkFromPlan(modelID string, raw []byte) SetupCheckDocument {
@@ -688,13 +708,13 @@ func nonNegInt(value any) *int64 {
 	return &n
 }
 
-func readLibraryStatus(ctx context.Context, tool Tool, environment map[string]string) (map[string]any, error) {
-	run, err := runTool(ctx, tool, environment, []string{"-P", "-s", "-m", "localmodels", "library", "status", "--base-dir", tool.BaseDirectory, "--json"})
-	if err != nil || run.exitCode != 0 {
+func readLibraryStatus(ctx context.Context, session *Library) (map[string]any, error) {
+	raw, code, err := session.runOnce(ctx, Action{Name: ActionRefresh})
+	if err != nil || code != 0 {
 		return nil, errors.New("library status failed")
 	}
 	var doc map[string]any
-	if json.Unmarshal(bytes.TrimSpace(run.stdout), &doc) != nil {
+	if json.Unmarshal(bytes.TrimSpace(raw), &doc) != nil {
 		return nil, errors.New("library status was not JSON")
 	}
 	return doc, nil
@@ -731,7 +751,7 @@ func isStoppedDownloadCode(code string) bool {
 	return slices.Contains(stoppedDownloadCodes, strings.TrimSpace(code))
 }
 
-func waitUntilSettled(ctx context.Context, tool Tool, environment map[string]string, modelID string) (map[string]any, error) {
+func waitUntilSettled(ctx context.Context, session *Library, modelID string) (map[string]any, error) {
 	deadline := time.Now().Add(prepareLoadWait)
 	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
 		deadline = until
@@ -750,7 +770,7 @@ func waitUntilSettled(ctx context.Context, tool Tool, environment map[string]str
 			return nil, ctx.Err()
 		case <-timer.C:
 		}
-		status, err := readLibraryStatus(ctx, tool, environment)
+		status, err := readLibraryStatus(ctx, session)
 		if err != nil {
 			continue
 		}
@@ -765,19 +785,20 @@ func waitUntilSettled(ctx context.Context, tool Tool, environment map[string]str
 	}
 }
 
-func unloadModel(ctx context.Context, tool Tool, environment map[string]string, modelID string) error {
-	run, err := runTool(ctx, tool, environment, tool.arguments(Action{Name: ActionUnload, Model: modelID}))
-	if err != nil || run.exitCode != 0 {
+func unloadModel(ctx context.Context, session *Library, modelID string) error {
+	action := Action{Name: ActionUnload, Model: modelID}
+	_, code, err := session.runOnce(ctx, action)
+	if err != nil || code != 0 {
 		return errors.New("could not unload the failed local model")
 	}
 	return nil
 }
 
-func loadAndFinish(ctx context.Context, tool Tool, environment map[string]string, modelID string, opts PrepareOptions, w io.Writer) error {
+func loadAndFinish(ctx context.Context, session *Library, modelID string, opts PrepareOptions, w io.Writer) error {
 	if opts.DownloadOnly {
-		return finishPrepared(ctx, tool, environment, modelID, map[string]any{"state": "idle"}, false, w)
+		return finishPrepared(modelID, map[string]any{"state": "idle"}, false, w)
 	}
-	result, err := streamLibraryAction(ctx, tool, environment, Action{Name: ActionLoad, Model: modelID, Force: opts.Force}, w)
+	result, err := streamLibraryAction(ctx, session, Action{Name: ActionLoad, Model: modelID, Force: opts.Force}, w)
 	if err != nil {
 		return err
 	}
@@ -787,11 +808,11 @@ func loadAndFinish(ctx context.Context, tool Tool, environment map[string]string
 	if result == nil || result.Event != "result" || result.State != "loaded" {
 		return writePrepareError(w, CodeToolFailed, "The local model did not finish loading.", nil)
 	}
-	return finishPrepared(ctx, tool, environment, modelID, map[string]any{"state": "loaded", "pi_model": result.PiModel}, false, w)
+	return finishPrepared(modelID, map[string]any{"state": "loaded", "pi_model": result.PiModel}, false, w)
 }
 
-func downloadAndFinish(ctx context.Context, tool Tool, environment map[string]string, modelID string, opts PrepareOptions, w io.Writer) error {
-	result, err := streamLibraryAction(ctx, tool, environment, Action{Name: ActionDownload, Model: modelID}, w)
+func downloadAndFinish(ctx context.Context, session *Library, modelID string, opts PrepareOptions, w io.Writer) error {
+	result, err := streamLibraryAction(ctx, session, Action{Name: ActionDownload, Model: modelID}, w)
 	if err != nil {
 		return err
 	}
@@ -811,10 +832,10 @@ func downloadAndFinish(ctx context.Context, tool Tool, environment map[string]st
 		if state == "" {
 			row["state"] = "idle"
 		}
-		return finishPrepared(ctx, tool, environment, modelID, row, true, w)
+		return finishPrepared(modelID, row, true, w)
 	}
 	if state == "idle" && note == "NO_ROOM_TO_LOAD" && !opts.DownloadOnly {
-		loadResult, loadErr := streamLibraryAction(ctx, tool, environment, Action{Name: ActionLoad, Model: modelID, Force: opts.Force}, w)
+		loadResult, loadErr := streamLibraryAction(ctx, session, Action{Name: ActionLoad, Model: modelID, Force: opts.Force}, w)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -829,7 +850,7 @@ func downloadAndFinish(ctx context.Context, tool Tool, environment map[string]st
 		if loadResult.PiModel != "" {
 			piModel = loadResult.PiModel
 		}
-		return finishPrepared(ctx, tool, environment, modelID, map[string]any{"state": "loaded", "pi_model": piModel}, true, w)
+		return finishPrepared(modelID, map[string]any{"state": "loaded", "pi_model": piModel}, true, w)
 	}
 	if state == "idle" {
 		code := note
@@ -843,10 +864,10 @@ func downloadAndFinish(ctx context.Context, tool Tool, environment map[string]st
 		}
 		return failPrepare(w, ev)
 	}
-	return finishPrepared(ctx, tool, environment, modelID, map[string]any{"state": "loaded", "pi_model": piModel}, true, w)
+	return finishPrepared(modelID, map[string]any{"state": "loaded", "pi_model": piModel}, true, w)
 }
 
-func finishPrepared(_ context.Context, _ Tool, _ map[string]string, modelID string, row map[string]any, downloaded bool, w io.Writer) error {
+func finishPrepared(modelID string, row map[string]any, downloaded bool, w io.Writer) error {
 	state, _ := row["state"].(string)
 	piModel, _ := row["pi_model"].(string)
 	ev := PrepareEvent{
@@ -856,50 +877,15 @@ func finishPrepared(_ context.Context, _ Tool, _ map[string]string, modelID stri
 	return writePrepareEvent(w, ev)
 }
 
-func streamLibraryAction(ctx context.Context, tool Tool, environment map[string]string, action Action, w io.Writer) (*PrepareEvent, error) {
-	if ctx.Err() != nil {
+func streamLibraryAction(ctx context.Context, session *Library, action Action, w io.Writer) (*PrepareEvent, error) {
+	cancelled := func() (*PrepareEvent, error) {
 		ev := PrepareEvent{Schema: prepareEventSchema, Event: "error", Code: "CANCELLED", Detail: "The local model action was cancelled."}
 		_ = writePrepareEvent(w, ev)
 		return &ev, ctx.Err()
 	}
-	output, err := os.CreateTemp("", "linger-prepare-*.jsonl")
-	if err != nil {
-		return nil, writePrepareError(w, CodeToolFailed, "Could not start the local model action.", nil)
+	if ctx.Err() != nil {
+		return cancelled()
 	}
-	defer func() { _ = os.Remove(output.Name()) }()
-	cmd := tool.command(environment, action)
-	cmd.Stdout = output
-	cmd.Stderr = output
-	if err := process.StartDirectChild(cmd); err != nil {
-		_ = output.Close()
-		return nil, writePrepareError(w, CodeToolFailed, "Could not start localmodels.", nil)
-	}
-	defer process.Release(cmd)
-	_ = output.Close()
-	exited := make(chan int, 1)
-	go func() {
-		waitErr := cmd.Wait()
-		code := -1
-		if cmd.ProcessState != nil {
-			code = cmd.ProcessState.ExitCode()
-		}
-		if waitErr != nil && code == 0 {
-			code = 1
-		}
-		exited <- code
-	}()
-	stopChild := func() {
-		_ = process.Signal(cmd, syscall.SIGKILL)
-	}
-	file, err := os.Open(output.Name())
-	if err != nil {
-		stopChild()
-		<-exited
-		return nil, writePrepareError(w, CodeToolFailed, "Could not read local model progress.", nil)
-	}
-	defer file.Close()
-	reader := bufio.NewReader(file)
-	var pending []byte
 	var last *PrepareEvent
 	var failureText strings.Builder
 	noteFailure := func(line []byte) {
@@ -918,61 +904,66 @@ func streamLibraryAction(ctx context.Context, tool Tool, environment map[string]
 			last = &copyEv
 		}
 	}
-	drain := func() {
-		for {
-			if ctx.Err() != nil {
-				return
-			}
-			chunk, readErr := reader.ReadBytes('\n')
-			pending = append(pending, chunk...)
-			if readErr != nil {
-				return
-			}
-			take(bytes.TrimSpace(pending))
-			pending = nil
+	var code int
+	var err error
+	tool, gen := session.toolHandle.Snapshot()
+	if tool.hasManagement() {
+		var client *KitClient
+		client, err = session.modelClient(ctx, tool, gen)
+		if err == nil {
+			code, err = client.streamManagement(ctx, libraryActions, action, take)
 		}
+	} else {
+		code, err = legacyPrepare(ctx, *tool, session.environment, action, take)
 	}
-	cancelled := func() (*PrepareEvent, error) {
-		ev := PrepareEvent{Schema: prepareEventSchema, Event: "error", Code: "CANCELLED", Detail: "The local model action was cancelled."}
-		_ = writePrepareEvent(w, ev)
-		return &ev, ctx.Err()
+	if err != nil {
+		code = -1
 	}
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		drain()
-		select {
-		case code := <-exited:
-			drain()
-			take(bytes.TrimSpace(pending))
-			if ctx.Err() != nil {
-				return cancelled()
-			}
-			if last != nil && last.Event == "error" {
-				return last, nil
-			}
-			if code != 0 || last == nil || last.Event != "result" {
-				detail := redactSetupText(strings.Join(strings.Fields(failureText.String()), " "))
-				if detail == "" {
-					detail = "The local model action failed."
-				}
-				if clipped := clip(detail, 299); clipped != detail {
-					detail = clipped + "…"
-				}
-				ev := PrepareEvent{Schema: prepareEventSchema, Event: "error", Code: CodeToolFailed, Detail: detail}
-				if writeErr := writePrepareEvent(w, ev); writeErr != nil {
-					return &ev, writeErr
-				}
-				return &ev, errors.New(ev.Code)
-			}
-			return last, nil
-		case <-ctx.Done():
-			stopChild()
-			<-exited
-			return cancelled()
-		case <-ticker.C:
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+	if last != nil && last.Event == "error" {
+		return last, nil
+	}
+	if code != 0 || last == nil || last.Event != "result" {
+		detail := redactSetupText(strings.Join(strings.Fields(failureText.String()), " "))
+		if detail == "" {
+			detail = "The local model action failed."
 		}
+		if clipped := clip(detail, 299); clipped != detail {
+			detail = clipped + "…"
+		}
+		ev := PrepareEvent{Schema: prepareEventSchema, Event: "error", Code: CodeToolFailed, Detail: detail}
+		if writeErr := writePrepareEvent(w, ev); writeErr != nil {
+			return &ev, writeErr
+		}
+		return &ev, errors.New(ev.Code)
 	}
+	return last, nil
+}
+
+func legacyPrepare(ctx context.Context, tool Tool, environment map[string]string, action Action, take func([]byte)) (int, error) {
+	output, err := legacyOutput("")
+	if err != nil {
+		return -1, err
+	}
+	defer func() { _ = os.Remove(output.Name()) }()
+	cmd := tool.command(environment, action)
+	cmd.Stdout = output
+	cmd.Stderr = output
+	if err := process.StartDirectChild(cmd); err != nil {
+		_ = output.Close()
+		return -1, err
+	}
+	defer process.Release(cmd)
+	_ = output.Close()
+	exited := legacyExit(cmd)
+	code, err := followLegacy(ctx, output.Name(), exited, take)
+	if err != nil {
+		_ = process.Signal(cmd, syscall.SIGKILL)
+		<-exited
+	}
+	return code, err
 }
 
 func forwardPrepareLine(w io.Writer, line []byte) (PrepareEvent, bool) {

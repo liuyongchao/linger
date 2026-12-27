@@ -27,6 +27,7 @@ async function makeHome(): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(
     tempDirs
       .splice(0)
@@ -362,8 +363,10 @@ describe("BYOK daemon model-source integration", () => {
     expect(message).not.toContain("sk-boundary");
   });
 
-  it("passes BYOK secrets over stdin to daemon model-source check and never in argv", async () => {
+  it("checks BYOK without passing Kit paths even when a development Kit is configured", async () => {
     const home = await makeHome();
+    vi.stubEnv("LINGER_LOCALMODELS_DEV_PYTHON", process.execPath);
+    vi.stubEnv("LINGER_LOCALMODELS_DEV_MODULE_DIR", home);
     const calls: { args: string[]; input?: string }[] = [];
     const runDaemon = vi.fn(
       async (args: string[], options: { input?: string } = {}) => {
@@ -403,7 +406,13 @@ describe("BYOK daemon model-source integration", () => {
       contextWindow: 200_000,
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.args).toEqual(["check", "--config-stdin", "--json"]);
+    expect(calls[0]!.args).toEqual([
+      "check",
+      "--config-stdin",
+      "--json",
+      "--state-dir",
+      path.join(home, "runtime", "localmodels", "state"),
+    ]);
     expect(calls[0]!.args.join(" ")).not.toContain("sk-private-secret");
     expect(JSON.parse(calls[0]!.input!)).toEqual({
       baseUrl: "https://api.example.com",
@@ -448,8 +457,9 @@ describe("BYOK daemon model-source integration", () => {
 
   it("lists models at the endpoint's model address with the key on stdin", async () => {
     const calls: { args: string[]; input?: string }[] = [];
+    const home = await makeHome();
     const listing = await listByokModels(
-      await makeHome(),
+      home,
       {
         baseUrl: "https://open.bigmodel.cn",
         path: "/api/paas/v4",
@@ -483,7 +493,13 @@ describe("BYOK daemon model-source integration", () => {
         { id: "glm-4.5" },
       ],
     });
-    expect(calls[0]!.args).toEqual(["models", "--config-stdin", "--json"]);
+    expect(calls[0]!.args).toEqual([
+      "models",
+      "--config-stdin",
+      "--json",
+      "--state-dir",
+      path.join(home, "runtime", "localmodels", "state"),
+    ]);
     expect(JSON.parse(calls[0]!.input!)).toMatchObject({
       path: "/api/paas/v4",
       apiKey: "sk-list-secret",
@@ -908,36 +924,9 @@ describe("prepareByokNativeRuntime", () => {
       "reuseInstalled",
     );
     expect(prepareNative.mock.calls[1]?.[1]).not.toHaveProperty("onDescriptor");
-    expect(prepareNative.mock.calls[1]?.[1]).toMatchObject({
-      skipHarnessWhenBundledPiMatches: true,
-    });
   });
 
-  it("enables bundled Pi fast-bind for pi and configures BYOK through daemon without Python", async () => {
-    const prepareNative = vi.fn<typeof prepareRuntime>(async () => ({
-      code: 0,
-      state: "ready",
-      message: "ok",
-    }));
-    const base = {
-      home: await makeHome(),
-      signal: new AbortController().signal,
-      onEvent: () => {},
-    };
-    await prepareByokNativeRuntime("pi", base, { prepareNative });
-    await prepareByokNativeRuntime("claude", base, { prepareNative });
-    await prepareByokNativeRuntime("codex", base, { prepareNative });
-    expect(
-      prepareNative.mock.calls.map(([runtime, opts]) => [
-        runtime,
-        opts.skipHarnessWhenBundledPiMatches,
-      ]),
-    ).toEqual([
-      ["pi", true],
-      ["claude", false],
-      ["codex", false],
-    ]);
-
+  it("discovers bundled Pi and configures BYOK through daemon without Python", async () => {
     const home = await makeHome();
     const isolatedUserHome = path.join(home, "user-home");
     const bundledBin = path.join(home, "bundled-pi", "bin");
@@ -954,7 +943,16 @@ describe("prepareByokNativeRuntime", () => {
       calls.push(args);
       return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
     });
-    const probeRuntimes = vi.fn();
+    const probeRuntimes = vi.fn(async () => [
+      {
+        type: "pi" as const,
+        status: "ready" as const,
+        installed: true,
+        authenticated: true,
+        version: "1.5.2",
+        executable: bundledExe,
+      },
+    ]);
     const descriptors: unknown[] = [];
 
     const outcome = await prepareByokRuntime(
@@ -984,17 +982,11 @@ describe("prepareByokNativeRuntime", () => {
       {
         runDaemon,
         probeRuntimes,
-        run: async () => ({ code: 0, stdout: "1.5.2\n", stderr: "" }),
-        resolveBundledPi: async () => ({
-          binDir: bundledBin,
-          executable: bundledExe,
-          version: "1.5.2",
-        }),
       },
     );
 
     expect(outcome).toMatchObject({ code: 0, state: "ready" });
-    expect(probeRuntimes).not.toHaveBeenCalled();
+    expect(probeRuntimes).toHaveBeenCalledOnce();
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual(
       expect.arrayContaining([
@@ -1412,7 +1404,6 @@ describe("single-writer model-source.json delegation across model-source apply",
       "pi",
       { signal: new AbortController().signal },
       {
-        resolveBundledPi: async () => undefined,
         runDaemon: async () => {
           await atomicPrivate(
             path.join(stateDir, "model-source.json"),
@@ -1434,23 +1425,12 @@ describe("single-writer model-source.json delegation across model-source apply",
     expect(await readModelSourceRaw(home)).toBe(goWritten);
   });
 
-  it("forwards descriptor executable path and bundled Pi path flags to Go model-source apply without rewriting model-source.json", async () => {
+  it("leaves Pi paths out of model-source apply and preserves the daemon response", async () => {
     const home = await makeHome();
     const stateDir = path.join(home, "runtime", "localmodels", "state");
     await privateDirectory(stateDir);
     const descriptorPi = await writeExecutable(
       path.join(home, "managed", exeName("pi")),
-    );
-    const appBundledPi = await writeExecutable(
-      path.join(
-        home,
-        "app",
-        "resources",
-        "cli",
-        "computer-tools",
-        "bin",
-        "pi.exe",
-      ),
     );
     const seenArgs: string[][] = [];
     const goWritten = JSON.stringify({
@@ -1480,11 +1460,6 @@ describe("single-writer model-source.json delegation across model-source apply",
       },
       {
         platform: "win32",
-        resolveBundledPi: async () => ({
-          binDir: path.dirname(appBundledPi),
-          executable: appBundledPi,
-          version: "1.5.2",
-        }),
         prepareNative: async (_rt, opts) => {
           opts.onDescriptor?.({
             runtime: "pi",
@@ -1517,74 +1492,9 @@ describe("single-writer model-source.json delegation across model-source apply",
     );
     expect(outcome.state).toBe("ready");
     expect(seenArgs).toHaveLength(1);
-    expect(seenArgs[0]).toContain("--pi-path");
-    expect(seenArgs[0]).toContain(descriptorPi);
-    expect(seenArgs[0]).toContain("--bundled-pi-path");
-    expect(seenArgs[0]).toContain(appBundledPi);
+    expect(seenArgs[0]).not.toContain("--pi-path");
+    expect(seenArgs[0]).not.toContain("--bundled-pi-path");
     expect(await readModelSourceRaw(home)).toBe(goWritten);
-  });
-
-  it("retries model-source apply without runtime-path flags when an older daemon returns exit 2 MODEL_SOURCE_INVALID", async () => {
-    const home = await makeHome();
-    const descriptorPi = path.join(home, "runtime", "pi", "bin", "pi");
-    const appBundledPi = path.join(home, "bundled", "pi");
-    const seenArgs: string[][] = [];
-    const outcome = await prepareByokRuntime(
-      {
-        baseUrl: "https://api.example.com",
-        path: "/v1",
-        endpoint: "/chat/completions",
-        protocol: "openai-chat",
-        modelId: "gpt-4o",
-        runtime: "pi",
-      },
-      { home, signal: new AbortController().signal, onEvent: () => {} },
-      {
-        prepareNative: async (_rt, opts) => {
-          opts.onDescriptor?.({
-            runtime: "pi",
-            installed: true,
-            executable: descriptorPi,
-            argvPrefix: [],
-            authenticated: false,
-            authMode: null,
-            loginCommand: null,
-          });
-          return { code: 0, state: "ready", message: "ok" };
-        },
-        resolveBundledPi: async () => ({
-          binDir: path.dirname(appBundledPi),
-          executable: appBundledPi,
-          version: "1.5.2",
-        }),
-        runDaemon: async (args) => {
-          seenArgs.push([...args]);
-          if (
-            args.includes("--pi-path") ||
-            args.includes("--bundled-pi-path")
-          ) {
-            return {
-              code: 2,
-              stdout: JSON.stringify({
-                ok: false,
-                code: "MODEL_SOURCE_INVALID",
-                message: "flag provided but not defined: -pi-path",
-              }),
-              stderr: "",
-            };
-          }
-          return { code: 0, stdout: "{}", stderr: "" };
-        },
-      },
-    );
-    expect(outcome.state).toBe("ready");
-    expect(seenArgs).toHaveLength(2);
-    expect(seenArgs[0]).toContain("--pi-path");
-    expect(seenArgs[0]).toContain("--bundled-pi-path");
-    expect(seenArgs[1]).not.toContain("--pi-path");
-    expect(seenArgs[1]).not.toContain("--bundled-pi-path");
-    expect(seenArgs[1]).toContain("--mode");
-    expect(seenArgs[1]).toContain("byok");
   });
 
   it("delegates restoreByokSource remount solely to Go without post-writing model-source.json", async () => {
@@ -1639,7 +1549,6 @@ describe("single-writer model-source.json delegation across model-source apply",
         home,
         reuseInstalledIfCompatible: true,
         resolveEnv,
-        skipHarnessWhenBundledPiMatches: true,
       }),
       expect.any(Object),
     );

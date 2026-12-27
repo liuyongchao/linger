@@ -342,6 +342,7 @@ function paragraphs(text: string): string {
 function entityAuthoringSchema(
   definition: PersonalWikiNodeType,
   heading: string,
+  phase: "generation" | "validation",
 ): Record<string, unknown> | undefined {
   const authoring = personalWikiSectionRule(definition, heading)?.authoring;
   switch (authoring) {
@@ -395,7 +396,11 @@ function entityAuthoringSchema(
             source_refs: {
               type: "array",
               minItems: 1,
-              items: { type: "string", pattern: "^raw:S" },
+              // Some constrained decoders treat a prefix pattern as the entire value.
+              items:
+                phase === "generation"
+                  ? strictText
+                  : { type: "string", pattern: "^raw:S" },
             },
           }),
         },
@@ -410,7 +415,7 @@ function renderAuthoredEntitySection(
   heading: string,
   value: unknown,
 ): string | undefined {
-  const schema = entityAuthoringSchema(definition, heading);
+  const schema = entityAuthoringSchema(definition, heading, "validation");
   if (!schema) return undefined;
   const check = ajv.compile(schema);
   if (!check(value))
@@ -577,7 +582,7 @@ function strictSectionSchema(
   heading: string,
   existing: boolean,
 ): Record<string, unknown> {
-  const authored = entityAuthoringSchema(definition, heading);
+  const authored = entityAuthoringSchema(definition, heading, "generation");
   if (authored)
     return existing
       ? {

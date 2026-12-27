@@ -8,16 +8,28 @@ import type { ReportSourceReference } from "./report-source-references.js";
 
 const ajv = new Ajv({ allErrors: true });
 
-/** A model string that must carry content. */
-export const reportTextSchema = {
-  type: "string",
-  minLength: 1,
-  pattern: "\\S",
-};
+/**
+ * Only local validation has a source catalog. Some constrained decoders treat
+ * a JSON Schema pattern as a full match, so sending \S limits prose to one
+ * character. Check for nonblank text and a multi-character summary locally.
+ */
+export function reportFields(sourceRefs?: readonly string[]) {
+  const nonempty = { type: "string", minLength: 1 };
+  const text =
+    sourceRefs === undefined ? nonempty : { ...nonempty, pattern: "\\S" };
+  const description =
+    sourceRefs === undefined
+      ? nonempty
+      : { ...nonempty, pattern: "\\S[\\s\\S]*\\S" };
+  return {
+    text,
+    description,
+    list: { type: "array", items: text },
+    refs: reportSourceRefsSchema(sourceRefs),
+  };
+}
 
-export const reportTextListSchema = { type: "array", items: reportTextSchema };
-
-export function reportSourceRefsSchema(sourceRefs?: readonly string[]) {
+function reportSourceRefsSchema(sourceRefs?: readonly string[]) {
   return {
     type: "array",
     minItems: 1,
@@ -30,8 +42,7 @@ export function reportSourceRefsSchema(sourceRefs?: readonly string[]) {
   };
 }
 
-/** Validates a saved model answer against the schema the model was given, so
- * a stale or hand-edited output fails before anything is rendered. */
+/** Validates a saved answer against the local report schema before rendering. */
 export function parseReportOutput<T>(
   raw: string,
   schema: Record<string, unknown>,

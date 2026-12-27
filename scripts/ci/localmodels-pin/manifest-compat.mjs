@@ -88,7 +88,7 @@ export function validateLocalmodelsManifestCompatibility(
   const compat = manifest.compatibility;
   const cliMatch = MAJOR_MINOR_RE.exec(compat.cliContract.trim());
   const cliMajor = cliMatch ? Number.parseInt(cliMatch[1], 10) : Number.NaN;
-  if (!cliMatch || (cliMajor !== 3 && cliMajor !== 4)) {
+  if (!cliMatch || ![3, 4, 5].includes(cliMajor)) {
     fail(
       "incompatible_cli_contract",
       `cliContract "${compat.cliContract}" unsupported`,
@@ -129,24 +129,6 @@ export function validateLocalmodelsManifestCompatibility(
   for (const [k, want] of Object.entries(REQUIRED_HTTP_CONTRACTS)) {
     if (compat.httpContracts[k] !== want) {
       fail("incompatible_http_contract", `httpContracts.${k} must be ${want}`);
-    }
-  }
-  for (const [rt, minVer] of Object.entries(
-    options.minimumRuntimeBaselines ?? {},
-  )) {
-    const base = manifest.runtimeBaselines[rt];
-    const ver = manifest.runtimeVersions[rt];
-    if (!base || !isValidSemver(base) || compareSemver(base, minVer) < 0) {
-      fail(
-        "incompatible_runtime_baseline",
-        `runtimeBaselines.${rt} < ${minVer}`,
-      );
-    }
-    if (!ver || !isValidSemver(ver) || compareSemver(ver, minVer) < 0) {
-      fail(
-        "incompatible_runtime_baseline",
-        `runtimeVersions.${rt} < ${minVer}`,
-      );
     }
   }
   const target = options.target?.trim();

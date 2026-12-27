@@ -54,8 +54,12 @@ export function buildExpectedLocalmodelsTool(target, source) {
       manifestSha256: kit.pythonRuntime.manifestSha256,
       python: kit.pythonRuntime.python,
     },
-    runtimeVersions: sortObjectKeys(source.runtimeVersions),
-    runtimeBaselines: sortObjectKeys(source.runtimeBaselines),
+    ...(Object.keys(source.runtimeVersions).length
+      ? { runtimeVersions: sortObjectKeys(source.runtimeVersions) }
+      : {}),
+    ...(Object.keys(source.runtimeBaselines).length
+      ? { runtimeBaselines: sortObjectKeys(source.runtimeBaselines) }
+      : {}),
   };
 }
 

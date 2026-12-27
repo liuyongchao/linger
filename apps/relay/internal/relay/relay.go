@@ -36,10 +36,10 @@ const (
 	// bound.
 	MaxPendingMessages = 256
 	// MaxLinksPerHost caps phone links, waiting or spliced, per Host ID.
-	MaxLinksPerHost = 16
+	MaxLinksPerHost = 32
 	// PhoneDialsPerMinute and HostDialsPerMinute are per client address.
-	PhoneDialsPerMinute = 30
-	HostDialsPerMinute  = 10
+	PhoneDialsPerMinute = 60
+	HostDialsPerMinute  = 20
 
 	// maxControlBytes caps one message on a host control link; the only
 	// message a host sends there is a short hello.
@@ -73,11 +73,12 @@ type Server struct {
 	upgrader       websocket.Upgrader
 
 	// Tests shorten these.
-	helloTimeout   time.Duration
-	openTimeout    time.Duration
-	pingInterval   time.Duration
-	silenceTimeout time.Duration
-	closeGrace     time.Duration
+	helloTimeout        time.Duration
+	openTimeout         time.Duration
+	controlProbeTimeout time.Duration
+	pingInterval        time.Duration
+	silenceTimeout      time.Duration
+	closeGrace          time.Duration
 
 	mu      sync.Mutex
 	hosts   map[string]*host
@@ -138,15 +139,16 @@ func New(options Options) *Server {
 			// end-to-end encrypted message, so a browser page gains nothing.
 			CheckOrigin: func(*http.Request) bool { return true },
 		},
-		helloTimeout:   10 * time.Second,
-		openTimeout:    10 * time.Second,
-		pingInterval:   20 * time.Second,
-		silenceTimeout: 60 * time.Second,
-		closeGrace:     time.Second,
-		hosts:          map[string]*host{},
-		links:          map[string]int{},
-		pending:        map[string]*pendingLink{},
-		sockets:        map[*socket]struct{}{},
+		helloTimeout:        10 * time.Second,
+		openTimeout:         4 * time.Second,
+		controlProbeTimeout: 3 * time.Second,
+		pingInterval:        10 * time.Second,
+		silenceTimeout:      25 * time.Second,
+		closeGrace:          time.Second,
+		hosts:               map[string]*host{},
+		links:               map[string]int{},
+		pending:             map[string]*pendingLink{},
+		sockets:             map[*socket]struct{}{},
 	}
 }
 
@@ -466,7 +468,13 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 // messages until the host's data socket arrives.
 func (s *Server) awaitData(h *host, phone *socket, connID string, link *pendingLink) (*socket, [][]byte) {
 	if err := h.control.writeJSON(controlMessage{Type: "open", Conn: connID, Ticket: link.ticket}); err != nil {
-		phone.close(CloseHostSilent)
+		select {
+		case <-h.control.closing:
+			phone.close(CloseHostOffline)
+		default:
+			h.control.close(websocket.CloseGoingAway)
+			phone.close(CloseHostSilent)
+		}
 		return nil, nil
 	}
 	timer := time.NewTimer(s.openTimeout)
@@ -477,6 +485,9 @@ func (s *Server) awaitData(h *host, phone *socket, connID string, link *pendingL
 		select {
 		case data := <-link.data:
 			return data, held
+		case <-h.control.closing:
+			phone.close(CloseHostOffline)
+			return nil, nil
 		case m, ok := <-phone.messages:
 			if !ok {
 				return nil, nil
@@ -494,6 +505,7 @@ func (s *Server) awaitData(h *host, phone *socket, connID string, link *pendingL
 		case <-timer.C:
 			s.logger.Info("relay.host_silent", "host_id", h.id, "conn", connID)
 			phone.close(CloseHostSilent)
+			h.control.startProbe(s.controlProbeTimeout)
 			return nil, nil
 		}
 	}

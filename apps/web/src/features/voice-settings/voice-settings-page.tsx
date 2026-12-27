@@ -66,6 +66,7 @@ import { voiceSettingsMessages as m } from "./voice-settings.messages";
 import {
   configureLocalComputerSpeech,
   DEFAULT_VOICE_SETTINGS,
+  isRemoteAudio,
   localSpeechQueryKey,
   localSpeechQueryOptions,
   localTtsQueryKey,
@@ -190,7 +191,8 @@ export function VoiceSettingsPage() {
       visiblePanel === "local" &&
       computerId &&
       computerOnline &&
-      speechQuery.data?.viewer_is_owner,
+      speechQuery.data?.viewer_is_owner &&
+      !speechQuery.data.remote,
     ),
     tenantId,
   });
@@ -223,7 +225,8 @@ export function VoiceSettingsPage() {
         computerId &&
         computerOnline &&
         speechView?.available &&
-        speechView.viewer_is_owner,
+        speechView.viewer_is_owner &&
+        !speechView.remote,
       );
       if (shouldForward && computerId) {
         await configureLocalComputerSpeech(
@@ -234,7 +237,11 @@ export function VoiceSettingsPage() {
         );
       }
       const shouldForwardTts = Boolean(
-        forwardTtsConfigure && localSpeech && computerId && computerOnline,
+        forwardTtsConfigure &&
+        localSpeech &&
+        computerId &&
+        computerOnline &&
+        !isRemoteAudio(queryClient, localTtsQueryKey(tenantId, computerId)),
       );
       if (shouldForwardTts && computerId) {
         await configureLocalComputerTts(client, tenantId, computerId, updated);

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 )
 
 type desktopAppManifestV3 struct {
@@ -35,18 +35,16 @@ type desktopAppLocalmodelsBundle struct {
 }
 
 type desktopAppLocalmodelsArtifact struct {
-	ArtifactID       string            `json:"artifactId"`
-	Format           string            `json:"format"`
-	URL              string            `json:"url"`
-	Mirrors          []string          `json:"mirrors,omitempty"`
-	SHA256           string            `json:"sha256"`
-	Size             int64             `json:"size"`
-	Version          string            `json:"version"`
-	SourceCommit     string            `json:"sourceCommit"`
-	ManifestSHA256   string            `json:"manifestSha256"`
-	CLIContract      string            `json:"cliContract,omitempty"`
-	RuntimeVersions  map[string]string `json:"runtimeVersions,omitempty"`
-	RuntimeBaselines map[string]string `json:"runtimeBaselines,omitempty"`
+	ArtifactID     string   `json:"artifactId"`
+	Format         string   `json:"format"`
+	URL            string   `json:"url"`
+	Mirrors        []string `json:"mirrors,omitempty"`
+	SHA256         string   `json:"sha256"`
+	Size           int64    `json:"size"`
+	Version        string   `json:"version"`
+	SourceCommit   string   `json:"sourceCommit"`
+	ManifestSHA256 string   `json:"manifestSha256"`
+	CLIContract    string   `json:"cliContract,omitempty"`
 }
 
 type desktopAppLocalmodelsPythonBundle struct {
@@ -163,7 +161,7 @@ func verifyDesktopAppManifestEnvelope(
 			Message: fmt.Sprintf("invalid appVersion %q", doc.AppVersion),
 		}
 	}
-	mappedChannel := KitChannelStable
+	var mappedChannel string
 	switch doc.Channel {
 	case "stable":
 		mappedChannel = KitChannelStable
@@ -187,41 +185,9 @@ func verifyDesktopAppManifestEnvelope(
 	return doc, mappedChannel, nil
 }
 
-func validateDesktopAppRuntimeBaselines(
-	runtimeBaselines map[string]string,
-	opts VerifyKitManifestOptions,
-) error {
-	if len(runtimeBaselines) == 0 {
-		return nil
-	}
-	minBaselines := opts.MinimumRuntimeBaselines
-	if minBaselines == nil {
-		minBaselines = native.MinimumVersions
-	}
-	for _, rt := range managedHarnessRuntimes {
-		minVer := strings.TrimSpace(minBaselines[rt])
-		if minVer == "" {
-			continue
-		}
-		gotVer := strings.TrimSpace(runtimeBaselines[rt])
-		if gotVer == "" {
-			continue
-		}
-		cmp, cmpErr := CompareSemver(gotVer, minVer)
-		if cmpErr != nil || cmp < 0 {
-			return &KitManifestError{
-				Code:    ErrCodeIncompatibleRuntimeBaseline,
-				Message: fmt.Sprintf("runtime baseline %s=%q is below minimum %s", rt, gotVer, minVer),
-			}
-		}
-	}
-	return nil
-}
-
 func validateDesktopAppLocalmodelsTarget(
 	doc desktopAppManifestV3,
 	target string,
-	opts VerifyKitManifestOptions,
 ) (desktopAppLocalmodelsArtifact, string, string, error) {
 	if doc.Bundles.Localmodels == nil || doc.Bundles.Localmodels.Arch != "per-target" {
 		return desktopAppLocalmodelsArtifact{}, "", "", &KitManifestError{
@@ -280,7 +246,7 @@ func validateDesktopAppLocalmodelsTarget(
 	}
 	if cliContract != "" {
 		major, _, ok := parseMajorMinor(cliContract)
-		if !ok || (major != SupportedKitCLIContractMajor && major != SupportedKitCLIContractMajorV4) {
+		if !ok || !isSupportedKitCLIContractMajor(major) {
 			return desktopAppLocalmodelsArtifact{}, "", "", &KitManifestError{
 				Code:    ErrCodeIncompatibleCLIContract,
 				Message: fmt.Sprintf("unsupported localmodels cliContract %q", cliContract),
@@ -288,9 +254,6 @@ func validateDesktopAppLocalmodelsTarget(
 		}
 	}
 
-	if err := validateDesktopAppRuntimeBaselines(kitArt.RuntimeBaselines, opts); err != nil {
-		return desktopAppLocalmodelsArtifact{}, "", "", err
-	}
 	return kitArt, kitVersion, cliContract, nil
 }
 
@@ -311,7 +274,7 @@ func validateDesktopAppPythonRuntime(
 		!kitHex64Pattern.MatchString(pyArt.SHA256) ||
 		!kitHex64Pattern.MatchString(pyArt.ManifestSHA256) ||
 		pyArt.Size <= 0 || pyArt.Size > MaxKitArchiveBytes ||
-		!safeRelativeKitPath(pyArt.Python) {
+		!artifact.SafeRelativePath(pyArt.Python) {
 		return nil, &KitManifestError{
 			Code:    ErrCodeInvalidKit,
 			Message: "localmodels-python target metadata is invalid",
@@ -357,7 +320,7 @@ func VerifyDesktopAppManifestLocalmodels(
 	if target == "" {
 		target = CurrentKitTarget()
 	}
-	kitArt, kitVersion, cliContract, err := validateDesktopAppLocalmodelsTarget(doc, target, opts)
+	kitArt, kitVersion, cliContract, err := validateDesktopAppLocalmodelsTarget(doc, target)
 	if err != nil {
 		return KitManifestV2{}, KitManifestTarget{}, "", err
 	}
@@ -382,7 +345,7 @@ func VerifyDesktopAppManifestLocalmodels(
 
 	var validatedReleaseNotesURL string
 	if rawNotes := strings.TrimSpace(doc.ReleaseNotesURL); rawNotes != "" && len(rawNotes) <= 512 {
-		if validatePublicHTTPSURL(rawNotes) == nil {
+		if artifact.ValidatePublicHTTPSURL(rawNotes) == nil {
 			validatedReleaseNotesURL = rawNotes
 		}
 	}
@@ -400,8 +363,6 @@ func VerifyDesktopAppManifestLocalmodels(
 			ArchiveLayout:    archiveLayout,
 			MinLingerVersion: doc.Compat.MinShellVersion,
 		},
-		RuntimeVersions:  kitArt.RuntimeVersions,
-		RuntimeBaselines: kitArt.RuntimeBaselines,
 		Kits: map[string]KitManifestTarget{
 			target: kitTarget,
 		},

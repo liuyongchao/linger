@@ -181,6 +181,11 @@ func invalidModelInvokeRequest(request modelInvokeRequest) string {
 func (d *Daemon) runModelInvoke(ctx context.Context, stream transport.Stream, command protocol.Command, request modelInvokeRequest, entry *modelInvoke, receivedAt time.Time) {
 	slog.Info("runner.model.invoke", "phase", "started", "invoke_id", entry.id)
 	var result provider.ModelInvokeResult
+	if command.RuntimeType == "pi" && isPiDefault(request.Model) && d.modelSource != nil {
+		if source, err := d.modelSource.Status(ctx); err == nil && source.Mode == "local" {
+			request.Model = managedPiSelector(command.RuntimeType, request.Model, source.RuntimeModel)
+		}
+	}
 	wake := request.wakeLocalModel()
 	if !wake {
 		// Take the use lease before checking health so an idle sweeper tick
@@ -216,13 +221,15 @@ func (d *Daemon) runModelInvoke(ctx context.Context, stream transport.Stream, co
 
 func (d *Daemon) invokeModelWithLease(ctx context.Context, stream transport.Stream, command protocol.Command, request modelInvokeRequest, entry *modelInvoke, releaseLocalModel func()) provider.ModelInvokeResult {
 	defer releaseLocalModel()
-	piDir, model := d.managedPiDirForModel(command.RuntimeType, request.Model)
+	binding := d.resolvePiModel(command.RuntimeType, request.Model)
+	piDir, model := binding.Directory, binding.Selector(request.Model)
 	var envOverrides map[string]string
 	if piDir != "" {
 		envOverrides = map[string]string{"PI_CODING_AGENT_DIR": piDir}
 	}
-	piNativeJSONSchema := d.piSupportsNativeJSONSchema(command.RuntimeType, model, request.StreamDeltas)
-	reasoningEffort, reasoningBudget := d.resolveModelInvokeThinkingLevel(command.RuntimeType, model, request.Mode, request.ReasoningEffort, request.StreamDeltas, piNativeJSONSchema)
+	caps := binding.PiCapabilities
+	piNativeJSONSchema := caps.SupportsNativeJSONSchema(request.StreamDeltas)
+	reasoningEffort := caps.InvokeThinking(request.ReasoningEffort, request.StreamDeltas, request.Mode == provider.ModelInvokeStructured && piNativeJSONSchema)
 	timeout := time.Duration(request.TimeoutMS) * time.Millisecond
 	invokeCtx, cancelInvoke := context.WithTimeout(ctx, provider.ModelInvokeTimeout(timeout))
 	var (
@@ -276,23 +283,15 @@ func (d *Daemon) invokeModelWithLease(ctx context.Context, stream transport.Stre
 		Instructions: request.Instructions, Input: request.Input, OutputSchema: request.OutputSchema,
 		WorkspaceFiles: request.WorkspaceFiles, Timeout: timeout,
 		SessionKey: request.SessionKey, ExpectedSessionInstanceID: request.ExpectedSessionInstanceID, MaxOutputChars: request.MaxOutputChars,
-		PiNativeJSONSchema:      piNativeJSONSchema,
-		PiReasoningBudgetTokens: reasoningBudget,
-		LocalEngine:             d.resolveLocalPiEngine(command.RuntimeType, model),
-		Environment:             envOverrides,
-		StreamDeltas:            request.StreamDeltas,
-		Warmup:                  request.Warmup,
-		OnDelta:                 onDelta,
+		PiNativeJSONSchema: piNativeJSONSchema,
+		LocalEngine:        caps.Engine,
+		Environment:        envOverrides,
+		StreamDeltas:       request.StreamDeltas,
+		Warmup:             request.Warmup,
+		OnDelta:            onDelta,
 	}
-	if specs, ok := d.localModels.(localModelPiSpecProvider); ok && invokeReq.LocalEngine == "polystrata" &&
-		localmodels.IsLocalRuntimeModel(model) && request.Mode == provider.ModelInvokeStructured &&
-		!request.StreamDeltas && request.SessionKey == "" {
-		if spec, found := specs.PiSpecForModel(model); found {
-			if limit := d.resolveLocalModelContextWindow(command.RuntimeType, model, int(spec.ContextTokens)); limit > 0 {
-				spec.ContextTokens = uint64(limit)
-			}
-			invokeReq.PiPromptExceedsContext = spec.PolyStrataPromptExceedsContext
-		}
+	if request.Mode == provider.ModelInvokeStructured && !request.StreamDeltas && request.SessionKey == "" {
+		invokeReq.PiPromptExceedsContext = binding.PromptExceedsContext
 	}
 	result := d.networkUnavailableModelInvoke(ctx, entry.id, command.RuntimeType, model, d.modelInvoker.Invoke(ctx, invokeReq))
 	if piNativeJSONSchema &&

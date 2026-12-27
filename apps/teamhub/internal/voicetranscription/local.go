@@ -74,6 +74,7 @@ func NewLocalTranscriber(cfg LocalConfig, target LocalTarget) (*LocalTranscriber
 		}
 		authorize := agentapi.WithRequestEditorFn(func(_ context.Context, request *http.Request) error {
 			request.Header.Set("Authorization", "Bearer "+relayToken)
+			markArchiveFinal(request, target.ModelID)
 			return nil
 		})
 		client, err := agentapi.NewClientWithResponses(
@@ -141,6 +142,14 @@ type localSegment struct {
 	Text  string  `json:"text"`
 }
 
+// Archive blocks are always final, including when the sidecar picks its default model.
+func markArchiveFinal(req *http.Request, modelID string) {
+	model := strings.TrimSpace(modelID)
+	if model == "" || model == "default" || strings.HasPrefix(model, "qwen3-asr") {
+		req.Header.Set("X-Linger-ASR-Final", "1")
+	}
+}
+
 func (t *LocalTranscriber) transcribeViaRelay(ctx context.Context, wav []byte, totalMS int64) ([]StreamingResult, error) {
 	body := agentapi.LocalAsrTranscribeRequest{
 		TenantId:          t.target.TenantID,
@@ -203,6 +212,7 @@ func (t *LocalTranscriber) transcribeDirect(ctx context.Context, wav []byte, tot
 		return nil, ErrProviderFailure
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	markArchiveFinal(req, model)
 	resp, err := t.httpClient.Do(req)
 	if err != nil {
 		return nil, mapProviderTransportError(ctx, err)

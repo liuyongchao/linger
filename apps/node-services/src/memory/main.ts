@@ -24,7 +24,10 @@ import { createSessionFactIndexFromEnvironment } from "./session-fact-index.js";
 import { closeMemoryDatabase, memoryDatabase } from "./database.js";
 import { migrateMemoryLayout } from "./migrate-memory-layout.js";
 import { pruneMemoryFiles } from "./file-retention.js";
-import { readStagedMeetingSummary } from "./meeting-browser.js";
+import {
+  readStagedMeetingSummary,
+  regenerateMeetingSummary,
+} from "./meeting-browser.js";
 import type {
   GenerateMeetingSummary,
   ReadMeetingSummary,
@@ -175,6 +178,14 @@ export async function startMemoryService({
     chunkSearch: chunkIndex,
     chunkFailures: chunkIndex,
     factFailures: sessionFacts,
+    regenerateMeetingSummary: (input) =>
+      regenerateMeetingSummary({
+        dataRoot: config.dataRoot,
+        ...input,
+        enqueueRecording: (target, now, prepare) =>
+          triggers.enqueueRecording(target, now, prepare),
+        wakeTriggers: () => scheduler.requestPeriodic("session_triggers"),
+      }),
     onPocketNoteChanged: async (change) => {
       // A rebuilding Human gets Tracking Items from its replayed Dailies.
       if (

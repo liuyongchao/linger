@@ -41,6 +41,7 @@ import {
   type LocalRuntimeModelCatalog,
 } from "./local-computer-management.js";
 import type { LocalComputerRegistry } from "./local-computer-registry.js";
+import type { LiveVoicePrefix } from "../prompt/index.js";
 import type { RunnerCliCredentials } from "./runner-cli-credentials.js";
 import type { RunnerConnections } from "./runner-connections.js";
 import type { RunnerDebugInspection } from "./runner-debug-inspection.js";
@@ -392,6 +393,7 @@ export interface RetiredOperationPreparation {
 export interface DeploymentPromptFeatures {
   connectedApps: boolean;
   permissionReview: boolean;
+  voicePrefix?: LiveVoicePrefix;
 }
 
 export interface RunnerGatewayContext {

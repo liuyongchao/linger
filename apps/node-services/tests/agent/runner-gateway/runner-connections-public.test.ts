@@ -23,7 +23,10 @@ import {
   testRegistryOf,
 } from "../test-support/runner-gateway.js";
 import { TeamHubRuntimeStateError } from "../../../src/agent/executor/teamhub-runtime-state-client.js";
-import { renderStaticPrefixBundle } from "../../../src/agent/prompt/index.js";
+import {
+  renderStaticPrefixBundle,
+  type LiveVoicePrefix,
+} from "../../../src/agent/prompt/index.js";
 import { runtimeDiagnostics } from "./runtime-diagnostics-fixture.js";
 
 import {
@@ -1337,7 +1340,15 @@ describe("RunnerGateway local Computer reconnect wait", () => {
   });
 
   it("passes an old Computer's reported limit through to a mixed-version TeamHub", async () => {
-    const connectLocalComputer = vi.fn().mockResolvedValue({ placements: [] });
+    const voicePrefix = {
+      instructions: "Rules.\n## Call Context",
+      anchor: "## Call Context",
+      tools: [],
+    };
+    const connectLocalComputer = vi
+      .fn()
+      .mockResolvedValueOnce({ placements: [], voice_prefix: voicePrefix })
+      .mockResolvedValue({ placements: [] });
     const registry = createTeamHubLocalComputerRegistry({
       getLocalComputer: vi.fn(),
       connectLocalComputer,
@@ -1351,8 +1362,12 @@ describe("RunnerGateway local Computer reconnect wait", () => {
       credentialGeneration: 0,
       status: "offline" as const,
     };
-    await registry.connect({ ...connection, hello: hello([], 5) });
-    await registry.connect({ ...connection, hello: hello([], null) });
+    expect(
+      await registry.connect({ ...connection, hello: hello([], 5) }),
+    ).toEqual({ placements: [], voicePrefix });
+    expect(
+      await registry.connect({ ...connection, hello: hello([], null) }),
+    ).toEqual({ placements: [] });
     expect(connectLocalComputer.mock.calls[0]![0]).toHaveProperty(
       "capacity",
       5,
@@ -1495,7 +1510,11 @@ describe("RunnerGateway local Computer reconnect wait", () => {
   });
 
   it("propagates TeamHub connect prompt feature flags to served static prefixes", async () => {
-    let flags = { connectedApps: false, permissionReview: true };
+    let flags: {
+      connectedApps: boolean;
+      permissionReview: boolean;
+      voicePrefix?: LiveVoicePrefix;
+    } = { connectedApps: false, permissionReview: true };
     const inner = testRegistryOf(
       createTestRunnerGateway({ heartbeatIntervalMs: 1_000 }),
     );
@@ -1528,6 +1547,7 @@ describe("RunnerGateway local Computer reconnect wait", () => {
       );
       expect(response.status).toBe(200);
       return (await response.json()) as {
+        voice?: { instructions: string; anchor: string };
         prefixes: {
           meta: { full: string; compact: string; minimal: string };
           alter_ego: { full: string; compact: string; minimal: string };
@@ -1547,7 +1567,17 @@ describe("RunnerGateway local Computer reconnect wait", () => {
     expect(first.prefixes.meta.full).toContain("<tool-approval-protocol>");
     conn1.disconnect();
 
-    flags = { connectedApps: true, permissionReview: false };
+    expect(first).not.toHaveProperty("voice");
+
+    flags = {
+      connectedApps: true,
+      permissionReview: false,
+      voicePrefix: {
+        instructions: "Rules.\n## Call Context",
+        anchor: "## Call Context",
+        tools: [],
+      },
+    };
     const conn2 = await acceptReadyConnection(gateway, new RecordingPeer());
     const second = await fetchPrefixes(2);
     expect(second.prefixes).toEqual(
@@ -1559,6 +1589,7 @@ describe("RunnerGateway local Computer reconnect wait", () => {
     );
     expect(second.prefixes.meta.full).not.toContain("<tool-approval-protocol>");
     expect(second.prefixes.meta.full).not.toBe(first.prefixes.meta.full);
+    expect(second.voice).toMatchObject({ anchor: "## Call Context" });
     conn2.disconnect();
 
     const winConn = await acceptReadyConnection(gateway, new RecordingPeer(), {

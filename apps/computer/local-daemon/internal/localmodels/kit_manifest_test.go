@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 )
 
 type manifestVectorsFixture struct {
@@ -19,11 +21,10 @@ type manifestVectorsFixture struct {
 		ManifestRaw string `json:"manifestRaw"`
 		Signature   string `json:"signature"`
 		Options     struct {
-			Target                  string            `json:"target"`
-			LingerVersion           string            `json:"lingerVersion"`
-			DaemonVersion           string            `json:"daemonVersion"`
-			MaxCatalogModelsCap     int               `json:"maxCatalogModelsCap"`
-			MinimumRuntimeBaselines map[string]string `json:"minimumRuntimeBaselines"`
+			Target              string `json:"target"`
+			LingerVersion       string `json:"lingerVersion"`
+			DaemonVersion       string `json:"daemonVersion"`
+			MaxCatalogModelsCap int    `json:"maxCatalogModelsCap"`
 		} `json:"options"`
 		ExpectOk                 bool   `json:"expectOk"`
 		ExpectErrorCode          string `json:"expectErrorCode"`
@@ -91,12 +92,11 @@ func TestSharedManifestVectors(t *testing.T) {
 	for _, tc := range fixture.ManifestCases {
 		t.Run("manifest/"+tc.Name, func(t *testing.T) {
 			manifest, kit, err := VerifyAndValidateKitManifest([]byte(tc.ManifestRaw), tc.Signature, VerifyKitManifestOptions{
-				PublicKeys:              testKeys,
-				Target:                  tc.Options.Target,
-				LingerVersion:           tc.Options.LingerVersion,
-				DaemonVersion:           tc.Options.DaemonVersion,
-				MaxCatalogModelsCap:     tc.Options.MaxCatalogModelsCap,
-				MinimumRuntimeBaselines: tc.Options.MinimumRuntimeBaselines,
+				PublicKeys:          testKeys,
+				Target:              tc.Options.Target,
+				LingerVersion:       tc.Options.LingerVersion,
+				DaemonVersion:       tc.Options.DaemonVersion,
+				MaxCatalogModelsCap: tc.Options.MaxCatalogModelsCap,
 			})
 			if tc.ExpectOk {
 				if err != nil {
@@ -173,14 +173,22 @@ func TestSharedManifestVectors(t *testing.T) {
 	}
 }
 
+func TestKitContractMajors(t *testing.T) {
+	for major := 2; major <= 6; major++ {
+		if isSupportedKitCLIContractMajor(major) != (major >= 3 && major <= 5) {
+			t.Errorf("unexpected support for CLI %d", major)
+		}
+	}
+}
+
 func TestKitManifestEdgeCases(t *testing.T) {
-	if got := KitPlatformTarget("windows", "amd64"); got != "win32-x64" {
+	if got := artifact.PlatformTarget("windows", "amd64"); got != "win32-x64" {
 		t.Fatalf("windows/amd64 = %q, want win32-x64", got)
 	}
-	if got := KitPlatformTarget("darwin", "arm64"); got != "darwin-arm64" {
+	if got := artifact.PlatformTarget("darwin", "arm64"); got != "darwin-arm64" {
 		t.Fatalf("darwin/arm64 = %q, want darwin-arm64", got)
 	}
-	if got := KitPlatformTarget("linux", "amd64"); got != "linux-x64" {
+	if got := artifact.PlatformTarget("linux", "amd64"); got != "linux-x64" {
 		t.Fatalf("linux/amd64 = %q, want linux-x64", got)
 	}
 

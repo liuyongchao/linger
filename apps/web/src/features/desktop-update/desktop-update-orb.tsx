@@ -8,6 +8,7 @@ import {
 import { useT } from "@/i18n/use-translation";
 
 import { desktopUpdateMessages as m } from "./desktop-update.messages";
+import { resolveDesktopUpdateFailurePhase } from "./update-error-copy";
 
 export type DesktopUpdateOrbKind =
   | "available"
@@ -78,7 +79,10 @@ export function DesktopUpdateOrb({
       case "rollback":
         return t(m.tooltipRollback);
       case "failed":
-        return t(m.tooltipFailed);
+        return state?.kind === "failed" &&
+          resolveDesktopUpdateFailurePhase(state) === "check"
+          ? t(m.tooltipCheckFailed)
+          : t(m.tooltipFailed);
       default:
         return t(m.tooltipAvailable, { version: normalizedTargetVersion });
     }

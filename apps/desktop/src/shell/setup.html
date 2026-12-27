@@ -7665,17 +7665,25 @@
             (at + 1) / local.steps.length,
           ));
         if (local.phase !== "installing") return (shown = local.progress);
-        const cap = (at + 1) / local.steps.length - 0.02;
+        // The engine and the model share one step. Reserve the rest of that
+        // step for the model so a smaller download cannot fill it first.
+        const transfer = local.transfer;
+        const waitingForModel =
+          local.source === "local" &&
+          local.step === "services" &&
+          transfer?.subject !== "model";
+        const cap = waitingForModel
+          ? (at + 0.25) / local.steps.length
+          : (at + 1) / local.steps.length - 0.02;
         shown = Math.max(local.progress, shown);
         // A download with a known size moves the bar through its step as
         // the bytes arrive; one file of several says nothing about the rest.
-        const transfer = local.transfer;
-        if (transfer?.total && !transfer.partial)
-          shown = Math.max(
-            shown,
-            (at + (transfer.completed / transfer.total) * 0.98) /
-              local.steps.length,
-          );
+        if (transfer?.total && !transfer.partial && !waitingForModel) {
+          const start = transfer.subject === "model" ? 0.25 : 0;
+          const fraction =
+            start + (transfer.completed / transfer.total) * (0.98 - start);
+          shown = Math.max(shown, (at + fraction) / local.steps.length);
+        }
         if (shown < cap) shown += (cap - shown) * (1 - Math.exp(-seconds / 90));
         return shown;
       };
@@ -8843,11 +8851,14 @@
             return t("sourceLocalAbout");
           }
           if (held) return t("onHold");
+          if (models.state === "unchecked") return t("sourceLocalAbout");
           return known ? t("localNotAvailable") : t("checkingComputer");
         })();
         setText($("source-local-about"), localAbout);
         // A quiet shimmer on that line while the check runs.
-        localCard.dataset.pending = String(pending && !behind);
+        localCard.dataset.pending = String(
+          models.state === "checking" && !behind,
+        );
         for (const card of document.querySelectorAll(".source-card")) {
           const value = card.dataset.value;
           const off = value === "local" && !localOpen;
@@ -9288,7 +9299,12 @@
       const transferLine = (local, transfer, step) => {
         switch (transfer.subject) {
           case "model":
-            return modelLine(local);
+            return transfer.total && !transfer.partial
+              ? modelLine(local) +
+                  " · " +
+                  Math.floor((100 * transfer.completed) / transfer.total) +
+                  "%"
+              : modelLine(local);
           case "engine": {
             const option = chosenModel(local.localModels);
             const engineName = optionEngineName(option);
@@ -9920,6 +9936,11 @@
         picked = true;
         const changed = source !== value;
         source = value;
+        if (
+          value === "local" &&
+          state.localServer.localModels.state === "unchecked"
+        )
+          run({ op: "local.recheck" }, "local-error");
         if (value !== "subscription") pendingAutoConnect.clear();
         if (prewarm && (value === "local" || value === "byok"))
           triggerPiPrewarm(value);

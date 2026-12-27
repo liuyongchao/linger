@@ -58,6 +58,29 @@ export function voiceModelRowKey(computerId: string, modelId: string): string {
   return `${computerId}\0${modelId}`;
 }
 
+// Warm an idle selection once. Repeated snapshots and idle unloading must
+// not keep the worker resident while Settings stays open.
+export function useVoiceModelPrewarm(
+  computerId: string | undefined,
+  model: VoiceModelRowSnapshot | undefined,
+  load: (computerId: string, modelId: string) => Promise<unknown>,
+) {
+  const warmed = useRef<string | null>(null);
+  const prewarm = useEffectEvent(load);
+  const modelId = model?.id;
+  const idle = model?.state === "idle" && !model.error;
+  useEffect(() => {
+    if (!computerId || !modelId) {
+      warmed.current = null;
+      return;
+    }
+    const key = voiceModelRowKey(computerId, modelId);
+    if (!idle || warmed.current === key) return;
+    warmed.current = key;
+    void prewarm(computerId, modelId).catch(() => undefined);
+  }, [computerId, idle, modelId]);
+}
+
 export function requestedVoiceModelSnapshot(
   view: VoiceModelLibraryView | undefined,
   modelId: string | undefined,

@@ -4,16 +4,17 @@ import (
 	"context"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/kitpolicy"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
 
 const (
 	defaultEnginePrefetchPerModelTimeout = 10 * time.Minute
 	enginePrefetchYieldPollInterval      = 250 * time.Millisecond
-	maxEnginePrefetchOutputBytes         = 1 << 20
 )
 
 // EnginePrefetchReport summarizes one background --stage-only engine pre-warming pass.
@@ -35,8 +36,7 @@ type EnginePrefetchReport struct {
 //   - Yields immediately when a user library action starts, active CLI jobs or
 //     inference leases are present, `shouldYield()` returns true, or the
 //     Library/context is shutting down.
-//   - Skips loaded Windows PolyStrata models to avoid locked-binary contention
-//     on Windows.
+//   - Honors the Kit's platform exclusions for loaded engines.
 func (l *Library) StageDriftedEnginesBackground(
 	ctx context.Context,
 	goos string,
@@ -159,7 +159,7 @@ func (l *Library) StageDriftedEnginesBackground(
 			continue
 		}
 
-		currentTool := l.currentTool()
+		currentTool, gen := l.toolHandle.Snapshot()
 		if currentTool == nil || !currentTool.installed() || !currentTool.SupportsEngineUpgrade() {
 			report.Preempted = true
 			return report
@@ -193,15 +193,7 @@ func (l *Library) StageDriftedEnginesBackground(
 			}()
 			stopYieldWatcher = func() { close(watchDone) }
 		}
-		_, stderr, exitCode, err := currentTool.runBuffered(
-			stageCtx,
-			l.environment,
-			"",
-			"engine-prefetch",
-			maxEnginePrefetchOutputBytes,
-			currentTool.arguments(stageAction),
-			nil,
-		)
+		_, exitCode, err := l.runOnceWithTool(stageCtx, currentTool, gen, stageAction)
 		if stopYieldWatcher != nil {
 			stopYieldWatcher()
 		}
@@ -216,7 +208,6 @@ func (l *Library) StageDriftedEnginesBackground(
 				"model", cand.id,
 				"exit_code", exitCode,
 				"error", err,
-				"stderr", summarizeSmokeStderr(stderr),
 			)
 			report.Failed = append(report.Failed, cand.id)
 			continue
@@ -237,10 +228,10 @@ func (l *Library) StageDriftedEnginesBackground(
 	return report
 }
 
-// shouldSkipBackgroundPrefetchForModel enforces the Windows PolyStrata guard so
-// background --stage-only prefetch never contends with loaded Windows executables.
+// Only loaded executables are subject to the Kit's platform exclusions.
 func shouldSkipBackgroundPrefetchForModel(goos, state, engine string) bool {
-	return goos == "windows" && state == "loaded" && isPolyStrataEngine(normalizeEngineName(engine))
+	policy := kitpolicy.Current()
+	return state == "loaded" && slices.Contains(policy.PrefetchExclusions[goos], policy.EngineName(engine))
 }
 
 // Compile-time check that wire.LocalModel stays imported for snapshot fields.

@@ -374,7 +374,7 @@ func TestUnpackAndVerifyV2SharedRuntimeAndThinKit(t *testing.T) {
 	}
 }
 
-func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAndChannelsV4(t *testing.T) {
+func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAcrossCLIMajors(t *testing.T) {
 	env := setupKitUpdaterTestEnv(t, "0.1.0.dev114")
 	target := CurrentKitTarget()
 
@@ -383,13 +383,13 @@ func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAndChannelsV4(t *testing.
 	kitV2Second := buildRunnableV2ThinKitArchive(t, "0.2.0", strings.Repeat("3", 40), rt, fakeKitPythonConfig{})
 
 	manifest1, sig1 := signV2KitManifestForArchive(t, env.signer, KitChannelNext, 200, kitV2First, nil)
-	manifest2, sig2 := signV2KitManifestForArchive(t, env.signer, KitChannelNext, 201, kitV2Second, nil)
+	manifest2, sig2 := signV2KitManifestForArchive(t, env.signer, KitChannelNext, 201, kitV2Second, func(doc map[string]any) {
+		doc["compatibility"].(map[string]any)["cliContract"] = "5.0"
+		delete(doc, "runtimeBaselines")
+		delete(doc, "runtimeVersions")
+	})
 
-	var currentManifest atomic.Pointer[[]byte]
-	var currentSig atomic.Pointer[string]
-	currentManifest.Store(&manifest1)
-	currentSig.Store(&sig1)
-
+	var v5Published atomic.Bool
 	var v4FeedHits atomic.Int32
 	var rootFeedHits atomic.Int32
 	var runtimeDownloads atomic.Int32
@@ -398,11 +398,21 @@ func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAndChannelsV4(t *testing.
 
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/cli/localmodels/channels/v5/next/manifest.json", "/cli/localmodels/channels/v5/next/manifest.json.sig":
+			if !v5Published.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			if strings.HasSuffix(r.URL.Path, ".sig") {
+				_, _ = w.Write([]byte(sig2))
+			} else {
+				_, _ = w.Write(manifest2)
+			}
 		case "/cli/localmodels/channels/v4/next/manifest.json":
 			v4FeedHits.Add(1)
-			_, _ = w.Write(*currentManifest.Load())
+			_, _ = w.Write(manifest1)
 		case "/cli/localmodels/channels/v4/next/manifest.json.sig":
-			_, _ = w.Write([]byte(*currentSig.Load()))
+			_, _ = w.Write([]byte(sig1))
 		case "/cli/localmodels/channels/next/manifest.json", "/cli/localmodels/channels/next/manifest.json.sig":
 			rootFeedHits.Add(1)
 			http.NotFound(w, r)
@@ -437,7 +447,7 @@ func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAndChannelsV4(t *testing.
 		DisableAutoCheck:   true,
 	})
 
-	// 1. Check prefers channels/v4/ and counts thin kit + uncached runtime bytes.
+	// An unpublished v5 track falls back to v4.
 	st1, err := updater.Check(context.Background(), KitCheckOptions{})
 	if err != nil {
 		t.Fatalf("first Check: %v", err)
@@ -469,8 +479,7 @@ func TestKitUpdaterV1ToV2UpgradeSharedRuntimeCacheReuseAndChannelsV4(t *testing.
 	}
 
 	// 3. Publish second v2 thin kit sharing the exact same Python runtime.
-	currentManifest.Store(&manifest2)
-	currentSig.Store(&sig2)
+	v5Published.Store(true)
 	st2, err := updater.Check(context.Background(), KitCheckOptions{})
 	if err != nil {
 		t.Fatalf("second Check: %v", err)

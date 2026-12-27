@@ -74,6 +74,7 @@ function buildNextChannelBundle(
 ): SyntheticReleaseBundle {
   return buildSyntheticRelease({
     channel: "next",
+    cliContract: "5.0",
     ...opts,
   });
 }
@@ -83,7 +84,7 @@ async function startChannelServer(
   versionedBundles: Record<string, SyntheticReleaseBundle> = {},
 ): Promise<{ baseUrl: string; channelUrl: string }> {
   const { baseUrl } = await fixtureHarness.startFeedServer(versionedBundles, {
-    channelBundles: { "channels/v4/next": channelBundle },
+    channelBundles: { "channels/v5/next": channelBundle },
   });
   return {
     baseUrl,
@@ -92,7 +93,7 @@ async function startChannelServer(
 }
 
 describe("localmodels-next-poll version comparison and channel verification", () => {
-  it("reports shouldBump=true for a strictly newer RC prerelease on v4/next", async () => {
+  it("reports shouldBump=true for a strictly newer RC prerelease on v5/next", async () => {
     const root = await createRepoFixture({
       pinnedVersion: "0.2.5rc1",
       daemonVersion: "0.79.0",
@@ -142,7 +143,7 @@ describe("localmodels-next-poll version comparison and channel verification", ()
     expect(written).toEqual(parsed);
   });
 
-  it("reports shouldBump=true for a strictly newer staged formal release on v4/next", async () => {
+  it("reports shouldBump=true for a strictly newer staged formal release on v5/next", async () => {
     const root = await createRepoFixture({ pinnedVersion: "0.2.5rc1" });
     const artifact = buildNextChannelBundle({
       version: "0.2.5",
@@ -165,7 +166,7 @@ describe("localmodels-next-poll version comparison and channel verification", ()
     expect(res.sequence).toBe(1051200010);
   });
 
-  it("reports shouldBump=false (up_to_date) and exits 0 when v4/next equals the committed pin", async () => {
+  it("reports shouldBump=false (up_to_date) and exits 0 when v5/next equals the committed pin", async () => {
     const root = await createRepoFixture({ pinnedVersion: "0.2.5rc1" });
     const artifact = buildNextChannelBundle({ version: "0.2.5rc1" });
     const { baseUrl } = await startChannelServer(artifact);
@@ -189,11 +190,11 @@ describe("localmodels-next-poll version comparison and channel verification", ()
     );
     expect(textRun.exitCode).toBe(0);
     expect(textRun.stdout).toContain(
-      "Already up to date at 0.2.5rc1; v4/next is 0.2.5rc1 (up_to_date).",
+      "Already up to date at 0.2.5rc1; v5/next is 0.2.5rc1 (up_to_date).",
     );
   });
 
-  it("never downgrades when v4/next is older than the committed pin across PEP 440 orderings", async () => {
+  it("never downgrades when v5/next is older than the committed pin across PEP 440 orderings", async () => {
     const cases = [
       { pinned: "0.2.5rc1", candidate: "0.2.4rc8" },
       { pinned: "0.2.5", candidate: "0.2.5rc1" },
@@ -230,7 +231,7 @@ describe("localmodels-next-poll version comparison and channel verification", ()
       version: "0.2.5rc2",
       minLingerVersion: "0.2.6",
     });
-    const manifestDir = path.join(root, "feed", "channels", "v4", "next");
+    const manifestDir = path.join(root, "feed", "channels", "v5", "next");
     await mkdir(manifestDir, { recursive: true });
     const manifestPath = path.join(manifestDir, "manifest.json");
     await writeFile(manifestPath, artifact.manifestBytes);
@@ -277,7 +278,7 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
         name: "non-next channel claim inside manifest",
         opts: { version: "0.2.5", channel: "stable" },
         errorPattern:
-          /Expected v4\/next channel manifest with channel "next", got "stable"/,
+          /Expected v5\/next channel manifest with channel "next", got "stable"/,
       },
       {
         name: "unsupported schema version",
@@ -312,9 +313,9 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
         errorPattern: /Pin policy requires cliContract major 4/,
       },
       {
-        name: "unsupported cliContract major 5",
-        opts: { version: "0.2.5rc2", cliContract: "5.0" },
-        errorPattern: /cliContract "5\.0" unsupported/,
+        name: "unsupported cliContract major 6",
+        opts: { version: "0.2.5rc2", cliContract: "6.0" },
+        errorPattern: /cliContract "6\.0" unsupported/,
       },
       {
         name: "unsupported archiveLayout",
@@ -413,7 +414,7 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
 
   it("refuses stable channel URLs, embedded credentials on shared feed URLs, and malformed CLI arguments", async () => {
     expect(DEFAULT_NEXT_CHANNEL_URL).toBe(
-      "https://releases.heylinger.com/cli/localmodels/channels/v4/next/manifest.json",
+      "https://releases.heylinger.com/cli/localmodels/channels/v5/next/manifest.json",
     );
     expect(() =>
       resolveChannelUrl({
@@ -429,19 +430,19 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
     ).toThrow(/Refusing stable channel URL/);
     expect(() =>
       resolveChannelUrl({
-        channelUrl: "http://example.com/channels/v4/next/manifest.json",
+        channelUrl: "http://example.com/channels/v5/next/manifest.json",
       }),
     ).toThrow(/Refusing non-loopback HTTP/);
     expect(() =>
       resolveChannelUrl({
         channelUrl:
-          "https://releases.heylinger.com/cli/localmodels/channels/v4/next/manifest.json?foo=1",
+          "https://releases.heylinger.com/cli/localmodels/channels/v5/next/manifest.json?foo=1",
       }),
     ).toThrow(/must not contain query or fragment/);
     expect(() =>
       resolveChannelUrl({
         channelUrl:
-          "https://user:pass@releases.heylinger.com/cli/localmodels/channels/v4/next/manifest.json",
+          "https://user:pass@releases.heylinger.com/cli/localmodels/channels/v5/next/manifest.json",
       }),
     ).toThrow(/embedded credentials/);
     await expect(
@@ -553,7 +554,7 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
       version: "0.2.5rc2",
       badSignature: true,
     });
-    const manifestDir = path.join(root, "channels", "v4", "next");
+    const manifestDir = path.join(root, "channels", "v5", "next");
     await mkdir(manifestDir, { recursive: true });
     const manifestPath = path.join(manifestDir, "manifest.json");
     await writeFile(manifestPath, badArtifact.manifestBytes);
@@ -574,7 +575,7 @@ describe("localmodels-next-poll fail-closed security and compatibility checks", 
   });
 });
 
-describe("bump-localmodels-pin.yml scheduled v4/next polling assertions", () => {
+describe("bump-localmodels-pin.yml scheduled v5/next polling assertions", () => {
   interface WorkflowStep {
     name?: string;
     id?: string;
@@ -605,7 +606,7 @@ describe("bump-localmodels-pin.yml scheduled v4/next polling assertions", () => 
     >;
   }
 
-  it("enforces v4/next-only cron schedule, owner-qualified PR lookups, strict guards, CodeQL env hygiene, and idempotent auto-PR reuse", async () => {
+  it("enforces v5/next-only cron schedule, owner-qualified PR lookups, strict guards, CodeQL env hygiene, and idempotent auto-PR reuse", async () => {
     const raw = await readFile(WORKFLOW_PATH, "utf8");
     const wf = YAML.parse(raw) as ParsedWorkflow;
 

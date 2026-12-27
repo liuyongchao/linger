@@ -1,3 +1,4 @@
+import { assertDateString } from "./date.js";
 import {
   markMemoryChanged,
   readJsonFile,
@@ -71,6 +72,7 @@ export function sessionlyCheckpointPath(
     recordingId?: string;
   },
 ): string {
+  assertDateString(input.date);
   return memoryFilePath(
     memoryRoot,
     input.memorySubjectKey,

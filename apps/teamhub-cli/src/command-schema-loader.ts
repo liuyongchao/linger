@@ -85,6 +85,12 @@ export async function loadAgentCommandSchema(
     case "list_tracking_items":
       return (await import("./domains/knowledge/tools/tracking-items.js"))
         .listTrackingItemsSchema;
+    case "list_meetings":
+      return (await import("./domains/knowledge/tools/meetings.js"))
+        .listMeetingsSchema;
+    case "regenerate_meeting_summary":
+      return (await import("./domains/knowledge/tools/meetings.js"))
+        .regenerateMeetingSummarySchema;
     case "pause_routine":
       return (await import("./domains/collaboration/tools/routines.js"))
         .pauseRoutineSchema;

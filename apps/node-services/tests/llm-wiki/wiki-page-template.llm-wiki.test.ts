@@ -846,6 +846,19 @@ describe("structured entity authoring", () => {
     ).toThrow(/intro needs a source citation/);
   });
 
+  it.each([false, true])(
+    "allows full project direction citations in constrained generation (existing=%s)",
+    (existing) => {
+      const { definition } = fixture("project");
+      const section = "properties.sections.properties.Project Directions";
+      const rewrite = existing ? section + ".anyOf.1" : section;
+      expect(strictWikiPageSchema(definition, { existing })).toHaveProperty(
+        rewrite + ".properties.directions.items.properties.source_refs.items",
+        { type: "string", minLength: 1 },
+      );
+    },
+  );
+
   it("renders direction entries into discoverable headings and validates their structure and evidence", () => {
     const { definition, path, payload } = fixture("project");
     const before = renderWikiPage(path, payload, references);
@@ -917,6 +930,12 @@ describe("structured entity authoring", () => {
     expect(() => render([{ ...directions[0], source_refs: [] }])).toThrow(
       /source_refs/,
     );
+    expect(() =>
+      render([{ ...directions[0], source_refs: ["not-a-source"] }]),
+    ).toThrow(/source_refs/);
+    expect(() =>
+      render([{ ...directions[0], source_refs: ["raw:S"] }]),
+    ).toThrow(/cited source_ref is not selected/);
     expect(() =>
       render([{ ...directions[0], source_refs: ["raw:S99"] }]),
     ).toThrow(WikiPageAuthoringError);

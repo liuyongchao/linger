@@ -11,6 +11,8 @@ export type StopReason = "quit" | "update" | "logout";
 export interface Module {
   readonly name: string;
   readonly dependsOn: readonly string[];
+  // Optional per-module stop timeout override; defaults to STOP_TIMEOUT_MS.
+  readonly stopTimeoutMs?: number;
   start(ctx: ModuleContext): Promise<void>;
   stop(reason: StopReason): Promise<void>;
 }
@@ -215,9 +217,13 @@ export class ModuleHost {
   }
 
   async #stopModule(m: Module, reason: StopReason): Promise<void> {
+    const timeoutMs =
+      m.stopTimeoutMs !== undefined && m.stopTimeoutMs > 0
+        ? m.stopTimeoutMs
+        : STOP_TIMEOUT_MS;
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), STOP_TIMEOUT_MS);
+      timer = setTimeout(() => resolve("timeout"), timeoutMs);
     });
     try {
       const outcome = await Promise.race([m.stop(reason), timeout]);

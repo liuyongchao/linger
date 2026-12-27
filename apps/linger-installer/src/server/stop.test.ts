@@ -15,6 +15,7 @@ import { parseInstallerArguments } from "../main.js";
 import { launchInstaller } from "./launch.js";
 import { privateDirectory, privateWrite } from "./storage.js";
 import {
+  defaultWindowsAppDir,
   resolveBundledDesktopDaemonExecutable,
   stopDesktopInstallation,
   stopDiagnosticsHome,
@@ -589,6 +590,64 @@ test("parses --requested-at with --stop and rejects invalid or standalone values
       "not-a-timestamp",
     ]),
   ).toThrow(/Invalid requested-at timestamp/);
+});
+
+test("parses --app-dir with --stop and rejects it without --stop", () => {
+  expect(
+    parseInstallerArguments([
+      "--instance",
+      "desktop",
+      "--stop",
+      "--app-dir",
+      "/tmp/linger-app",
+    ]),
+  ).toMatchObject({
+    stop: true,
+    instanceName: "desktop",
+    appDir: path.resolve("/tmp/linger-app"),
+  });
+  expect(() =>
+    parseInstallerArguments([
+      "--source-repo",
+      "/tmp/repo",
+      "--app-dir",
+      "/tmp/linger-app",
+    ]),
+  ).toThrow(/--app-dir requires --stop/);
+});
+
+test("defaultWindowsAppDir resolves Linger.exe and bundled installer.js under shared node.exe", () => {
+  expect(
+    defaultWindowsAppDir(
+      "C:\\Users\\alice\\AppData\\Local\\Programs\\Linger\\Linger.exe",
+      "C:\\Users\\alice\\AppData\\Local\\Programs\\Linger\\resources\\app\\dist\\installer\\installer.js",
+      "win32",
+    ),
+  ).toBe("C:\\Users\\alice\\AppData\\Local\\Programs\\Linger");
+
+  expect(
+    defaultWindowsAppDir(
+      "C:\\Users\\alice\\.simplexai\\desktop\\node\\v24.14.0\\node.exe",
+      "C:\\Users\\alice\\AppData\\Local\\Programs\\Linger\\resources\\app\\dist\\installer\\installer.js",
+      "win32",
+    ),
+  ).toBe("C:\\Users\\alice\\AppData\\Local\\Programs\\Linger");
+
+  expect(
+    defaultWindowsAppDir(
+      "C:\\Users\\alice\\.simplexai\\desktop\\node\\v24.14.0\\node.exe",
+      "C:\\other\\script.js",
+      "win32",
+    ),
+  ).toBeUndefined();
+
+  expect(
+    defaultWindowsAppDir(
+      "/Applications/Linger.app/Contents/MacOS/Linger",
+      "/Applications/Linger.app/Contents/Resources/app/dist/installer/installer.js",
+      "darwin",
+    ),
+  ).toBeUndefined();
 });
 
 test("serializes concurrent stops and coalesces the waiting stop once the first succeeds", async () => {

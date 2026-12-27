@@ -1,0 +1,66 @@
+list:
+  post:
+    tags: [Agent Business API]
+    operationId: listAgentMeetings
+    summary: List the Agent owner's personal meetings and summary statuses.
+    security: [{ agentBearer: [] }]
+    x-deadline-ms: 10000
+    x-max-request-body-bytes: 16384
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../components/agent-meetings.yaml#/components/schemas/AgentMeetingListRequest"
+    responses:
+      "200":
+        description: Owner-scoped personal meetings, newest first.
+        content:
+          application/json:
+            schema:
+              $ref: "../components/agent-meetings.yaml#/components/schemas/AgentMeetingListResponse"
+      "400":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/BadRequest"
+      "401":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/Unauthenticated"
+      "403":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/Forbidden"
+      "503":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/ServiceUnavailable"
+      default:
+        $ref: "../components/agent-api-errors.yaml#/components/responses/InternalError"
+regenerate:
+  post:
+    tags: [Agent Business API]
+    operationId: regenerateAgentMeetingSummary
+    summary: Queue regeneration of an unavailable personal meeting summary.
+    security: [{ agentBearer: [] }]
+    x-deadline-ms: 10000
+    x-max-request-body-bytes: 16384
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "../components/agent-meetings.yaml#/components/schemas/AgentMeetingRegenerateRequest"
+    responses:
+      "200":
+        description: Updated summary lifecycle state for the requested meeting capture.
+        content:
+          application/json:
+            schema:
+              $ref: "../components/memory-browser.yaml#/components/schemas/MeetingSummaryRegenerateResult"
+      "400":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/BadRequest"
+      "401":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/Unauthenticated"
+      "403":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/Forbidden"
+      "404":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/NotFound"
+      "409":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/Conflict"
+      "503":
+        $ref: "../components/agent-api-errors.yaml#/components/responses/ServiceUnavailable"
+      default:
+        $ref: "../components/agent-api-errors.yaml#/components/responses/InternalError"

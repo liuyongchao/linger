@@ -31,6 +31,7 @@ const SH_BOOT_DEFAULT_RE = /^\s*\*\) die 'release lacks bootstrap pins' ;;$/;
 
 function parseRuntimeAssignmentMap(raw, label) {
   const result = {};
+  if (raw === undefined) return {};
   const trimmed = raw.trim();
   if (!trimmed) throw new Error(`${label} is empty`);
   for (const token of trimmed.split(/\s+/)) {
@@ -150,11 +151,11 @@ export function parseStackSh(
     sourceCommit: requireScalar(scalars, "STACK_SOURCE_COMMIT", file),
     npmVersion: requireScalar(scalars, "STACK_NPM_VERSION", file),
     runtimeVersions: parseRuntimeAssignmentMap(
-      requireScalar(scalars, "STACK_RUNTIMES", file),
+      scalars.get("STACK_RUNTIMES"),
       `${file}:STACK_RUNTIMES`,
     ),
     runtimeBaselines: parseRuntimeAssignmentMap(
-      requireScalar(scalars, "STACK_RUNTIME_BASELINES", file),
+      scalars.get("STACK_RUNTIME_BASELINES"),
       `${file}:STACK_RUNTIME_BASELINES`,
     ),
     kits,

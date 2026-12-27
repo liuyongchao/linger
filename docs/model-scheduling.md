@@ -12,8 +12,8 @@ Run's own without waiting.
 | Endpoint                                                      | Starts at | Grows to |
 | ------------------------------------------------------------- | --------- | -------- |
 | A runtime whose models go through a gateway or key            | 1         | 8        |
-| A BYOK endpoint with configured concurrency or `/props` slots | `N`       | `N`      |
-| A BYOK endpoint without explicit or probed slots              | 1         | 8        |
+| A BYOK endpoint with configured concurrency or saved slots    | `N`       | `N`      |
+| A BYOK endpoint without configured concurrency or saved slots | 1         | 8        |
 | A runtime whose every model is on your account                | 10        | 10       |
 | A computer that does not say how it reaches them              | 1         | 8        |
 | A local library model with verified concurrency               | `N`       | `N`      |
@@ -23,9 +23,9 @@ BYOK scheduling uses three buckets:
 1. Operator-configured `concurrency` (`1..32` in `byok.json` / Daemon CLI) pins
    the endpoint to `{ initial: N, max: N, fixed: true }`, disabling adaptive
    probing and latency/TPS downgrades.
-2. When no explicit concurrency is configured on a private BYOK endpoint, the
-   Daemon probes `GET <baseURL>/props` for llama.cpp's static `total_slots`
-   (`1..32`) and pins that endpoint to `{ initial: N, max: N, fixed: true }`.
+2. When no explicit concurrency is configured, a saved `probed_slots` value
+   (`1..32`) pins the endpoint to `{ initial: N, max: N, fixed: true }`. The
+   Daemon runs no new slot probes.
 3. Other BYOK endpoints start at `1` and grow up to `8` via comparable-batch
    one-shot background TPS probing (`output_tokens / (last_end - ready_at)`),
    requiring two consecutive comparable trial batches to improve aggregate

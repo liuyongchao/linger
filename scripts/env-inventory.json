@@ -30,6 +30,7 @@
       "names": [
         "DOCUMENT_RUNTIME_HTTP_ADDRESS",
         "NODE_SERVICES_HTTP_ADDRESS",
+        "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS",
         "TEAMHUB_HTTP_ADDRESS"
       ]
     },
@@ -104,6 +105,7 @@
         "LINGER_OAUTH_CAPTURE_FILE",
         "LINGER_PI_PATH",
         "LINGER_PI_SESSION_ROOT",
+        "LINGER_PI_STREAM_FIELDS",
         "LINGER_TOOLS_NODE_PATH",
         "LINGER_WEB_ACCESS_CONFIG",
         "LINGER_WEB_URL",
@@ -159,6 +161,11 @@
         "XDG_DATA_HOME",
         "XDG_STATE_HOME"
       ]
+    },
+    "computer-kit-fixture": {
+      "owner": "out-of-env",
+      "description": "GitHub Actions supplies the runner identity and temporary cache directory for Computer tests that verify and unpack the pinned Kit.",
+      "names": ["GITHUB_ACTIONS", "RUNNER_TEMP"]
     },
     "installer": {
       "owner": "out-of-env",

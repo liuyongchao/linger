@@ -108,6 +108,11 @@ export function useManualUpdateCheck({
       manualCheckRef.current = false;
       checkInFlightRef.current = false;
       sawCheckingRef.current = false;
+      // Promote an in-flight background download so opening its progress sheet
+      // from AccountMenu never silently drops to "Linger is up to date" on failure.
+      if (currentState?.kind === "downloading") {
+        void api.check().catch(() => undefined);
+      }
       onOpenPanel();
       return;
     }

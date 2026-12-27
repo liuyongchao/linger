@@ -172,6 +172,7 @@ func TestOverlayEnvironmentSwitchesCleanlyBetweenByokLocalAndSubscription(t *tes
 }
 
 func TestModelSourcePureGoByokAndSubscriptionWorkWithoutLocalmodelsTool(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -348,6 +349,7 @@ func TestModelSourceLocalApplySyncsDirectPiAndUnloadsOnSwitchToSubscription(t *t
 }
 
 func TestByokAndLocalModelsCoexistInUnifiedPiProfile(t *testing.T) {
+	useTestKit(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/chat/completions" {
@@ -578,221 +580,6 @@ func TestModelSourceDefaultTimeoutsLeaveGatewayHeadroom(t *testing.T) {
 	}
 	if onAppliedDeadline.IsZero() || onAppliedDeadline.After(started.Add(2500*time.Millisecond)) {
 		t.Fatalf("onApplied deadline %v exceeded ApplyTimeout bound from %v", onAppliedDeadline, started)
-	}
-}
-
-func writeTestExecutable(t *testing.T, path string) string {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-func TestOverlayRuntimePathsDiscoversHarnessToolsAndVersionOrder(t *testing.T) {
-	home := t.TempDir()
-	stateDir := filepath.Join(home, "runtime", "localmodels", "state")
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	harness := HarnessRoot(stateDir)
-	piName := executableNames("pi")[0]
-
-	writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "0.9.0", piName))
-	piTen := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "0.10.0", piName))
-	writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "staging", piName))
-	if err := os.MkdirAll(filepath.Join(harness, "tools", "pi", "99.0.0"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS != "windows" {
-		nonExecDir := filepath.Join(harness, "tools", "pi", "1.0.0")
-		if err := os.MkdirAll(nonExecDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(nonExecDir, piName), []byte("data"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	got := OverlayRuntimePaths(nil, stateDir)
-	if got["pi"] != piTen {
-		t.Fatalf("OverlayRuntimePaths tools/pi = %q, want %q", got["pi"], piTen)
-	}
-
-	piOneOneRC := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "1.1.0-rc.1", piName))
-	if got := OverlayRuntimePaths(nil, stateDir); got["pi"] != piOneOneRC {
-		t.Fatalf("OverlayRuntimePaths prerelease = %q, want %q", got["pi"], piOneOneRC)
-	}
-	piOneOne := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "1.1.0", piName))
-	if got := OverlayRuntimePaths(nil, stateDir); got["pi"] != piOneOne {
-		t.Fatalf("OverlayRuntimePaths release = %q, want %q", got["pi"], piOneOne)
-	}
-
-	codexName := executableNames("codex")[0]
-	writeTestExecutable(t, filepath.Join(harness, "tools", "codex", "2.0.0", codexName))
-	binCodex := writeTestExecutable(t, filepath.Join(harness, "bin", codexName))
-	if got := OverlayRuntimePaths(nil, stateDir); got["codex"] != binCodex {
-		t.Fatalf("OverlayRuntimePaths bin/codex = %q, want %q", got["codex"], binCodex)
-	}
-
-	customPi := writeTestExecutable(t, filepath.Join(t.TempDir(), piName))
-	if got := OverlayRuntimePaths(map[string]string{"pi": customPi}, stateDir); got["pi"] != customPi {
-		t.Fatalf("OverlayRuntimePaths overwrote existing configured pi: %q", got["pi"])
-	}
-	if got := OverlayRuntimePaths(map[string]string{"pi": filepath.Join(t.TempDir(), "missing", piName)}, stateDir); got["pi"] != piOneOne {
-		t.Fatalf("OverlayRuntimePaths did not replace missing configured pi: %q, want %q", got["pi"], piOneOne)
-	}
-}
-
-func TestResolveRuntimePathsWithBundledRespectsBundledPiVersion(t *testing.T) {
-	home := t.TempDir()
-	stateDir := filepath.Join(home, "runtime", "localmodels", "state")
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	harness := HarnessRoot(stateDir)
-	piName := executableNames("pi")[0]
-
-	legacyPi := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "1.2.0", piName))
-	equalPi := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "1.5.2", piName))
-	binHarnessPi := writeTestExecutable(t, filepath.Join(harness, "bin", piName))
-	bundledWrapperPi := writeTestExecutable(t, filepath.Join(home, "runtime", "bundled-pi", "bin", piName))
-
-	writeModelSourceJSON(t, stateDir, map[string]any{
-		"schema":        modelSourceSchema,
-		"mode":          "local",
-		"runtime":       "pi",
-		"runtime_paths": map[string]string{"pi": legacyPi},
-	})
-	got := ResolveRuntimePathsWithBundled(nil, stateDir, "1.5.2")
-	if got.Configured["pi"] != "" || got.Managed["pi"] != "" {
-		t.Fatalf("legacy/equal harness pi resolved despite bundled 1.5.2: %+v", got)
-	}
-	for _, staleConfigured := range []string{legacyPi, equalPi, binHarnessPi, bundledWrapperPi} {
-		got = ResolveRuntimePathsWithBundled(map[string]string{"pi": staleConfigured}, stateDir, "1.5.2")
-		if got.Configured["pi"] != "" || got.Managed["pi"] != "" {
-			t.Fatalf("configured %q leaked into layers despite bundled 1.5.2: %+v", staleConfigured, got)
-		}
-	}
-
-	appBundledPi := writeTestExecutable(t, filepath.Join(t.TempDir(), "resources", "cli", "computer-tools", "bin", piName))
-	writeModelSourceJSON(t, stateDir, map[string]any{
-		"schema":        modelSourceSchema,
-		"mode":          "local",
-		"runtime":       "pi",
-		"runtime_paths": map[string]string{"pi": appBundledPi},
-	})
-	got = ResolveRuntimePathsWithBundled(map[string]string{"pi": appBundledPi}, stateDir, "1.5.2", appBundledPi)
-	if got.Configured["pi"] != "" || got.Managed["pi"] != "" {
-		t.Fatalf("app-bundled pi leaked into layers despite bundledPiPaths: %+v", got)
-	}
-
-	userPi := writeTestExecutable(t, filepath.Join(t.TempDir(), piName))
-	writeModelSourceJSON(t, stateDir, map[string]any{
-		"schema":        modelSourceSchema,
-		"mode":          "local",
-		"runtime":       "pi",
-		"runtime_paths": map[string]string{"pi": userPi},
-	})
-	got = ResolveRuntimePathsWithBundled(nil, stateDir, "1.5.2")
-	if got.Configured["pi"] != "" || got.Managed["pi"] != "" {
-		t.Fatalf("user pi in model-source.json must be ignored, got %+v", got)
-	}
-
-	newerPi := writeTestExecutable(t, filepath.Join(harness, "tools", "pi", "1.6.0", piName))
-	writeModelSourceJSON(t, stateDir, map[string]any{
-		"schema":        modelSourceSchema,
-		"mode":          "local",
-		"runtime":       "pi",
-		"runtime_paths": map[string]string{"pi": legacyPi},
-	})
-	got = ResolveRuntimePathsWithBundled(nil, stateDir, "1.5.2")
-	if got.Configured["pi"] != "" || got.Managed["pi"] != newerPi {
-		t.Fatalf("newer harness pi = %+v, want Managed[pi]=%q", got, newerPi)
-	}
-
-	for _, tc := range []struct {
-		exe, bundled, want string
-	}{
-		{"", "1.5.2", ""},
-		{legacyPi, "1.5.2", ""},
-		{equalPi, "1.5.2", ""},
-		{binHarnessPi, "1.5.2", ""},
-		{newerPi, "1.5.2", newerPi},
-		{legacyPi, "", legacyPi},
-		{userPi, "1.5.2", userPi},
-	} {
-		if filtered := FilterManagedPiPath(tc.exe, stateDir, tc.bundled); filtered != tc.want {
-			t.Fatalf("FilterManagedPiPath(%q, stateDir, %q) = %q, want %q", tc.exe, tc.bundled, filtered, tc.want)
-		}
-	}
-}
-
-func TestResolveRuntimePathsPlacesHarnessSubscriptionRuntimesInManagedLayer(t *testing.T) {
-	home := t.TempDir()
-	stateDir := filepath.Join(home, "runtime", "localmodels", "state")
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	harness := HarnessRoot(stateDir)
-	codexName := executableNames("codex")[0]
-	claudeName := executableNames("claude")[0]
-	agyName := executableNames("agy")[0]
-
-	nestedCodex := writeTestExecutable(t, filepath.Join(harness, "tools", "codex", "0.171.0", "package", "vendor", "aarch64-apple-darwin", "bin", codexName))
-	harnessClaude := writeTestExecutable(t, filepath.Join(harness, "tools", "claude", "2.1.326", claudeName))
-	harnessAgy := writeTestExecutable(t, filepath.Join(harness, "tools", "antigravity", "1.5.20", agyName))
-
-	layers := ResolveRuntimePathsWithBundled(nil, stateDir, "1.5.2")
-	if layers.Configured["codex"] != "" || layers.Managed["codex"] != nestedCodex {
-		t.Fatalf("codex layers = %+v, want Managed[codex]=%q and empty Configured", layers, nestedCodex)
-	}
-	if layers.Configured["claude"] != "" || layers.Managed["claude"] != harnessClaude {
-		t.Fatalf("claude layers = %+v, want Managed[claude]=%q and empty Configured", layers, harnessClaude)
-	}
-	if layers.Configured["antigravity"] != "" || layers.Managed["antigravity"] != harnessAgy {
-		t.Fatalf("antigravity layers = %+v, want Managed[antigravity]=%q and empty Configured", layers, harnessAgy)
-	}
-
-	// Harness paths passed via configured config are demoted to Managed so user PATH upgrades win.
-	demoted := ResolveRuntimePathsWithBundled(map[string]string{
-		"codex":       nestedCodex,
-		"claude":      harnessClaude,
-		"antigravity": harnessAgy,
-	}, stateDir, "1.5.2")
-	if demoted.Configured["codex"] != "" || demoted.Managed["codex"] != nestedCodex {
-		t.Fatalf("demoted codex = %+v", demoted)
-	}
-	if demoted.Configured["antigravity"] != "" || demoted.Managed["antigravity"] != harnessAgy {
-		t.Fatalf("demoted antigravity = %+v", demoted)
-	}
-
-	// Explicit user paths outside harness stay in Configured.
-	customCodex := writeTestExecutable(t, filepath.Join(t.TempDir(), codexName))
-	explicit := ResolveRuntimePathsWithBundled(map[string]string{"codex": customCodex}, stateDir, "1.5.2")
-	if explicit.Configured["codex"] != customCodex || explicit.Managed["codex"] != nestedCodex {
-		t.Fatalf("explicit codex layers = %+v", explicit)
-	}
-
-	// Upgrading a harness runtime installs a newer version directory while leaving
-	// the older version executable on disk; persisted older harness paths in
-	// computer.json or model-source.json must NOT pin the older version.
-	upgradedCodex := writeTestExecutable(t, filepath.Join(harness, "tools", "codex", "0.172.0", "package", "vendor", "aarch64-apple-darwin", "bin", codexName))
-	if err := WriteModelSourceState(stateDir, storedModelSourceFile{
-		Schema:       modelSourceSchema,
-		Mode:         "subscription",
-		Runtime:      "codex",
-		Environment:  map[string]string{},
-		RuntimePaths: map[string]string{"codex": nestedCodex},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	afterUpgrade := ResolveRuntimePathsWithBundled(map[string]string{"codex": nestedCodex}, stateDir, "1.5.2")
-	if afterUpgrade.Configured["codex"] != "" || afterUpgrade.Managed["codex"] != upgradedCodex {
-		t.Fatalf("after upgrade layers = %+v, want Managed[codex]=%q", afterUpgrade, upgradedCodex)
 	}
 }
 
@@ -1384,7 +1171,7 @@ func TestWithPiSettingsSyncDrainsMissedSyncAfterApplyLock(t *testing.T) {
 	}
 }
 
-func TestModelSourceManagedPiDirForPureByokWithoutKit(t *testing.T) {
+func TestModelSourcePiProfileDirectoryPureByokWithoutKit(t *testing.T) {
 	stateDir := t.TempDir()
 	ms := NewModelSource(ModelSourceOptions{
 		StateDirectory: stateDir,
@@ -1392,8 +1179,8 @@ func TestModelSourceManagedPiDirForPureByokWithoutKit(t *testing.T) {
 	})
 	defer ms.Close()
 
-	if got := ms.ManagedPiDirFor("localmodels-byok/vendor/model"); got != "" {
-		t.Fatalf("without byok.json, ManagedPiDirFor = %q, want empty", got)
+	if got := ms.ResolvePiModel("localmodels-byok/vendor/model").Directory; got != "" {
+		t.Fatalf("without byok.json, PiProfileDirectory = %q, want empty", got)
 	}
 	if err := SaveByokCredentials(stateDir, ByokCredentials{
 		BaseURL:  "https://api.example.com",
@@ -1405,11 +1192,11 @@ func TestModelSourceManagedPiDirForPureByokWithoutKit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := ms.ManagedPiDirFor("localmodels-byok/vendor/model"), ManagedPiDir(stateDir); got != want {
-		t.Fatalf("ManagedPiDirFor(byok) = %q, want %q", got, want)
+	if got, want := ms.ResolvePiModel("localmodels-byok/vendor/model").Directory, ManagedPiDir(stateDir); got != want {
+		t.Fatalf("PiProfileDirectory(byok) = %q, want %q", got, want)
 	}
-	if got := ms.ManagedPiDirFor("localmodels-lib-qwen3-4b/Qwen3-4B"); got != "" {
-		t.Fatalf("ManagedPiDirFor(local) on ModelSource = %q, want empty", got)
+	if got := ms.ResolvePiModel("localmodels-lib-qwen3-4b/Qwen3-4B").Directory; got != "" {
+		t.Fatalf("PiProfileDirectory(local) on ModelSource = %q, want empty", got)
 	}
 }
 
@@ -1647,7 +1434,7 @@ func TestResolveLocalSpecAndAgentRuntimeModelQwen4Efforts(t *testing.T) {
 		"xhigh":   "xhigh",
 		"max":     "xhigh",
 	} {
-		if got := ResolveLocalSpecThinkingLevel(qwen4, requested); got != want {
+		if got := resolveLocalThinkingLevel(qwen4.Efforts, qwen4.DefaultEffort, requested); got != want {
 			t.Fatalf("ResolveLocalSpecThinkingLevel(qwen4, %q) = %q, want %q", requested, got, want)
 		}
 	}
@@ -1670,7 +1457,7 @@ func TestResolveLocalSpecAndAgentRuntimeModelQwen4Efforts(t *testing.T) {
 		"high":   "high",
 		"xhigh":  "high",
 	} {
-		if got := ResolveLocalSpecThinkingLevel(standard, requested); got != want {
+		if got := resolveLocalThinkingLevel(standard.Efforts, standard.DefaultEffort, requested); got != want {
 			t.Fatalf("ResolveLocalSpecThinkingLevel(standard, %q) = %q, want %q", requested, got, want)
 		}
 	}
@@ -1682,7 +1469,7 @@ func TestResolveLocalSpecAndAgentRuntimeModelQwen4Efforts(t *testing.T) {
 		PiModel:  "localmodels-lib-lfm2-5-24b-a2b/LFM2.5-24B-A2B",
 	}
 	for _, requested := range []string{"", "off", "none", "low", "high"} {
-		if got := ResolveLocalSpecThinkingLevel(nonThinking, requested); got != "" {
+		if got := resolveLocalThinkingLevel(nonThinking.Efforts, nonThinking.DefaultEffort, requested); got != "" {
 			t.Fatalf("ResolveLocalSpecThinkingLevel(nonThinking, %q) = %q, want empty", requested, got)
 		}
 	}
@@ -1702,7 +1489,7 @@ func TestResolveLocalSpecAndAgentRuntimeModelQwen4Efforts(t *testing.T) {
 		"medium": "low",
 		"high":   "high",
 	} {
-		if got := ResolveLocalSpecThinkingLevel(legacyWithNone, requested); got != want {
+		if got := resolveLocalThinkingLevel(legacyWithNone.Efforts, legacyWithNone.DefaultEffort, requested); got != want {
 			t.Fatalf("ResolveLocalSpecThinkingLevel(legacyWithNone, %q) = %q, want %q", requested, got, want)
 		}
 	}
@@ -1911,6 +1698,7 @@ func TestReadOverlayAndReconcileMigrateLegacySubscriptionPi(t *testing.T) {
 }
 
 func TestTestByokSkipsExtraBilledSchemaProbeOnPublicOpenAIChat(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	var chatCalls atomic.Int32
 	var schemaProbeCalls atomic.Int32
 	var propsCalls atomic.Int32
@@ -1991,15 +1779,15 @@ func TestTestByokSkipsExtraBilledSchemaProbeOnPublicOpenAIChat(t *testing.T) {
 func TestModelSourceHotPathFileCacheHitAndInvalidation(t *testing.T) {
 	stateDir := t.TempDir()
 	creds := ByokCredentials{
-		Schema:           byokCredentialsSchema,
-		Protocol:         "openai-chat",
-		BaseURL:          "https://api.example.com",
-		Path:             "/v1",
-		Endpoint:         "/chat/completions",
-		APIKey:           "sk-cache-v1",
-		ModelID:          "gpt-4o",
-		ContextWindow:    128000,
-		ThinkingControl:  piThinkingControlReasoningEffortNone,
+		Schema:        byokCredentialsSchema,
+		Protocol:      "openai-chat",
+		BaseURL:       "https://api.example.com",
+		Path:          "/v1",
+		Endpoint:      "/chat/completions",
+		APIKey:        "sk-cache-v1",
+		ModelID:       "gpt-4o",
+		ContextWindow: 128000,
+
 		NativeJSONSchema: piNativeJSONSchemaSupportedStreaming,
 		KeySaved:         true,
 	}
@@ -2027,9 +1815,9 @@ func TestModelSourceHotPathFileCacheHitAndInvalidation(t *testing.T) {
 	if err := ms.EnsureGatewayForModel(t.Context(), "pi", runtimeModel); err != nil {
 		t.Fatalf("warm EnsureGatewayForModel: %v", err)
 	}
-	if ms.ManagedPiDirFor(runtimeModel) != piDir ||
-		!ms.SupportsByokReasoningEffortControl(runtimeModel, false) ||
-		!ms.SupportsByokNativeJSONSchema(runtimeModel, true) ||
+	if ms.ResolvePiModel(runtimeModel).Directory != piDir ||
+		ms.ResolvePiModel(runtimeModel).Engine != "" ||
+		!ms.ResolvePiModel(runtimeModel).SupportsNativeJSONSchema(true) ||
 		ms.GatewayMode("pi") != "byok" {
 		t.Fatal("warm hot-path checks returned unexpected results")
 	}
@@ -2049,13 +1837,13 @@ func TestModelSourceHotPathFileCacheHitAndInvalidation(t *testing.T) {
 				if err := ms.EnsureGatewayForModel(t.Context(), "pi", runtimeModel); err != nil {
 					t.Errorf("EnsureGatewayForModel: %v", err)
 				}
-				if gotDir := ms.ManagedPiDirFor(runtimeModel); gotDir != piDir {
-					t.Errorf("ManagedPiDirFor = %q, want %q", gotDir, piDir)
+				if gotDir := ms.ResolvePiModel(runtimeModel).Directory; gotDir != piDir {
+					t.Errorf("PiProfileDirectory = %q, want %q", gotDir, piDir)
 				}
-				if !ms.SupportsByokReasoningEffortControl(runtimeModel, false) {
-					t.Error("SupportsByokReasoningEffortControl = false, want true")
+				if ms.ResolvePiModel(runtimeModel).Engine != "" {
+					t.Error("unexpected managed engine on a standard API")
 				}
-				if !ms.SupportsByokNativeJSONSchema(runtimeModel, true) {
+				if !ms.ResolvePiModel(runtimeModel).SupportsNativeJSONSchema(true) {
 					t.Error("SupportsByokNativeJSONSchema = false, want true")
 				}
 				if gotMode := ms.GatewayMode("pi"); gotMode != "byok" {

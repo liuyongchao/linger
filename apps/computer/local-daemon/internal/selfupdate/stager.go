@@ -2,7 +2,6 @@ package selfupdate
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
 )
 
@@ -199,7 +199,7 @@ func runInstaller(ctx context.Context, directory string, installer []byte, reque
 		"LINGER_WEB_URL="+request.WebOrigin,
 		"LINGER_COMPUTER_APP_SHA256="+request.App.SHA256,
 	), environment...)
-	output := &tailWriter{limit: outputTailBytes}
+	output := &process.TailWriter{Limit: outputTailBytes}
 	command.Stdout = output
 	command.Stderr = output
 	err := command.Run()
@@ -261,22 +261,4 @@ func stageFor(ctx context.Context, stage string) string {
 		return "timeout"
 	}
 	return stage
-}
-
-// tailWriter keeps the last limit bytes of installer output for diagnostics.
-type tailWriter struct {
-	buffer bytes.Buffer
-	limit  int
-}
-
-func (w *tailWriter) Write(p []byte) (int, error) {
-	w.buffer.Write(p)
-	if extra := w.buffer.Len() - w.limit; extra > 0 {
-		w.buffer.Next(extra)
-	}
-	return len(p), nil
-}
-
-func (w *tailWriter) String() string {
-	return w.buffer.String()
 }

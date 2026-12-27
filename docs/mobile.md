@@ -365,9 +365,11 @@ addresses, and it can delay or drop traffic; it cannot read or alter it.
 - **Close codes.** `4404` host offline, `4408` host did not answer, `4429`
   too many links, `4413` message too large; HTTP 429 before the upgrade when
   a client address dials too often.
-- **Limits.** 70,000 bytes per message, 16 open phone links per host, 30
-  phone dials and 10 host dials per minute per client address, pings every
-  20 seconds and a 60-second silence timeout.
+- **Limits.** 70,000 bytes per message, 32 open phone links per host, 60
+  phone dials and 20 host dials per minute per client address, pings every
+  10 seconds, a 25-second silence timeout, a 4-second open timeout (aborting
+  immediately with `4404` if the host control link closes, or triggering a
+  3-second active liveness probe on `4408` timeout).
 
 ### Relay nodes
 

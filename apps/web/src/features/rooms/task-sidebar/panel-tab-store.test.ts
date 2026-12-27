@@ -8,6 +8,7 @@ import {
   openPanelTab,
   readPanelTabState,
   retargetAgentInfoTab,
+  updatePanelTabTitle,
 } from "./panel-tab-store";
 import { panelTabKey } from "./panel-tab-types";
 
@@ -456,5 +457,22 @@ describe("panel tab store", () => {
     const state = readPanelTabState(scope);
     expect(state.openTabIds).toEqual(["roomInfo:current", "url:preview"]);
     expect(state.activeTabId).toBe("roomInfo:current");
+  });
+
+  it("updates a URL tab title without altering its initial previewUrl", () => {
+    openPanelTab(scope, {
+      kind: "url",
+      previewUrl: "https://example.com/",
+      title: "example.com",
+    });
+
+    const updated = updatePanelTabTitle(scope, "url:preview", "github.com");
+    expect(updated.tabs["url:preview"]?.title).toBe("github.com");
+    expect(updated.tabs["url:preview"]?.previewUrl).toBe(
+      "https://example.com/",
+    );
+    expect(readPanelTabState(scope).tabs["url:preview"]?.title).toBe(
+      "github.com",
+    );
   });
 });

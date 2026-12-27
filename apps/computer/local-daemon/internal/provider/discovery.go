@@ -102,8 +102,8 @@ type DiscoveryOptions struct {
 	// SkipModelCatalog skips model catalog listing after protocol and
 	// authentication verification (used by stateless setup/auth probes).
 	SkipModelCatalog bool
-	// PinnedVersions maps Runtime kind to the latest pinned release carried by
-	// the installed localmodels kit so discovery can report AvailableVersion
+	// PinnedVersions maps Runtime kind to the release pinned by this Computer
+	// for managed installation so discovery can report AvailableVersion
 	// when strictly newer than the active executable's Version.
 	PinnedVersions map[string]string
 }
@@ -1088,18 +1088,20 @@ func canonicalExecutable(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "windows" {
-		// Windows Store / MSIX App Execution Aliases report ModeIrregular.
-		if info.IsDir() || (!info.Mode().IsRegular() && info.Mode()&os.ModeIrregular == 0) {
-			return "", os.ErrNotExist
-		}
-		return resolved, nil
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+	if !executableMode(info.Mode()) {
 		return "", os.ErrNotExist
 	}
 	return resolved, nil
 }
+
+func executableMode(mode os.FileMode) bool {
+	if runtime.GOOS == "windows" {
+		// Windows Store / MSIX App Execution Aliases report ModeIrregular.
+		return !mode.IsDir() && (mode.IsRegular() || mode&os.ModeIrregular != 0)
+	}
+	return mode.IsRegular() && mode.Perm()&0o111 != 0
+}
+
 func ValidateRuntimeExecutable(entry, expected string) error {
 	resolved, err := canonicalExecutable(entry)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,23 +52,28 @@ func (f fakePolyStrataLibrary) AcquireUse(model string) func() {
 	}
 	return func() {}
 }
-func (f fakePolyStrataLibrary) PiModelContextWindow(string) int {
-	if f.contextWindow > 0 {
-		return f.contextWindow
+func (f fakePolyStrataLibrary) ResolvePiModel(model string) localmodels.PiModelBinding {
+	b := localmodels.PiModelBinding{Directory: f.managedPiDir, LoadedWindow: f.contextWindow}
+	if b.LoadedWindow == 0 {
+		b.LoadedWindow = 65536
 	}
-	return 65536
-}
-func (f fakePolyStrataLibrary) PiModelEffectiveContextWindow(string) int {
-	if f.contextWindow > 0 {
-		return f.contextWindow
+	if f.hasPiSpec {
+		b.PiCapabilities = f.piSpec.PiCapabilities()
 	}
-	return 65536
+	b.Engine = f.engine
+	b.RoomWarmup = f.engine == "polystrata"
+	return b
 }
-func (f fakePolyStrataLibrary) EngineForModel(string) string { return f.engine }
-func (f fakePolyStrataLibrary) PiSpecForModel(string) (localmodels.DirectPiModelSpec, bool) {
-	return f.piSpec, f.hasPiSpec
+func roomRequestFixture() native.PiWarmupRequest {
+	r := testWarmupRequest("ephemeral", "cache")
+	r.ExtraBody["fixture_pin"]["require_transactional"] = true
+	return r
 }
-func (f fakePolyStrataLibrary) ManagedPiDirFor(string) string { return f.managedPiDir }
+
+func roomAllowedFixture() localmodels.RoomWarmupPlan {
+	req := roomRequestFixture()
+	return localmodels.RoomWarmupPlan{Probed: true, Request: &req}
+}
 
 type piRoomWarmupResolver struct {
 	spec provider.OperationSpec
@@ -186,7 +192,6 @@ func newPiRoomWarmupFixture(t *testing.T, optsFn func(*Options)) *piRoomWarmupFi
 	}
 	backend := &providerPrepareBackend{}
 	stream := &fakeStream{}
-	boolFalse := false
 	options := Options{
 		ComputerID:        "computer-1",
 		ControlPlane:      fakeControlPlane{stream: stream},
@@ -202,16 +207,9 @@ func newPiRoomWarmupFixture(t *testing.T, optsFn func(*Options)) *piRoomWarmupFi
 				return backend, nil
 			},
 		},
-		ProbeRoomWarmupCapabilities: func(context.Context, string) localmodels.PolyStrataWarmupCapabilities {
-			return localmodels.PolyStrataWarmupCapabilities{
-				Probed:                 true,
-				AllCached:              &boolFalse,
-				EphemeralTransactional: true,
-				PromptPerSecond:        220,
-				RAMTotalGiB:            16,
-			}
+		ProbeRoomWarmupCapabilities: func(context.Context, string) localmodels.RoomWarmupPlan {
+			return roomAllowedFixture()
 		},
-		HostRAMBytes: func() uint64 { return 16 * 1024 * 1024 * 1024 },
 	}
 	if optsFn != nil {
 		optsFn(&options)
@@ -425,63 +423,14 @@ func TestRoomPrefixWarmupSkipsExistingPiSessionHistory(t *testing.T) {
 }
 
 func TestRoomPrefixWarmupHardwareGateAndCacheInvalidation(t *testing.T) {
-	boolPtr := func(v bool) *bool { return &v }
-	const gib = uint64(1024 * 1024 * 1024)
-
 	cases := []struct {
 		name    string
-		caps    localmodels.PolyStrataWarmupCapabilities
-		hostRAM uint64
+		caps    localmodels.RoomWarmupPlan
 		wantRun bool
 	}{
-		{
-			name:    "skips when all_cached is true",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(true), EphemeralTransactional: true},
-			hostRAM: 16 * gib,
-			wantRun: false,
-		},
-		{
-			name:    "skips when prompt_per_second >= 600",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(false), PromptPerSecond: 650, EphemeralTransactional: true},
-			hostRAM: 16 * gib,
-			wantRun: false,
-		},
-		{
-			name:    "runs when all_cached is false",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(false), PromptPerSecond: 200, EphemeralTransactional: true},
-			hostRAM: 32 * gib,
-			wantRun: true,
-		},
-		{
-			name:    "runs on slow prefill < 500",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, PromptPerSecond: 320, EphemeralTransactional: true},
-			hostRAM: 64 * gib,
-			wantRun: true,
-		},
-		{
-			name:    "skips when ephemeral_transactional is false",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(false), PromptPerSecond: 200, EphemeralTransactional: false},
-			hostRAM: 16 * gib,
-			wantRun: false,
-		},
-		{
-			name:    "skips when unprobed even on 16 GiB host",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: false},
-			hostRAM: 16 * gib,
-			wantRun: false,
-		},
-		{
-			name:    "runs on <= 24 GiB fallback when ephemeral_transactional is true",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, EphemeralTransactional: true},
-			hostRAM: 16 * gib,
-			wantRun: true,
-		},
-		{
-			name:    "skips on > 24 GiB fallback when ephemeral_transactional is true",
-			caps:    localmodels.PolyStrataWarmupCapabilities{Probed: true, EphemeralTransactional: true},
-			hostRAM: 64 * gib,
-			wantRun: false,
-		},
+		{"Kit authorizes a request", roomAllowedFixture(), true},
+		{"Kit denies prefill", localmodels.RoomWarmupPlan{Probed: true, Reason: "fast_prefill"}, false},
+		{"Kit unavailable", localmodels.RoomWarmupPlan{}, false},
 	}
 
 	for _, tc := range cases {
@@ -489,10 +438,9 @@ func TestRoomPrefixWarmupHardwareGateAndCacheInvalidation(t *testing.T) {
 			done := make(chan struct{}, 1)
 			var calls atomic.Int32
 			f := newPiRoomWarmupFixture(t, func(opts *Options) {
-				opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.PolyStrataWarmupCapabilities {
+				opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.RoomWarmupPlan {
 					return tc.caps
 				}
-				opts.HostRAMBytes = func() uint64 { return tc.hostRAM }
 				opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 					calls.Add(1)
 					select {
@@ -529,12 +477,12 @@ func TestRoomPrefixWarmupHardwareGateAndCacheInvalidation(t *testing.T) {
 		now := time.Unix(1_700_000_000, 0)
 		var nowMu sync.Mutex
 		f := newPiRoomWarmupFixture(t, func(opts *Options) {
-			opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.RoomWarmupPlan {
 				probes.Add(1)
 				if returnNegative.Load() {
-					return localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(false), EphemeralTransactional: false}
+					return localmodels.RoomWarmupPlan{Probed: true, Reason: "ephemeral_warmup_unsupported"}
 				}
-				return localmodels.PolyStrataWarmupCapabilities{Probed: true, AllCached: boolPtr(false), EphemeralTransactional: true}
+				return roomAllowedFixture()
 			}
 		})
 		f.daemon.now = func() time.Time {
@@ -578,27 +526,11 @@ func TestRoomPrefixWarmupHardwareGateAndCacheInvalidation(t *testing.T) {
 
 func TestRoomPrefixWarmupRequiresEphemeralTransactional(t *testing.T) {
 	t.Run("skips poly.16-style /v1/status advertising only ephemeral_non_evicting without calling warmupRoomPrefix", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v1/status" {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{
-				"service": "strata",
-				"loaded": true,
-				"all_cached": false,
-				"ephemeral_non_evicting": true,
-				"last_timings": {"prompt_per_second": 200.0},
-				"machine": {"ram": {"used_gib": 9.2, "total_gib": 16.0}}
-			}`))
-		}))
-		defer srv.Close()
 
 		var calls atomic.Int32
 		f := newPiRoomWarmupFixture(t, func(opts *Options) {
-			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
-				return localmodels.ProbePolyStrataWarmupCapabilities(probeCtx, srv.Client(), srv.URL+"/v1", "")
+			opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.RoomWarmupPlan {
+				return localmodels.RoomWarmupPlan{Probed: true, Reason: "ephemeral_warmup_unsupported"}
 			}
 			opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 				calls.Add(1)
@@ -619,29 +551,12 @@ func TestRoomPrefixWarmupRequiresEphemeralTransactional(t *testing.T) {
 	})
 
 	t.Run("warms once when /v1/status advertises ephemeral_transactional=true", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v1/status" {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{
-				"service": "strata",
-				"loaded": true,
-				"all_cached": false,
-				"ephemeral_non_evicting": true,
-				"ephemeral_transactional": true,
-				"last_timings": {"prompt_per_second": 200.0},
-				"machine": {"ram": {"used_gib": 9.2, "total_gib": 16.0}}
-			}`))
-		}))
-		defer srv.Close()
 
 		var calls atomic.Int32
 		done := make(chan struct{}, 1)
 		f := newPiRoomWarmupFixture(t, func(opts *Options) {
-			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
-				return localmodels.ProbePolyStrataWarmupCapabilities(probeCtx, srv.Client(), srv.URL+"/v1", "")
+			opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.RoomWarmupPlan {
+				return roomAllowedFixture()
 			}
 			opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 				calls.Add(1)
@@ -902,33 +817,20 @@ func TestRoomPrefixWarmupImmediateCancellationAndDedup(t *testing.T) {
 				return roomPrefixWarmupFingerprint(spec.Model, spec.ThinkingLevel, spec.WorkingDirectory, "", spec.ContextSkillDigest, effectivePrompt)
 			}
 
-			boolFalse := false
 			h.fixture = newPiRoomWarmupFixture(t, func(opts *Options) {
 				opts.OperationResolver = roomWarmupResolverFunc(func(_ context.Context, cmd protocol.Command, _ json.RawMessage) (provider.OperationSpec, error) {
 					return specFor(cmd.ExecutionContextKey), nil
 				})
-				opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
+				opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.RoomWarmupPlan {
 					h.probeCalls.Add(1)
 					if h.blockNextProbe.CompareAndSwap(true, false) {
 						h.probeEntered <- probeCtx
 						<-h.releaseProbe
 					}
 					if h.skipProbe.Load() {
-						return localmodels.PolyStrataWarmupCapabilities{
-							Probed:                 true,
-							AllCached:              &boolFalse,
-							EphemeralTransactional: false,
-							PromptPerSecond:        220,
-							RAMTotalGiB:            16,
-						}
+						return localmodels.RoomWarmupPlan{Probed: true, Reason: "ephemeral_warmup_unsupported"}
 					}
-					return localmodels.PolyStrataWarmupCapabilities{
-						Probed:                 true,
-						AllCached:              &boolFalse,
-						EphemeralTransactional: true,
-						PromptPerSecond:        220,
-						RAMTotalGiB:            16,
-					}
+					return roomAllowedFixture()
 				}
 				opts.WarmupRoomPrefix = func(ctx context.Context, req RoomPrefixWarmupRequest) (int, error) {
 					if strings.Contains(req.SystemPrompt, roomAKey) {
@@ -1372,7 +1274,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefix(t *testing.T) {
 	}
 	var (
 		gotOpts         native.PiPrefixWarmupOptions
-		gotPin          native.StrataPinSpec
+		gotPin          native.PiWarmupRequest
 		gotInstructions string
 		gotModel        string
 		gotEffort       string
@@ -1389,7 +1291,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefix(t *testing.T) {
 				mcpClosed = true
 			}, nil
 		},
-		RunRoomWarmup: func(_ context.Context, _ native.Profile, opts native.PiPrefixWarmupOptions, instructionsFile, model, effort string, pin native.StrataPinSpec, _ json.RawMessage) (int, error) {
+		RunWarmupWithOptions: func(_ context.Context, _ native.Profile, opts native.PiPrefixWarmupOptions, instructionsFile, model, effort string, pin native.PiWarmupRequest, _ json.RawMessage) (int, error) {
 			gotOpts = opts
 			gotPin = pin
 			gotModel = model
@@ -1403,7 +1305,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefix(t *testing.T) {
 		},
 	}
 
-	tokens, err := runner.WarmupRoomPrefix(t.Context(), RoomPrefixWarmupRequest{
+	tokens, err := runner.WarmupRoomPrefix(t.Context(), RoomPrefixWarmupRequest{Request: roomRequestFixture(),
 		Model:        "localmodels/qwen3-32b",
 		Effort:       "low",
 		Engine:       "polystrata",
@@ -1420,7 +1322,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefix(t *testing.T) {
 	if !mcpClosed {
 		t.Fatal("WarmupMCPServers close callback was not invoked")
 	}
-	if gotPin != (native.StrataPinSpec{Name: "linger-room-ephemeral", PrefillOnly: true, Resident: "cache", RequireTransactional: true}) {
+	if !reflect.DeepEqual(gotPin, roomRequestFixture()) || !gotOpts.AllowEffortClamp {
 		t.Fatalf("pin = %+v", gotPin)
 	}
 	if gotOpts.WorkDir != workDir || gotOpts.SkillsDir != skillsDir || gotOpts.ScratchDir == "" || gotOpts.ScratchDir == workDir {
@@ -1656,7 +1558,7 @@ func TestRoomPrefixWarmupDefaultModelFallback(t *testing.T) {
 }
 
 func TestPrefixWarmupRunnerWarmupRoomPrefixCanceledContextBailsEarly(t *testing.T) {
-	t.Run("already canceled context skips scratch files, WarmupMCPServers, and RunRoomWarmup", func(t *testing.T) {
+	t.Run("already canceled context skips scratch files, WarmupMCPServers, and RunWarmupWithOptions", func(t *testing.T) {
 		tempBase := filepath.Join(t.TempDir(), "should-not-be-created")
 		var mcpCalled, runCalled atomic.Int32
 		runner := &PrefixWarmupRunner{
@@ -1669,7 +1571,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefixCanceledContextBailsEarly(t *testing.
 				mcpCalled.Add(1)
 				return nil, nil, nil
 			},
-			RunRoomWarmup: func(context.Context, native.Profile, native.PiPrefixWarmupOptions, string, string, string, native.StrataPinSpec, json.RawMessage) (int, error) {
+			RunWarmupWithOptions: func(context.Context, native.Profile, native.PiPrefixWarmupOptions, string, string, string, native.PiWarmupRequest, json.RawMessage) (int, error) {
 				runCalled.Add(1)
 				return 100, nil
 			},
@@ -1698,7 +1600,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefixCanceledContextBailsEarly(t *testing.
 		}
 	})
 
-	t.Run("context canceled during WarmupMCPServers closes MCP and skips RunRoomWarmup", func(t *testing.T) {
+	t.Run("context canceled during WarmupMCPServers closes MCP and skips RunWarmupWithOptions", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		var mcpClosed, runCalled atomic.Int32
 		runner := &PrefixWarmupRunner{
@@ -1713,7 +1615,7 @@ func TestPrefixWarmupRunnerWarmupRoomPrefixCanceledContextBailsEarly(t *testing.
 					mcpClosed.Add(1)
 				}, nil
 			},
-			RunRoomWarmup: func(context.Context, native.Profile, native.PiPrefixWarmupOptions, string, string, string, native.StrataPinSpec, json.RawMessage) (int, error) {
+			RunWarmupWithOptions: func(context.Context, native.Profile, native.PiPrefixWarmupOptions, string, string, string, native.PiWarmupRequest, json.RawMessage) (int, error) {
 				runCalled.Add(1)
 				return 100, nil
 			},
@@ -2932,32 +2834,6 @@ func TestRoomPrefixWarmupReplacingParkedOnlyComposeNeverBlocksOperationStart(t *
 func TestRoomPrefixWarmupRollbackWithinProbeWindow(t *testing.T) {
 	var rolledBack atomic.Bool
 	var probeHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/status" {
-			http.NotFound(w, r)
-			return
-		}
-		probeHits.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		if rolledBack.Load() {
-			_, _ = w.Write([]byte(`{
-				"service": "strata",
-				"loaded": true,
-				"all_cached": false,
-				"ephemeral_non_evicting": true,
-				"machine": {"ram": {"total_gib": 16.0}}
-			}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{
-			"service": "strata",
-			"loaded": true,
-			"all_cached": false,
-			"ephemeral_transactional": true,
-			"machine": {"ram": {"total_gib": 16.0}}
-		}`))
-	}))
-	defer srv.Close()
 
 	var warmupCalls atomic.Int32
 	var baseSpec provider.OperationSpec
@@ -2968,8 +2844,12 @@ func TestRoomPrefixWarmupRollbackWithinProbeWindow(t *testing.T) {
 			spec.SystemPrompt = baseSpec.SystemPrompt + "\nContext: " + cmd.ExecutionContextKey
 			return spec, nil
 		})
-		opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
-			return localmodels.ProbePolyStrataWarmupCapabilities(probeCtx, srv.Client(), srv.URL+"/v1", "")
+		opts.ProbeRoomWarmupCapabilities = func(context.Context, string) localmodels.RoomWarmupPlan {
+			probeHits.Add(1)
+			if rolledBack.Load() {
+				return localmodels.RoomWarmupPlan{Probed: true, Reason: "ephemeral_warmup_unsupported"}
+			}
+			return roomAllowedFixture()
 		}
 		opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 			warmupCalls.Add(1)
@@ -3217,20 +3097,13 @@ func TestRoomPrefixWarmupBrowseInOtherRoomKeepsInFlightIntact(t *testing.T) {
 				}
 				return codexBackend, nil
 			}
-			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.RoomWarmupPlan {
 				select {
 				case probeStarted <- probeCtx:
 				default:
 				}
 				<-releaseProbe
-				boolFalse := false
-				return localmodels.PolyStrataWarmupCapabilities{
-					Probed:                 true,
-					AllCached:              &boolFalse,
-					EphemeralTransactional: true,
-					PromptPerSecond:        220,
-					RAMTotalGiB:            16,
-				}
+				return roomAllowedFixture()
 			}
 			opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 				warmupCalls.Add(1)
@@ -3494,7 +3367,7 @@ func TestRoomPrefixWarmupRuntimeSwitchDoesNotUpgradePiPrepare(t *testing.T) {
 
 				f := newRuntimeSwitchFixture(t, replacement, piBackend, replacementBackend, func(opts *Options) {
 					baseProbe := opts.ProbeRoomWarmupCapabilities
-					opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
+					opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.RoomWarmupPlan {
 						probeCalls.Add(1)
 						return baseProbe(ctx, model)
 					}
@@ -3586,20 +3459,13 @@ func TestRoomPrefixWarmupRuntimeSwitchDoesNotUpgradePiPrepare(t *testing.T) {
 				var warmupCalls atomic.Int32
 
 				f := newRuntimeSwitchFixture(t, replacement, piBackend, replacementBackend, func(opts *Options) {
-					opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
+					opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.RoomWarmupPlan {
 						select {
 						case probeStarted <- probeCtx:
 						default:
 						}
 						<-probeRelease
-						boolFalse := false
-						return localmodels.PolyStrataWarmupCapabilities{
-							Probed:                 true,
-							AllCached:              &boolFalse,
-							EphemeralTransactional: true,
-							PromptPerSecond:        220,
-							RAMTotalGiB:            16,
-						}
+						return roomAllowedFixture()
 					}
 					opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 						warmupCalls.Add(1)
@@ -3808,7 +3674,7 @@ func TestRoomPrefixWarmupPiModelSwitchAndInvalidationEpoch(t *testing.T) {
 				return piBackend, nil
 			}
 			baseProbe := opts.ProbeRoomWarmupCapabilities
-			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.RoomWarmupPlan {
 				probeCalls.Add(1)
 				return baseProbe(ctx, model)
 			}
@@ -3887,20 +3753,13 @@ func TestRoomPrefixWarmupPiModelSwitchAndInvalidationEpoch(t *testing.T) {
 			opts.Executor.NewBackend = func(string, native.Profile) (native.Runtime, error) {
 				return piBackend, nil
 			}
-			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(probeCtx context.Context, _ string) localmodels.RoomWarmupPlan {
 				select {
 				case probeStarted <- probeCtx:
 				default:
 				}
 				<-probeRelease
-				boolFalse := false
-				return localmodels.PolyStrataWarmupCapabilities{
-					Probed:                 true,
-					AllCached:              &boolFalse,
-					EphemeralTransactional: true,
-					PromptPerSecond:        220,
-					RAMTotalGiB:            16,
-				}
+				return roomAllowedFixture()
 			}
 			opts.WarmupRoomPrefix = func(context.Context, RoomPrefixWarmupRequest) (int, error) {
 				warmupCalls.Add(1)
@@ -3969,7 +3828,7 @@ func TestRoomPrefixWarmupPiModelSwitchAndInvalidationEpoch(t *testing.T) {
 				return piBackend, nil
 			}
 			baseProbe := opts.ProbeRoomWarmupCapabilities
-			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.RoomWarmupPlan {
 				probeCalls.Add(1)
 				return baseProbe(ctx, model)
 			}
@@ -4244,7 +4103,7 @@ func TestRoomPrefixWarmupPiModelSwitchAndInvalidationEpoch(t *testing.T) {
 				return secondBackend, nil
 			}
 			baseProbe := opts.ProbeRoomWarmupCapabilities
-			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities {
+			opts.ProbeRoomWarmupCapabilities = func(ctx context.Context, model string) localmodels.RoomWarmupPlan {
 				probeCalls.Add(1)
 				return baseProbe(ctx, model)
 			}

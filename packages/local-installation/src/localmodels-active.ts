@@ -43,6 +43,7 @@ export const SUPPORTED_CLI_CONTRACT_MAJOR_V4 = 4;
 export const SUPPORTED_CLI_CONTRACT_MAJORS = [
   SUPPORTED_CLI_CONTRACT_MAJOR,
   SUPPORTED_CLI_CONTRACT_MAJOR_V4,
+  5,
 ] as const;
 export const SUPPORTED_ARCHIVE_LAYOUT = "npm-package-v1";
 export const SUPPORTED_ARCHIVE_LAYOUT_V2 = "npm-package-v2";
@@ -57,26 +58,10 @@ export const MAX_KIT_MIRRORS = 4;
 
 export type KitChannel = "next" | "stable";
 export type KitOrigin = "active" | "bundled" | "dev";
-export type ManagedHarnessRuntime = "claude" | "codex" | "pi";
 
 export const ENV_LOCALMODELS_UPDATE_CHANNEL =
   "LINGER_LOCALMODELS_UPDATE_CHANNEL";
 export const ENV_DESKTOP_UPDATE_CHANNEL = "LINGER_UPDATE_CHANNEL";
-
-export const MANAGED_HARNESS_RUNTIMES: readonly ManagedHarnessRuntime[] = [
-  "claude",
-  "codex",
-  "pi",
-];
-
-// Must stay aligned with apps/computer/local-daemon/internal/provider/native/version.go.
-export const MINIMUM_RUNTIME_BASELINES: Readonly<
-  Record<ManagedHarnessRuntime, string>
-> = {
-  claude: "2.1.282",
-  codex: "0.166.0",
-  pi: "1.2.0",
-};
 
 const REQUIRED_DISK_SCHEMAS: Readonly<Record<string, string>> = {
   runtimeIndex: "localmodels.runtime-index/v1",
@@ -105,7 +90,6 @@ export type KitManifestErrorCode =
   | "incompatible_catalog_limit"
   | "incompatible_disk_schema"
   | "incompatible_http_contract"
-  | "incompatible_runtime_baseline"
   | "unsupported_target"
   | "invalid_kit";
 
@@ -117,7 +101,6 @@ const COMPATIBILITY_ERROR_CODES = new Set<KitManifestErrorCode>([
   "incompatible_catalog_limit",
   "incompatible_disk_schema",
   "incompatible_http_contract",
-  "incompatible_runtime_baseline",
   "unsupported_target",
 ]);
 
@@ -196,8 +179,6 @@ export interface KitManifestV2 {
   rollout: KitManifestRollout;
   engines?: Record<string, KitManifestEngine>;
   releaseNotes?: Record<string, string[]>;
-  runtimeVersions: Record<string, string>;
-  runtimeBaselines: Record<string, string>;
   kits: Record<string, KitManifestTarget>;
 }
 
@@ -215,7 +196,6 @@ export interface VerifyLocalmodelsManifestOptions {
   /** Override maxCatalogModels upper bound (defaults to 1024). */
   maxCatalogModelsCap?: number;
   /** Override minimum managed runtime baselines for tests. */
-  minimumRuntimeBaselines?: Readonly<Record<string, string>>;
 }
 
 export interface ActiveKitSnapshot {
@@ -686,15 +666,6 @@ function parseManifestStructure(raw: Record<string, unknown>): KitManifestV2 {
     }
   }
 
-  const runtimeVersions = parseStringMapField(
-    raw.runtimeVersions,
-    "runtimeVersions",
-  );
-  const runtimeBaselines = parseStringMapField(
-    raw.runtimeBaselines,
-    "runtimeBaselines",
-  );
-
   if (!isPlainRecord(raw.kits) || Object.keys(raw.kits).length === 0) {
     throw new KitManifestError(
       "invalid_manifest",
@@ -730,8 +701,6 @@ function parseManifestStructure(raw: Record<string, unknown>): KitManifestV2 {
     rollout: { percent, salt },
     ...(engines ? { engines } : {}),
     ...(releaseNotes ? { releaseNotes } : {}),
-    runtimeVersions,
-    runtimeBaselines,
     kits,
   };
 }
@@ -828,10 +797,7 @@ function parseCompatibilityObject(
 }
 
 export function isSupportedCliContractMajor(major: number): boolean {
-  return (
-    major === SUPPORTED_CLI_CONTRACT_MAJOR ||
-    major === SUPPORTED_CLI_CONTRACT_MAJOR_V4
-  );
+  return SUPPORTED_CLI_CONTRACT_MAJORS.some((supported) => supported === major);
 }
 
 export function isSupportedArchiveLayout(layout: string): boolean {
@@ -1234,7 +1200,7 @@ export function validateLocalmodelsManifestCompatibility(
   if (!cliMatch || !isSupportedCliContractMajor(cliMajor)) {
     throw new KitManifestError(
       "incompatible_cli_contract",
-      `cliContract "${compat.cliContract}" is not supported (requires major ${SUPPORTED_CLI_CONTRACT_MAJOR} or ${SUPPORTED_CLI_CONTRACT_MAJOR_V4})`,
+      `cliContract "${compat.cliContract}" is not supported (supported majors ${SUPPORTED_CLI_CONTRACT_MAJORS.join(", ")})`,
     );
   }
   if (!isSupportedArchiveLayout(compat.archiveLayout)) {
@@ -1347,37 +1313,6 @@ export function validateLocalmodelsManifestCompatibility(
     }
   }
 
-  const minBaselines =
-    options.minimumRuntimeBaselines ?? MINIMUM_RUNTIME_BASELINES;
-  for (const [rt, minVer] of Object.entries(minBaselines)) {
-    const baseline = manifest.runtimeBaselines[rt];
-    if (!baseline || !isValidSemver(baseline)) {
-      throw new KitManifestError(
-        "incompatible_runtime_baseline",
-        `runtimeBaselines.${rt} is missing or invalid`,
-      );
-    }
-    if (compareSemver(baseline, minVer) < 0) {
-      throw new KitManifestError(
-        "incompatible_runtime_baseline",
-        `runtimeBaselines.${rt} ${baseline} is below minimum ${minVer}`,
-      );
-    }
-    const rtVersion = manifest.runtimeVersions[rt];
-    if (!rtVersion || !isValidSemver(rtVersion)) {
-      throw new KitManifestError(
-        "incompatible_runtime_baseline",
-        `runtimeVersions.${rt} is missing or invalid`,
-      );
-    }
-    if (compareSemver(rtVersion, minVer) < 0) {
-      throw new KitManifestError(
-        "incompatible_runtime_baseline",
-        `runtimeVersions.${rt} ${rtVersion} is below minimum ${minVer}`,
-      );
-    }
-  }
-
   const target = options.target?.trim() || currentKitTarget();
   const kit = Object.prototype.hasOwnProperty.call(manifest.kits, target)
     ? manifest.kits[target]
@@ -1428,9 +1363,6 @@ export function verifyDesktopAppManifestLocalmodels(
         ? { lingerVersion: options.lingerVersion }
         : {}),
       supportedCliContractMajors: SUPPORTED_CLI_CONTRACT_MAJORS,
-      minimumRuntimeBaselines:
-        options.minimumRuntimeBaselines ?? MINIMUM_RUNTIME_BASELINES,
-      managedHarnessRuntimes: MANAGED_HARNESS_RUNTIMES,
       isValidSemver,
       compareSemver,
     });
@@ -1490,8 +1422,6 @@ export function verifyDesktopAppManifestLocalmodels(
       httpContracts: { ...REQUIRED_HTTP_CONTRACTS },
     },
     rollout: { percent: 100, salt: verified.appVersion },
-    runtimeVersions: verified.runtimeVersions,
-    runtimeBaselines: verified.runtimeBaselines,
     kits: { [target]: kit },
   };
   return { manifest, kit, appVersion: verified.appVersion };
@@ -2188,12 +2118,6 @@ export async function readVerifiedActiveKit(
     true,
   );
 
-  const runtimeBaselines: Partial<Record<ManagedHarnessRuntime, string>> = {};
-  for (const rt of MANAGED_HARNESS_RUNTIMES) {
-    const value = manifest.runtimeBaselines[rt]?.trim();
-    if (value) runtimeBaselines[rt] = value;
-  }
-
   const toolSource: LocalmodelsToolSource = {
     url: kit.url,
     ...(kit.mirrors && kit.mirrors.length > 0
@@ -2221,7 +2145,6 @@ export async function readVerifiedActiveKit(
           },
         }
       : {}),
-    ...(Object.keys(runtimeBaselines).length > 0 ? { runtimeBaselines } : {}),
   };
 
   let previous: ActiveKitSnapshot | undefined;

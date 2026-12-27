@@ -6,21 +6,42 @@ import { Readable } from "node:stream";
 
 import { renameRetrying } from "@linger/local-installation/fs-retry";
 
+import { wrapFetchError, type UpdateFailureCode } from "./update-error.js";
 import { abortReason, updateFetch } from "./update-fetch.js";
 import type { UpdatePackage } from "./update-manifest.js";
 
-export class UpdateError extends Error {}
+export class UpdateError extends Error {
+  readonly status?: number;
+  readonly failureCode?: UpdateFailureCode;
+
+  constructor(
+    message: string,
+    options?: ErrorOptions & {
+      readonly status?: number;
+      readonly failureCode?: UpdateFailureCode;
+    },
+  ) {
+    super(message, options);
+    this.status = options?.status;
+    this.failureCode = options?.failureCode;
+  }
+}
+
+export class RequiredKitUpdateError extends UpdateError {}
 
 class FatalDownloadError extends UpdateError {}
 
-class TruncatedDownloadError extends UpdateError {}
+class TruncatedDownloadError extends UpdateError {
+  override readonly failureCode: UpdateFailureCode = "network";
+}
 
 class HttpDownloadError extends UpdateError {
-  readonly status: number;
+  override readonly status: number;
+  override readonly failureCode: UpdateFailureCode = "server";
   readonly retryable: boolean;
 
   constructor(pathname: string, status: number) {
-    super(`${pathname} returned ${status}`);
+    super(`${pathname} returned ${status}`, { status, failureCode: "server" });
     this.status = status;
     this.retryable = RETRYABLE_HTTP_STATUSES.has(status);
   }
@@ -172,18 +193,23 @@ export async function downloadUpdatePackage(
 
       onProgress?.(offset, pkg.size, true);
 
-      const response = await fetcher(
-        url,
-        offset > 0
-          ? {
-              headers: {
-                range: `bytes=${offset}-`,
-                ...(etag ? { "if-range": etag } : {}),
-              },
-              signal,
-            }
-          : { signal },
-      );
+      let response: Response;
+      try {
+        response = await fetcher(
+          url,
+          offset > 0
+            ? {
+                headers: {
+                  range: `bytes=${offset}-`,
+                  ...(etag ? { "if-range": etag } : {}),
+                },
+                signal,
+              }
+            : { signal },
+        );
+      } catch (error) {
+        throw wrapFetchError(error);
+      }
 
       if (signal.aborted) {
         await response.body?.cancel().catch(() => undefined);

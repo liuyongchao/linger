@@ -111,6 +111,12 @@ export interface ModelOutputSpec {
   readonly schemaName: string;
   /** A strict JSON Schema for the single returned object. */
   readonly outputSchema: Readonly<Record<string, unknown>>;
+  /** Optional per-runtime wire override when a specific CLI requires a
+   * broader wire schema than canonical local validation (for example Claude
+   * CLI stringifying long arrays). Omitted, `outputSchema` is sent as-is. */
+  readonly wireOutputSchema?: (
+    runtimeType: ModelInvoke["runtime_type"],
+  ) => Readonly<Record<string, unknown>> | undefined;
   /** Lossless envelope normalization applied after JSON parsing and before
    * schema validation so harmless wrapper variants from smaller models do not
    * discard valid payloads. */
@@ -617,6 +623,7 @@ interface CallRequest {
   readonly schemaName?: string;
   readonly retryInvalidOutput?: boolean;
   readonly outputSchema?: Readonly<Record<string, unknown>>;
+  readonly wireOutputSchema?: ModelOutputSpec["wireOutputSchema"];
   readonly normalize?: ModelOutputSpec["normalize"];
   readonly formatSchemaError?: ModelOutputSpec["formatSchemaError"];
   readonly validate?: ModelOutputSpec["validate"];
@@ -1160,6 +1167,8 @@ async function invokeAttempt(
     if (call.budget?.spent)
       throw new ModelBudgetSpentError("The model step's budget is spent");
     stopBudget = call.budget?.run();
+    const wireSchema =
+      call.wireOutputSchema?.(runtimeType) ?? call.outputSchema;
     outcome = await state.options.gateway.invokeModel(placement.computerId, {
       tenantId: placement.tenantId,
       ownerActorId: placement.ownerActorId,
@@ -1174,8 +1183,8 @@ async function invokeAttempt(
       ),
       ...(call.instructions ? { instructions: call.instructions } : {}),
       input,
-      ...(call.outputSchema
-        ? { outputSchema: call.outputSchema as ModelInvoke["output_schema"] }
+      ...(wireSchema
+        ? { outputSchema: wireSchema as ModelInvoke["output_schema"] }
         : {}),
       ...(call.files ? { workspaceFiles: [...call.files] } : {}),
       ...(call.sessionKey
@@ -1613,6 +1622,7 @@ function callRequest(
   extra: {
     readonly schemaName?: string;
     readonly outputSchema?: Readonly<Record<string, unknown>>;
+    readonly wireOutputSchema?: ModelOutputSpec["wireOutputSchema"];
     readonly normalize?: ModelOutputSpec["normalize"];
     readonly formatSchemaError?: ModelOutputSpec["formatSchemaError"];
     readonly validate?: ModelOutputSpec["validate"];
@@ -1638,6 +1648,9 @@ function callRequest(
       : { maxOutputChars: request.maxOutputChars }),
     ...(extra.schemaName ? { schemaName: extra.schemaName } : {}),
     ...(extra.outputSchema ? { outputSchema: extra.outputSchema } : {}),
+    ...(extra.wireOutputSchema
+      ? { wireOutputSchema: extra.wireOutputSchema }
+      : {}),
     ...(extra.normalize ? { normalize: extra.normalize } : {}),
     ...(extra.formatSchemaError
       ? { formatSchemaError: extra.formatSchemaError }
@@ -1660,6 +1673,9 @@ function structuredCall(request: ModelCallRequest): CallRequest {
   return callRequest(request, request.key, "structured", {
     schemaName: request.schemaName,
     outputSchema: request.outputSchema,
+    ...(request.wireOutputSchema
+      ? { wireOutputSchema: request.wireOutputSchema }
+      : {}),
     ...(request.normalize ? { normalize: request.normalize } : {}),
     ...(request.formatSchemaError
       ? { formatSchemaError: request.formatSchemaError }

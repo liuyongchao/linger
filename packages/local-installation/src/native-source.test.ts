@@ -14,6 +14,7 @@ import { parseEnv } from "node:util";
 import { afterEach, expect, test } from "vitest";
 import { loadInstance, withInstanceLock } from "./instance.js";
 import { updateUserKeys } from "./user-environment.js";
+import { readDocumentPreviewSettings } from "./native-document-preview.js";
 import { readLiveKitSettings } from "./native-livekit.js";
 import { inspectNativeProcesses, stopNativeProcess } from "./native-process.js";
 import { saveSourceBinding } from "./source-checkout.js";
@@ -87,16 +88,24 @@ test("native checkout identities are stable", async () => {
   expect(first.env.TEAMHUB_HTTP_ADDRESS).toBe(
     `127.0.0.1:${first.instance.source!.ports.teamhub}`,
   );
+  const firstPreview = await readDocumentPreviewSettings(first.instance.root);
+  expect(firstPreview?.httpPort).toBeTypeOf("number");
+  expect(first.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+    `127.0.0.1:${firstPreview!.httpPort}`,
+  );
   expect(first.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
-    first.instance.origin,
+    `http://127.0.0.1:${firstPreview!.httpPort}`,
   );
   expect(first.env.TEAMHUB_DATABASE_URL).toContain(
     `:${first.instance.source!.ports.postgres}/simplexai`,
   );
   const nativeFile = path.join(first.instance.root, "native.env");
   const previous = parseEnv(await readFile(nativeFile, "utf8"));
+  expect(previous.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+    `127.0.0.1:${firstPreview!.httpPort}`,
+  );
   expect(previous.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
-    first.instance.origin,
+    `http://127.0.0.1:${firstPreview!.httpPort}`,
   );
   const second = await prepareNativeConfiguration(f.repo, {
     home: f.home,
@@ -378,18 +387,31 @@ test(
     await occupy(livekit.httpPort);
     await occupy(livekit.rtcPort, "udp");
 
+    const beforePreview = (await readDocumentPreviewSettings(
+      first.instance.root,
+    ))!;
     const second = await prepareNativeConfiguration(f.repo, options);
     const after = second.instance.source!.ports;
+    const afterPreview = (await readDocumentPreviewSettings(
+      second.instance.root,
+    ))!;
     for (const name of ["web", "teamhub", "postgres"] as const)
       expect(after[name]).not.toBe(before[name]);
     expect(after.nodeServices).toBe(before.nodeServices);
     expect(after.document).toBe(before.document);
+    expect(afterPreview.httpPort).toBe(beforePreview.httpPort);
     // Without an owner account nothing keeps the origin yet, so it moves too.
     expect(second.instance.port).toBe(after.web);
     expect(second.instance.origin).toBe(`http://localhost:${after.web}`);
     expect(await loadInstance(options)).toEqual(second.instance);
     expect(second.env.WEB_PUBLIC_ORIGIN).toBe(second.instance.origin);
     expect(second.env.TEAMHUB_HTTP_ADDRESS).toBe(`127.0.0.1:${after.teamhub}`);
+    expect(second.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+      `127.0.0.1:${afterPreview.httpPort}`,
+    );
+    expect(second.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+      `http://127.0.0.1:${afterPreview.httpPort}`,
+    );
     expect(second.env.TEAMHUB_DATABASE_URL).toContain(
       `:${after.postgres}/simplexai`,
     );
@@ -590,4 +612,54 @@ test("V2 release helpers wait for an active instance lock instead of failing imm
   await holder;
   const result = await stopPromise;
   expect(result.stopped).toEqual(["node-services", "teamhub"]);
+});
+
+test("persists document preview port in document-preview.env without adding a sixth key to instance.json and relocates on conflict", async () => {
+  const f = await fixture();
+  const options = { home: f.home, name: "legacy-preview" };
+  const initial = await prepareNativeConfiguration(f.repo, options);
+  const initialPorts = initial.instance.source!.ports;
+  expect(Object.keys(initialPorts).sort()).toEqual([
+    "document",
+    "nodeServices",
+    "postgres",
+    "teamhub",
+    "web",
+  ]);
+  const savedPreview = await readDocumentPreviewSettings(initial.instance.root);
+  expect(savedPreview?.httpPort).toBeTypeOf("number");
+  const previewPort = savedPreview!.httpPort;
+  expect(Object.values(initialPorts)).not.toContain(previewPort);
+  expect(initial.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+    `127.0.0.1:${previewPort}`,
+  );
+  expect(initial.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+    `http://127.0.0.1:${previewPort}`,
+  );
+  // Persisted instance.json stays readable with strictly 5 port keys.
+  const persistedInstance = await loadInstance(options);
+  expect(Object.keys(persistedInstance!.source!.ports).sort()).toEqual([
+    "document",
+    "nodeServices",
+    "postgres",
+    "teamhub",
+    "web",
+  ]);
+
+  await occupy(previewPort);
+  const relocated = await prepareNativeConfiguration(f.repo, options);
+  const nextPreview = await readDocumentPreviewSettings(
+    relocated.instance.root,
+  );
+  expect(nextPreview?.httpPort).toBeTypeOf("number");
+  expect(nextPreview!.httpPort).not.toBe(previewPort);
+  expect(relocated.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+    `127.0.0.1:${nextPreview!.httpPort}`,
+  );
+  expect(relocated.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+    `http://127.0.0.1:${nextPreview!.httpPort}`,
+  );
+  expect(relocated.warnings.join("")).toContain(
+    `Port ${previewPort} is in use by another program; Linger's teamhub uses port ${nextPreview!.httpPort} instead.`,
+  );
 });

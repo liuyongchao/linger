@@ -124,8 +124,9 @@ func requestRuntimeChecks(ctx context.Context, types []string, request runtimeRe
 		if bundledPaths["pi"] != "" {
 			bundledPiPaths = append(bundledPiPaths, bundledPaths["pi"])
 		}
-		layers := localmodels.ResolveRuntimePathsWithBundled(
+		layers := provider.ResolveRuntimePaths(
 			configuredPaths,
+			localmodels.SavedRuntimePaths(request.localModelsStateDir),
 			request.localModelsStateDir,
 			defaultBundledPiVersion(),
 			bundledPiPaths...,

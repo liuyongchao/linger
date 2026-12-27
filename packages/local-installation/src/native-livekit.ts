@@ -31,7 +31,9 @@ export interface LiveKitSettings {
 }
 const settingsFile = (root: string) => path.join(root, "livekit.env");
 
-function parseSettings(text: string): LiveKitSettings | undefined {
+export function parseLiveKitSettings(
+  text: string,
+): LiveKitSettings | undefined {
   const values = parseEnv(text);
   const port = (value: string | undefined) => {
     const number = Number(value);
@@ -59,7 +61,7 @@ export async function readLiveKitSettings(
   root: string,
 ): Promise<LiveKitSettings | undefined> {
   const text = await readPrivate(settingsFile(root));
-  return text === undefined ? undefined : parseSettings(text);
+  return text === undefined ? undefined : parseLiveKitSettings(text);
 }
 /**
  * The instance's LiveKit ports and keys, made once and kept in the

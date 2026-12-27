@@ -36,7 +36,7 @@ export const createContextInstructionsFeature = (): FeatureDeclaration =>
                       : {}),
                   } as const);
           return assembleExecutionContextDeveloperInstructions({
-            agentName: view.agent.name,
+            agentName: facts.sessionAgentName ?? view.agent.name,
             agentActorId: view.identity.actorId,
             agentType: view.identity.agentType,
             representedHuman: view.identity.representedHuman,

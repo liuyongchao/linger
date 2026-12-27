@@ -51,10 +51,6 @@ func piIsManagedLocalModelName(model, defaultModel string) bool {
 	return resolved == "localmodels-byok" || IsManagedPiModel(resolved)
 }
 
-func piIsManagedLocalModel(spec RunSpec) bool {
-	return piIsManagedLocalModelName(spec.Model, spec.DefaultModel)
-}
-
 // UsesMinimalSkillIndexForModel reports whether a Pi run on the given model
 // and context window uses the compact inline skill index instead of Pi's
 // full-description --skill expansion.

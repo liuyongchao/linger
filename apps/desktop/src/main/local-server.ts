@@ -10,6 +10,7 @@ import {
   createReadStream,
   existsSync,
   openSync,
+  readdirSync,
   readFileSync,
 } from "node:fs";
 import {
@@ -65,6 +66,7 @@ import {
   inspectNativeProcess,
 } from "@linger/local-installation/native-process";
 import {
+  ACTIVE_KIT_FILE_NAME,
   ENV_LOCALMODELS_UPDATE_CHANNEL,
   isValidSemver,
   resolveConfiguredKitChannel,
@@ -75,11 +77,20 @@ import {
   localmodelsToolFromEnvironment,
   type LocalmodelsComputerTool,
 } from "@linger/local-installation/localmodels-computer";
+import { RequiredKitUpdateError } from "./update-download.js";
+import { readSetupChoice } from "@linger/local-installation/setup-selection";
+import {
+  readByokEnvironment,
+  requiresLocalKit,
+} from "@linger/local-installation/byok-source";
 import {
   bundledToolArchivePath,
   configuredDevTool,
   ensureLocalmodelsTool,
   installedPinnedTool,
+  hasNativeInferenceKit,
+  resolveInferenceToolSource,
+  supportsInferenceKit,
   localmodelsBaseDirectory,
   localmodelsStateDirectory,
   readPublishedTool,
@@ -573,6 +584,7 @@ export interface LocalServerOptions {
   // checked without it.
   readonly macosVersion?: () => string | undefined;
   readonly fetch?: typeof fetch;
+  readonly isOnline?: () => boolean;
   readonly pollMs?: number;
   // The free space a picked folder needs; LOCATION_FREE_BYTES by default.
   readonly freeBytes?: number;
@@ -771,6 +783,12 @@ export class LocalServerModule implements Module {
   #attempt = 0;
   #origin: string | undefined;
   #resuming = false;
+  // The daemon starts before this module. During a managed upgrade it must
+  // inherit the final runtime and gateway before it starts restoring models.
+  #releaseInitialRuntime!: () => void;
+  readonly initialRuntimeReady = new Promise<void>((resolve) => {
+    this.#releaseInitialRuntime = resolve;
+  });
   #activeResume: Promise<void> | undefined;
   #activeReconcile: Promise<void> | undefined;
   readonly #activeBackgroundTools = new Set<Promise<void>>();
@@ -812,6 +830,8 @@ export class LocalServerModule implements Module {
     | { home: string; controller: AbortController; promise: Promise<void> }
     | undefined;
   #runtimeToolVerifiedByInstaller = false;
+  // ComputerDaemon can retire a Kit before LocalServer receives its context.
+  #preStartKitConfig: ModuleContext["config"] | undefined;
   #abortedStaging = new WeakSet<Promise<void>>();
   #prestage: PrestageTask | undefined;
   readonly #prestageSettling = new Map<string, Promise<unknown>>();
@@ -881,6 +901,7 @@ export class LocalServerModule implements Module {
 
   async start(ctx: ModuleContext): Promise<void> {
     this.#ctx = ctx;
+    this.#preStartKitConfig = undefined;
     // After a reboot the local services are gone; start them again while the
     // window still points at them. A record of a Quick Install that stopped
     // before this computer connected (the app quit or the computer went off
@@ -929,6 +950,7 @@ export class LocalServerModule implements Module {
       }
     }
     const startFailure = migrationFailure ?? beforeResumeFailure;
+    if (startFailure || !resumes) this.#releaseInitialRuntime();
     if (startFailure) {
       // Resume would either fail on a legacy record or boot V1 against an
       // un-restored non-rollbackSafe V2 database; fail closed until recovery
@@ -1317,18 +1339,38 @@ export class LocalServerModule implements Module {
       return;
     }
     const waitMs = this.#options.quitStopWaitMs ?? QUIT_STOP_WAIT_MS;
+    const isWindows = (this.#options.platform ?? process.platform) === "win32";
+    const quitStopRuntime = resolveQuitStopRuntime({
+      platform: isWindows
+        ? "win32"
+        : (this.#options.platform ?? process.platform),
+      homes: allHomes,
+      preferredNodeVersion: NODE_RUNTIME_VERSION,
+      fallbackExecPath: process.execPath,
+    });
+    const quitStopAppDir = windowsQuitStopAppDir(
+      isWindows ? "win32" : (this.#options.platform ?? process.platform),
+      process.execPath,
+    );
     const startedAt = Date.now();
     let child: ReturnType<typeof spawn>;
     try {
       const daemonEnv = await this.#daemonEnv();
+      const stopEnv: Record<string, string | undefined> = { ...daemonEnv };
+      if (quitStopRuntime.useElectronRunAsNode) {
+        stopEnv.ELECTRON_RUN_AS_NODE = "1";
+      } else {
+        delete stopEnv.ELECTRON_RUN_AS_NODE;
+      }
       child = spawn(
-        process.execPath,
+        quitStopRuntime.executable,
         [
           ...linuxNodeFdHygieneArgs(this.#options.platform),
           this.#installerScript(),
           "--home",
           this.#options.home,
           ...extraHomes.flatMap((extraHome) => ["--extra-home", extraHome]),
+          ...(quitStopAppDir ? ["--app-dir", quitStopAppDir] : []),
           ...(validRequestedAt !== undefined
             ? ["--requested-at", String(validRequestedAt)]
             : []),
@@ -1345,7 +1387,7 @@ export class LocalServerModule implements Module {
           // directory handle open if a later update renames the install folder.
           cwd: directory,
           stdio: ["ignore", output, output],
-          env: { ...daemonEnv, ELECTRON_RUN_AS_NODE: "1" },
+          env: stopEnv,
         },
       );
     } catch (error) {
@@ -1360,6 +1402,7 @@ export class LocalServerModule implements Module {
       home: this.#options.home,
       instance: LOCAL_INSTANCE,
       skip_localmodels: skipLocalModels,
+      using_shared_node: !quitStopRuntime.useElectronRunAsNode,
     });
     await new Promise<void>((resolve) => {
       let settled = false;
@@ -1422,6 +1465,35 @@ export class LocalServerModule implements Module {
     return false;
   }
 
+  async usesLocalModels(home = this.home): Promise<boolean> {
+    const source = await readByokEnvironment(home);
+    if (source) return requiresLocalKit(source);
+    return (
+      (await readSetupChoice({
+        root: path.join(home, "instances", LOCAL_INSTANCE),
+      })) === "local-models"
+    );
+  }
+
+  // A remote chat source can coexist with a local library or speech.
+  async maintainsLocalModels(home = this.home): Promise<boolean> {
+    return (await this.usesLocalModels(home)) || this.#hasInstalledKit(home);
+  }
+
+  async #hasInstalledKit(home: string): Promise<boolean> {
+    const config = (this.#ctx?.config ?? this.#preStartKitConfig)?.get();
+    if (config?.pendingKitRepairHome === home) return true;
+    const environment = config?.runtimeEnvironment;
+    const installed =
+      environment && localmodelsToolFromEnvironment(environment);
+    if (installed && (await isInstalledLocalmodelsTool(installed))) return true;
+    const tools = path.join(home, "tools", "localmodels");
+    return (
+      (await isFile(path.join(tools, ACTIVE_KIT_FILE_NAME))) ||
+      isFile(path.join(tools, "bundled.json"))
+    );
+  }
+
   // Pre-fetches the updated release's pinned localmodels tool and pre-stages
   // its bundled source checkout, TeamHub binaries, offline runtime, and
   // shared Node.js binary before the user restarts to apply an update.
@@ -1452,27 +1524,45 @@ export class LocalServerModule implements Module {
           "installer",
         );
     const prepareTool = async (): Promise<void> => {
-      const distributionFile = path.join(
-        installerDirectory,
-        "distribution.json",
+      if (!(await this.maintainsLocalModels(record.home))) return;
+      const installed = localmodelsToolFromEnvironment(
+        config.runtimeEnvironment,
       );
-      const source = await readPublishedTool(distributionFile);
-      if (!source) return;
-      const startedAt = Date.now();
-      await ensureLocalmodelsTool(
-        record.home,
-        { signal: effectiveSignal },
-        {
-          source,
-          origin: "bundled",
-          bundledArchivePath: bundledToolArchivePath(distributionFile),
-          fetcher: followHttps(this.#options.fetch ?? fetch),
-        },
-      );
-      this.#ctx?.log.info("local_server.update_tool_prepared", {
-        sha256: source.sha256.slice(0, 12),
-        ms: Date.now() - startedAt,
-      });
+      const required = !installed || !(await isReadyLocalmodelsTool(installed));
+      try {
+        const distributionFile = path.join(
+          installerDirectory,
+          "distribution.json",
+        );
+        const source = await readPublishedTool(distributionFile);
+        if (!source) throw new Error("Missing LocalModels distribution");
+        const startedAt = Date.now();
+        const verified = await ensureLocalmodelsTool(
+          record.home,
+          { signal: effectiveSignal },
+          {
+            source,
+            origin: "bundled",
+            bundledArchivePath: bundledToolArchivePath(distributionFile),
+            fetcher: followHttps(this.#options.fetch ?? fetch),
+          },
+        );
+        if (!(await hasNativeInferenceKit(verified.moduleDir)))
+          throw new Error("Missing inference adapter");
+        this.#ctx?.log.info("local_server.update_tool_prepared", {
+          sha256: source.sha256.slice(0, 12),
+          ms: Date.now() - startedAt,
+        });
+      } catch (error) {
+        effectiveSignal.throwIfAborted();
+        // An optional local workload must not block a remote-only Shell upgrade.
+        if (required && (await this.usesLocalModels(record.home)))
+          throw new RequiredKitUpdateError(
+            "A verified LocalModels Kit is required before updating this installation.",
+            { cause: error },
+          );
+        throw error;
+      }
     };
     const results = await Promise.allSettled([
       prepareTool(),
@@ -2035,10 +2125,8 @@ export class LocalServerModule implements Module {
     this.#cancelPrestage("setup_closed");
   }
 
-  // Asks the installer whether this computer can serve a local model; the
-  // setup window asks as it opens, before anything is installed, and again
-  // through recheck(). Then fetches the Node runtime an installation starts
-  // with.
+  // Local model selection and explicit retries can prepare a Kit. Opening
+  // Setup only probes subscription runtimes and disk space.
   inspect(): void {
     if (
       this.#check.state !== "unchecked" ||
@@ -2336,6 +2424,7 @@ export class LocalServerModule implements Module {
     const home = this.#location ?? this.#home;
     try {
       const targetUrl = byokProxyTargetUrl(input.baseUrl);
+      this.#abort.signal.throwIfAborted();
       const [daemonEnv, proxyEnv] = await Promise.all([
         this.#daemonEnv(),
         this.#systemProxyEnv(targetUrl),
@@ -3030,11 +3119,25 @@ export class LocalServerModule implements Module {
             : this.#runtimeOf(installer, lookupSignal),
         );
         const preferredRuntime = setupRuntime(runtime.setupChoice);
+        const source = await readByokEnvironment(home);
+        const managed = source
+          ? requiresLocalKit(source)
+          : runtime.setupChoice === "local-models";
+        const initial = managed
+          ? await this.#initialKit(home, lookupSignal, runtime.environment)
+          : undefined;
+        lookupSignal.throwIfAborted();
+        const runtimeEnvironment = { ...runtime.environment, ...initial };
+        const installed = localmodelsToolFromEnvironment(runtimeEnvironment);
         this.#runtimeToolVerifiedByInstaller = Boolean(
-          localmodelsToolFromEnvironment(runtime.environment),
+          installed && (await isReadyLocalmodelsTool(installed)),
         );
+        lookupSignal.throwIfAborted();
         this.#ctx?.config.update({
-          runtimeEnvironment: runtime.environment,
+          runtimeEnvironment,
+          ...(this.#runtimeToolVerifiedByInstaller
+            ? { pendingKitRepairHome: undefined }
+            : {}),
           ...(preferredRuntime ? { preferredRuntime } : {}),
         });
         this.#ctx?.log.info("local_server.runtime", {
@@ -3394,12 +3497,24 @@ export class LocalServerModule implements Module {
   }
 
   /**
-   * Returns true when this computer has a local Linger installation record
-   * (`desktop/local-server.json`). Thin Client installations pointing at a
-   * remote server return false so V2 local bundle seeds/updates are skipped.
+   * Returns true when this computer has an active local Linger installation
+   * record (`desktop/local-server.json`) and is not pointed at a remote server.
+   * Thin Client installations (or installs switched to a remote `serverUrl`)
+   * return false so V2 local bundle seeds/updates and stale local store reads
+   * are skipped.
    */
-  async hasLocalInstance(): Promise<boolean> {
-    return (await this.#readRecord()) !== undefined;
+  async hasLocalInstance(configOverride?: {
+    readonly serverUrl?: string;
+    readonly localServer?: boolean;
+  }): Promise<boolean> {
+    const record = await this.#readRecord();
+    if (!record) return false;
+    const cfg = configOverride ?? this.#ctx?.config.get();
+    if (cfg?.localServer === false) return false;
+    if (cfg?.serverUrl && !sameOrigin(cfg.serverUrl, record.origin)) {
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -5727,7 +5842,29 @@ export class LocalServerModule implements Module {
     const windows = this.#ctx?.get<WindowManagerModule>("WindowManager");
     this.#acquireBusy();
     try {
+      // Only a local deployment needs a live adapter to resume.
       const update = this.#sourceUpdate(currentRecord);
+      const managed = await this.usesLocalModels(currentRecord.home);
+      if (managed && update)
+        this.#ctx?.log.info("local_server.managed_upgrade_started");
+      const initial = managed
+        ? await this.#initialKit(
+            currentRecord.home,
+            signal,
+            this.#ctx?.config.get().runtimeEnvironment,
+          )
+        : undefined;
+      signal.throwIfAborted();
+      if (initial && this.#ctx) {
+        const config = this.#ctx.config.get();
+        this.#ctx.config.update({
+          runtimeEnvironment: { ...config.runtimeEnvironment, ...initial },
+          pendingKitRepairHome: undefined,
+        });
+        this.#runtimeToolVerifiedByInstaller = true;
+        this.#ctx.bus.emit("computer.runtime");
+      }
+      if (!managed || !update) this.#releaseInitialRuntime();
       const versionChanged =
         !currentRecord.version ||
         compareVersions(this.#options.version, currentRecord.version) > 0;
@@ -5942,6 +6079,7 @@ export class LocalServerModule implements Module {
       this.#set("failed", message);
       windows?.showStartFailed(message);
     } finally {
+      this.#releaseInitialRuntime();
       this.#releaseBusy();
       this.#resuming = false;
     }
@@ -5998,7 +6136,11 @@ export class LocalServerModule implements Module {
       this.#set("idle", "");
       ctx.log.info("local_server.reset");
       await ctx.get<EnrollmentModule>("Enrollment").unenroll();
-      ctx.config.update({ serverUrl: undefined, localServer: undefined });
+      ctx.config.update({
+        serverUrl: undefined,
+        localServer: undefined,
+        pendingKitRepairHome: undefined,
+      });
       const windows = ctx.get<WindowManagerModule>("WindowManager");
       windows?.hide?.();
       windows?.loadServer();
@@ -6449,12 +6591,15 @@ export class LocalServerModule implements Module {
       return false;
     const previousEnv = ctx.config.get().runtimeEnvironment ?? {};
     let nextEnv: Record<string, string> = { ...runtime.environment };
-    const adoptedTool = Boolean(localmodelsToolFromEnvironment(nextEnv));
+    const incoming = localmodelsToolFromEnvironment(nextEnv);
+    const adoptedTool = Boolean(
+      incoming && (await hasNativeInferenceKit(incoming.moduleDirectory)),
+    );
     this.#runtimeToolVerifiedByInstaller = adoptedTool;
     let preservedTool = false;
     if (!adoptedTool) {
       const previousTool = localmodelsToolFromEnvironment(previousEnv);
-      if (previousTool && (await isExistingLocalmodelsTool(previousTool))) {
+      if (previousTool && (await isInstalledLocalmodelsTool(previousTool))) {
         nextEnv = {
           ...nextEnv,
           ...localmodelsToolEnvironment(previousTool),
@@ -6470,7 +6615,10 @@ export class LocalServerModule implements Module {
       }
       return false;
     }
-    ctx.config.update({ runtimeEnvironment: nextEnv });
+    ctx.config.update({
+      runtimeEnvironment: nextEnv,
+      ...(adoptedTool ? { pendingKitRepairHome: undefined } : {}),
+    });
     ctx.log.info("local_server.runtime", {
       runtime: runtime.setupChoice,
       keys: Object.keys(nextEnv),
@@ -6509,8 +6657,6 @@ export class LocalServerModule implements Module {
     const configuredTool = localmodelsToolFromEnvironment(
       initialConfig.runtimeEnvironment,
     );
-    if (!configuredTool) return false;
-
     const record = await this.#readRecord();
     if (this.#abort.signal.aborted) return false;
     const targetHome =
@@ -6520,11 +6666,13 @@ export class LocalServerModule implements Module {
         ? record.home
         : this.#home;
     const toolsRoot = path.resolve(targetHome, "tools", "localmodels");
-    const rel = path.relative(
-      toolsRoot,
-      path.resolve(configuredTool.moduleDirectory),
-    );
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+    if (configuredTool) {
+      const rel = path.relative(
+        toolsRoot,
+        path.resolve(configuredTool.moduleDirectory),
+      );
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+    } else if (!existsSync(path.join(toolsRoot, ACTIVE_KIT_FILE_NAME))) {
       return false;
     }
 
@@ -6552,21 +6700,29 @@ export class LocalServerModule implements Module {
         ? { publicKeys: this.#options.kitPublicKeys }
         : {}),
     });
-    if (!effective.source || this.#abort.signal.aborted) return false;
+    if (
+      !effective.source ||
+      !supportsInferenceKit(effective.source.version) ||
+      this.#abort.signal.aborted
+    )
+      return false;
 
     const platform = this.#options.platform ?? process.platform;
     const expectedKitDir = path.resolve(toolsRoot, effective.source.sha256);
-    const configuredKitDir = kitDirForModuleDirectory(
-      configuredTool.moduleDirectory,
-    );
+    // A Web install writes the signed active record without rewriting Desktop preferences.
+    if (!configuredTool && effective.origin !== "active") return false;
     if (
+      configuredTool &&
       effective.origin === "bundled" &&
       !effective.retiredStale &&
-      sameKitDirectory(configuredKitDir, expectedKitDir, platform) &&
-      (await isExistingLocalmodelsTool(configuredTool))
-    ) {
+      sameKitDirectory(
+        kitDirForModuleDirectory(configuredTool.moduleDirectory),
+        expectedKitDir,
+        platform,
+      ) &&
+      (await isReadyLocalmodelsTool(configuredTool))
+    )
       return false;
-    }
 
     let resolvedTool: { python: string; moduleDir: string } | undefined;
     if (effective.origin === "active" && effective.active) {
@@ -6603,57 +6759,31 @@ export class LocalServerModule implements Module {
     }
     if (this.#abort.signal.aborted) return false;
 
-    const currentConfig = ctx.config.get();
-    const currentTool = localmodelsToolFromEnvironment(
-      currentConfig.runtimeEnvironment,
-    );
-    if (!currentTool) return false;
-
     if (resolvedTool) {
-      const candidateEnvironment: Record<string, string> = {
-        ...(currentConfig.runtimeEnvironment ?? {}),
-        ...localmodelsToolEnvironment({
-          python: resolvedTool.python,
-          moduleDirectory: resolvedTool.moduleDir,
-          stateDirectory: currentTool.stateDirectory,
-          baseDirectory: currentTool.baseDirectory,
-        }),
+      const paths = {
+        python: resolvedTool.python,
+        moduleDirectory: resolvedTool.moduleDir,
+        stateDirectory:
+          configuredTool?.stateDirectory ??
+          localmodelsStateDirectory(targetHome),
+        baseDirectory:
+          configuredTool?.baseDirectory ?? localmodelsBaseDirectory(targetHome),
       };
-      if (
-        isDeepStrictEqual(
-          currentConfig.runtimeEnvironment ?? {},
-          candidateEnvironment,
-        )
-      ) {
+      const environment = localmodelsToolEnvironment(paths);
+      const current = ctx.config.get().runtimeEnvironment ?? {};
+      if (isDeepStrictEqual(current, { ...current, ...environment }))
         return false;
-      }
-      // Cancel any in-flight background kit staging from the prior channel
-      // before updating runtimeEnvironment so it cannot overwrite the change.
       await this.#cancelBackgroundLocalmodelsTool();
       if (this.#abort.signal.aborted) return false;
-      const latestConfig = ctx.config.get();
-      const latestTool = localmodelsToolFromEnvironment(
-        latestConfig.runtimeEnvironment,
-      );
-      if (!latestTool) return false;
-      const nextEnvironment: Record<string, string> = {
-        ...(latestConfig.runtimeEnvironment ?? {}),
-        ...localmodelsToolEnvironment({
-          python: resolvedTool.python,
-          moduleDirectory: resolvedTool.moduleDir,
-          stateDirectory: latestTool.stateDirectory,
-          baseDirectory: latestTool.baseDirectory,
-        }),
-      };
+      const latest = ctx.config.get().runtimeEnvironment ?? {};
       if (
-        isDeepStrictEqual(
-          latestConfig.runtimeEnvironment ?? {},
-          nextEnvironment,
+        !isDeepStrictEqual(
+          localmodelsToolFromEnvironment(latest),
+          configuredTool,
         )
-      ) {
+      )
         return false;
-      }
-      ctx.config.update({ runtimeEnvironment: nextEnvironment });
+      ctx.config.update({ runtimeEnvironment: { ...latest, ...environment } });
       ctx.log.info("local_server.runtime_tool_reconciled", {
         sha256: effective.source.sha256.slice(0, 12),
         origin: effective.origin,
@@ -6663,7 +6793,10 @@ export class LocalServerModule implements Module {
       });
       return true;
     }
-
+    const currentTool = localmodelsToolFromEnvironment(
+      ctx.config.get().runtimeEnvironment,
+    );
+    if (!currentTool) return false;
     const currentKitDir =
       kitDirForModuleDirectory(currentTool.moduleDirectory) ??
       path.dirname(path.resolve(currentTool.moduleDirectory));
@@ -6693,7 +6826,11 @@ export class LocalServerModule implements Module {
     delete nextEnvironment.LINGER_LOCALMODELS_PYTHON;
     delete nextEnvironment.LINGER_LOCALMODELS_MODULE_DIR;
     this.#runtimeToolVerifiedByInstaller = false;
-    ctx.config.update({ runtimeEnvironment: nextEnvironment });
+    ctx.config.update({
+      runtimeEnvironment: nextEnvironment,
+      pendingKitRepairHome: targetHome,
+    });
+    if (!this.#ctx) this.#preStartKitConfig = ctx.config;
     ctx.log.info("local_server.runtime_tool_cleared_stale", {
       reason: effective.reason,
       retiredStale: effective.retiredStale,
@@ -6711,13 +6848,8 @@ export class LocalServerModule implements Module {
     return active.promise;
   }
 
-  // Non-local installs (BYOK / subscription) skip downloading the localmodels
-  // kit during setup and resume so Ready never stalls on the network. Stage the
-  // pinned kit asynchronously afterward and hand its paths to ComputerDaemon
-  // when idle so local models, speech, TTS, and decoupled kit updates still
-  // become available once online. When an older working kit was preserved
-  // across an upgrade, still run so online upgrades stage and switch atomically
-  // to the newly pinned kit.
+  // A compatible Kit is available during a pin change. Keep using it while
+  // the new release is verified and switch the daemon only when idle.
   #scheduleBackgroundLocalmodelsTool(home: string): void {
     const ctx = this.#ctx;
     if (
@@ -6762,18 +6894,18 @@ export class LocalServerModule implements Module {
     this.#backgroundTool = { home: normalizedHome, controller, promise };
   }
 
-  async #stageBackgroundLocalmodelsTool(
+  async #prepareInferenceKit(
     home: string,
     signal: AbortSignal,
-  ): Promise<void> {
-    if (
-      signal.aborted ||
-      this.#recoverySuspendCount > 0 ||
-      this.#beforeResumeBlocked
-    ) {
+    required = true,
+  ) {
+    // An incomplete development override only matters for local inference.
+    try {
+      if (configuredDevTool()) return;
+    } catch (error) {
+      if (required) throw error;
       return;
     }
-    if (configuredDevTool()) return;
     const distributionFile = path.join(
       this.#options.installerDirectory,
       "distribution.json",
@@ -6782,19 +6914,25 @@ export class LocalServerModule implements Module {
     if (!source || signal.aborted) return;
     const lingerVersion = await this.#resolveAppVersion();
     if (signal.aborted) return;
-    const effective = await resolveEffectiveToolSource(home, source, {
-      ...(lingerVersion ? { lingerVersion } : {}),
-      updateChannel: resolveConfiguredKitChannel(
-        this.#ctx?.config.get().updateChannel,
-        process.env,
-      ),
-      retireStale: true,
-      ...(this.#options.platform ? { platform: this.#options.platform } : {}),
-      ...(this.#options.arch ? { arch: this.#options.arch } : {}),
-      ...(this.#options.kitPublicKeys
-        ? { publicKeys: this.#options.kitPublicKeys }
-        : {}),
-    });
+    const effective = await resolveInferenceToolSource(
+      home,
+      source,
+      signal,
+      {
+        ...(lingerVersion ? { lingerVersion } : {}),
+        updateChannel: resolveConfiguredKitChannel(
+          this.#ctx?.config.get().updateChannel,
+          process.env,
+        ),
+        retireStale: true,
+        ...(this.#options.platform ? { platform: this.#options.platform } : {}),
+        ...(this.#options.arch ? { arch: this.#options.arch } : {}),
+        ...(this.#options.kitPublicKeys
+          ? { publicKeys: this.#options.kitPublicKeys }
+          : {}),
+      },
+      await this.#resolveDaemonExecutable(),
+    );
     if (!effective.source || signal.aborted) return;
     const startedAt = Date.now();
     const tool = await ensureLocalmodelsTool(
@@ -6810,11 +6948,82 @@ export class LocalServerModule implements Module {
       },
     );
     if (signal.aborted) return;
+    if (!(await hasNativeInferenceKit(tool.moduleDir))) {
+      throw new Error(
+        "The installed LocalModels Kit does not contain a supported inference adapter.",
+      );
+    }
     const stateDirectory = localmodelsStateDirectory(home);
     const baseDirectory = localmodelsBaseDirectory(home);
     await privateDirectory(stateDirectory);
     await privateDirectory(baseDirectory);
     if (signal.aborted) return;
+    return {
+      tool,
+      effective: { ...effective, source: effective.source },
+      environment: localmodelsToolEnvironment({
+        python: tool.python,
+        moduleDirectory: tool.moduleDir,
+        stateDirectory,
+        baseDirectory,
+      }),
+      startedAt,
+    };
+  }
+
+  async prepareLocalmodelsKit() {
+    const prepared = await this.#prepareInferenceKit(
+      this.#home,
+      this.#abort.signal,
+    );
+    if (!prepared) return;
+    const { tool, environment, effective } = prepared;
+    // The requesting Daemon activates in place. Keep its paths for the next launch.
+    this.#ctx?.config.update({
+      runtimeEnvironment: {
+        ...this.#ctx.config.get().runtimeEnvironment,
+        ...environment,
+      },
+    });
+    if (effective.origin === "bundled")
+      return { python: tool.python, module_dir: tool.moduleDir };
+  }
+
+  // Only on-device models require an inference Kit before Ready.
+  async #initialKit(
+    home: string,
+    signal: AbortSignal,
+    env?: Record<string, string>,
+  ) {
+    const existing = localmodelsToolFromEnvironment(env);
+    if (existing && (await isReadyLocalmodelsTool(existing))) return;
+    const prepared = await this.#prepareInferenceKit(home, signal);
+    signal.throwIfAborted();
+    return prepared?.environment;
+  }
+
+  async #stageBackgroundLocalmodelsTool(
+    home: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (
+      signal.aborted ||
+      this.#recoverySuspendCount > 0 ||
+      this.#beforeResumeBlocked
+    ) {
+      return;
+    }
+    const required = await this.usesLocalModels(home);
+    if (
+      !required &&
+      (this.#options.isOnline?.() === false ||
+        !(await this.#hasInstalledKit(home)))
+    )
+      return;
+    if (signal.aborted) return;
+    const prepared = await this.#prepareInferenceKit(home, signal, required);
+    if (!prepared || signal.aborted) return;
+    const { tool, effective, environment, startedAt } = prepared;
     const record = await this.#readRecord();
     if (
       signal.aborted ||
@@ -6836,12 +7045,7 @@ export class LocalServerModule implements Module {
     }
     const nextEnvironment = {
       ...(currentConfig.runtimeEnvironment ?? {}),
-      ...localmodelsToolEnvironment({
-        python: tool.python,
-        moduleDirectory: tool.moduleDir,
-        stateDirectory,
-        baseDirectory,
-      }),
+      ...environment,
     };
     const sameEnvironment = isDeepStrictEqual(
       currentConfig.runtimeEnvironment ?? {},
@@ -6853,9 +7057,12 @@ export class LocalServerModule implements Module {
       return;
     }
     const version =
-      effective.active?.manifest.version ?? effective.source.version;
+      effective.active?.manifest.version ?? effective.source?.version;
     if (!sameEnvironment) {
-      this.#ctx.config.update({ runtimeEnvironment: nextEnvironment });
+      this.#ctx.config.update({
+        runtimeEnvironment: nextEnvironment,
+        pendingKitRepairHome: undefined,
+      });
     }
     this.#ctx.log.info("local_server.background_tool_ready", {
       sha256: effective.source.sha256.slice(0, 12),
@@ -7694,10 +7901,7 @@ export interface Reconnect {
 }
 
 const RECONNECT: Reconnect = { windowMs: 60_000, maxBackoffMs: 5_000 };
-// The runtime lookup runs a harness status probe (120 s at most) with
-// private folder and pinned tool checks around it; on Windows each of those
-// is a PowerShell ACL request of up to 30 s, so a slow machine takes a few
-// minutes and the worst case of every inner limit stays near seven. The
+// Windows private profile checks can require several ACL requests. The
 // installer runs one lookup per instance and keeps its answer, so waiting
 // costs nothing and asking again joins it. This limit only ends a lookup
 // that has stopped making progress; it is not a performance budget.
@@ -9443,7 +9647,18 @@ function kitDirForModuleDirectory(moduleDirectory: string): string | undefined {
   return undefined;
 }
 
-async function isExistingLocalmodelsTool(
+async function isReadyLocalmodelsTool(
+  tool: LocalmodelsComputerTool,
+): Promise<boolean> {
+  return (
+    (await isInstalledLocalmodelsTool(tool)) &&
+    hasNativeInferenceKit(tool.moduleDirectory)
+  );
+}
+
+// Offline upgrades retain the installed paths even when the next local
+// action needs a signed upgrade before this Kit can be activated.
+async function isInstalledLocalmodelsTool(
   tool: LocalmodelsComputerTool,
 ): Promise<boolean> {
   const [pyInfo, modInfo] = await Promise.all([
@@ -9465,6 +9680,85 @@ async function isExistingLocalmodelsTool(
     }
   }
   return true;
+}
+
+export interface QuitStopRuntime {
+  readonly executable: string;
+  readonly useElectronRunAsNode: boolean;
+}
+
+// On Windows, prefer the shared Node.js binary already staged under Linger Home
+// (`<home>/desktop/node/v*/node.exe`) so a detached `--stop` child that outlives
+// QUIT_STOP_WAIT_MS never holds an open image handle inside the install folder.
+export function resolveQuitStopRuntime(options: {
+  readonly platform: NodeJS.Platform;
+  readonly homes: readonly string[];
+  readonly preferredNodeVersion: string;
+  readonly fallbackExecPath: string;
+  readonly exists?: (filePath: string) => boolean;
+  readonly readdir?: (dirPath: string) => string[];
+}): QuitStopRuntime {
+  if (options.platform !== "win32") {
+    return {
+      executable: options.fallbackExecPath,
+      useElectronRunAsNode: true,
+    };
+  }
+  const exists = options.exists ?? existsSync;
+  const listDir =
+    options.readdir ??
+    ((dirPath: string) => {
+      try {
+        return readdirSync(dirPath);
+      } catch {
+        return [];
+      }
+    });
+  const candidates: string[] = [];
+  for (const home of options.homes) {
+    const nodeRoot = path.join(home, "desktop", "node");
+    const preferredDir = path.join(
+      nodeRoot,
+      `v${options.preferredNodeVersion}`,
+    );
+    candidates.push(
+      path.join(preferredDir, "node.exe"),
+      path.join(preferredDir, "bin", "node.exe"),
+    );
+    const versionDirs = [...listDir(nodeRoot)].sort((a, b) =>
+      b.localeCompare(a, undefined, { numeric: true }),
+    );
+    for (const versionDir of versionDirs) {
+      candidates.push(
+        path.join(nodeRoot, versionDir, "node.exe"),
+        path.join(nodeRoot, versionDir, "bin", "node.exe"),
+      );
+    }
+  }
+  for (const candidate of candidates) {
+    if (exists(candidate)) {
+      return { executable: candidate, useElectronRunAsNode: false };
+    }
+  }
+  return {
+    executable: options.fallbackExecPath,
+    useElectronRunAsNode: true,
+  };
+}
+
+/**
+ * Returns the Windows Desktop install directory (`dirname(Linger.exe)`) so
+ * `--stop` launched via shared `node.exe` still cleans up orphaned
+ * `cua-driver.exe` processes under `<appDir>\resources\cli\...`.
+ */
+export function windowsQuitStopAppDir(
+  platform: NodeJS.Platform,
+  execPath = process.execPath,
+): string | undefined {
+  if (platform !== "win32") return undefined;
+  return path.win32.basename(execPath).toLowerCase() === "linger.exe"
+    ? path.win32.dirname(execPath)
+    : undefined;
 }
 
 const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> => {

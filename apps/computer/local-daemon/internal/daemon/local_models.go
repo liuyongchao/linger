@@ -6,9 +6,11 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/kitpolicy"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/linger/transport"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/localmodels"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
@@ -175,6 +177,7 @@ const serviceFeatureWindowsGitBash = "windows_git_bash"
 // own it loads only the downloaded model a Run's Agent already names, and it
 // never downloads a model or unloads another one to make room.
 type LocalModelLibrary interface {
+	piModelResolver
 	// Act answers once the tool accepted (nil) or refused the action;
 	// answered is false when the deadline passed before the tool decided.
 	Act(ctx context.Context, action localmodels.Action, deadline time.Time) (refusal *wire.LocalModelActionRefusal, answered bool)
@@ -196,43 +199,6 @@ type LocalModelLibrary interface {
 	// AcquireUse holds an active use lease for piModel until the returned
 	// release callback runs, preventing idle auto-unload while work runs.
 	AcquireUse(piModel string) func()
-	// PiModelContextWindow returns the catalog context window for piModel, or 0.
-	PiModelContextWindow(piModel string) int
-	// PiModelEffectiveContextWindow returns the loaded effective context window
-	// for piModel, or 0 when unavailable.
-	PiModelEffectiveContextWindow(piModel string) int
-}
-
-// localModelContextWindow returns the current nominal or effective context
-// window reported by the local model library for a Pi model, or 0 when unavailable.
-func (d *Daemon) localModelContextWindow(runtimeType, model string) int {
-	if d.localModels == nil || runtimeType != "pi" || model == "" {
-		return 0
-	}
-	return d.localModels.PiModelContextWindow(model)
-}
-
-// localModelEffectiveContextWindow returns the loaded effective posture
-// context window reported by the local model library for a Pi model, or 0 when
-// the model is not loaded with an effective posture context window.
-func (d *Daemon) localModelEffectiveContextWindow(runtimeType, model string) int {
-	if d.localModels == nil || runtimeType != "pi" || model == "" {
-		return 0
-	}
-	return d.localModels.PiModelEffectiveContextWindow(model)
-}
-
-// resolveLocalModelContextWindow prefers the loaded effective posture window,
-// preserves Pi's discovered window when posture is missing, and falls back to
-// the nominal catalog window only when discovered is zero.
-func (d *Daemon) resolveLocalModelContextWindow(runtimeType, model string, discovered int) int {
-	if effective := d.localModelEffectiveContextWindow(runtimeType, model); effective > 0 {
-		return effective
-	}
-	if discovered > 0 {
-		return discovered
-	}
-	return d.localModelContextWindow(runtimeType, model)
 }
 
 // resolveEffectivePiModel returns the concrete Pi model selector for a Run,
@@ -243,17 +209,6 @@ func resolveEffectivePiModel(model, defaultModel string) string {
 		return strings.TrimSpace(defaultModel)
 	}
 	return effective
-}
-
-// resolveLocalModelContextWindowForSpec resolves the live local context window
-// for spec, mapping an omitted or "pi-default" Pi model to spec.DefaultModel so
-// effective posture overrides apply consistently across prepare and start.
-func (d *Daemon) resolveLocalModelContextWindowForSpec(spec provider.OperationSpec) int {
-	model := spec.Model
-	if spec.Provider == "pi" {
-		model = resolveEffectivePiModel(spec.Model, spec.DefaultModel)
-	}
-	return d.resolveLocalModelContextWindow(spec.Provider, model, spec.ContextWindow)
 }
 
 // willLoadLocalModel reports whether a Pi Run targeting model will trigger a
@@ -315,176 +270,38 @@ func (d *Daemon) ensureLocalModel(ctx context.Context, runtimeType, model string
 	return "model_unavailable", err
 }
 
-type localModelPiProfileProvider interface {
-	ManagedPiDirFor(piModel string) string
+type piModelResolver interface {
+	ResolvePiModel(piModel string) localmodels.PiModelBinding
 }
 
-type localModelNativeSchemaProvider interface {
-	SupportsNativeJSONSchema(piModel string, streaming bool) bool
-}
-
-type byokNativeSchemaProvider interface {
-	SupportsByokNativeJSONSchema(piModel string, streaming bool) bool
-}
-
-type byokReasoningEffortProvider interface {
-	SupportsByokReasoningEffortControl(piModel string, nativeStructured bool) bool
-	SupportsByokReasoningBudget(piModel string) bool
-}
-
-type byokThinkingDisableProvider interface {
-	SupportsByokThinkingDisable(piModel string) bool
-}
-
-type localModelEngineProvider interface {
-	EngineForModel(piModel string) string
-}
-
-type byokEngineProvider interface {
-	ByokEngineForModel(piModel string) string
-}
-
-type localModelPiSpecProvider interface {
-	PiSpecForModel(piModel string) (localmodels.DirectPiModelSpec, bool)
-}
-
-func (d *Daemon) resolveLocalPiThinkingLevel(runtimeType, model, requested string) string {
-	if runtimeType != "pi" || model == "" {
-		return requested
-	}
-	normalized := localmodels.NormalizeLocalPiModel(model)
-	if localmodels.IsByokRuntimeModel(normalized) {
-		return requested
-	}
-	specProvider, ok := d.localModels.(localModelPiSpecProvider)
-	if !ok {
-		return requested
-	}
-	piSpec, found := specProvider.PiSpecForModel(normalized)
-	if !found || len(piSpec.Efforts) == 0 {
-		return requested
-	}
-	return localmodels.ResolveLocalSpecThinkingLevel(piSpec, requested)
-}
-
-func (d *Daemon) byokStreamingEffort(model string, nativeStructured bool) (string, int) {
-	source, ok := d.modelSource.(byokReasoningEffortProvider)
-	if !ok {
-		return "none", 0
-	}
-	if model == "" {
-		if d.modelSource.GatewayMode("pi") != "byok" {
-			return "none", 0
-		}
-	} else {
-		model = localmodels.NormalizeLocalPiModel(model)
-		if !localmodels.IsByokRuntimeModel(model) {
-			return "none", 0
-		}
-	}
-	if !source.SupportsByokReasoningEffortControl(model, nativeStructured) {
-		return "none", 0
-	}
-	// Keep reasoning separate from speech without blocking the first
-	// spoken token indefinitely. Only send a budget the server accepted.
-	if nativeStructured && source.SupportsByokReasoningBudget(model) {
-		return "low", localmodels.StreamingReasoningBudgetTokens
-	}
-	return "low", 0
-}
-
-func (d *Daemon) piSupportsNativeJSONSchemaThinkingDisable(model string) bool {
-	if model == "" {
-		if d.modelSource != nil && d.modelSource.GatewayMode("pi") == "byok" {
-			if byokProvider, ok := d.modelSource.(byokThinkingDisableProvider); ok {
-				return byokProvider.SupportsByokThinkingDisable("")
-			}
-		}
-		return false
-	}
-	normalized := localmodels.NormalizeLocalPiModel(model)
-	if localmodels.IsByokRuntimeModel(normalized) {
-		if byokProvider, ok := d.modelSource.(byokThinkingDisableProvider); ok {
-			return byokProvider.SupportsByokThinkingDisable(normalized)
-		}
-		return false
-	}
-	if specProvider, ok := d.localModels.(localModelPiSpecProvider); ok {
-		if piSpec, found := specProvider.PiSpecForModel(normalized); found {
-			return localmodels.SpecSupportsThinkingDisable(piSpec)
-		}
-	}
-	return false
-}
-
-// resolveModelInvokeThinkingLevel returns the effort and token budget for a
-// model_invoke call. For streaming voice calls (streamDeltas) targeting a Pi
-// openai-chat BYOK model with verified or privately listed low effort,
-// "none" is promoted to "low" so compact reasoning stays in reasoning_content
-// instead of leaking into content or violating silent tool-chaining rules.
-// For non-streaming structured calls where Pi injects native response_format
-// json_schema against a llama.cpp-compatible thinking endpoint (the exact
-// condition probeByokNativeJSONSchema probes with thinking off), thinking is
-// disabled so reasoning tokens do not collide with server-side grammar
-// enforcement, while leaving cloud BYOK endpoints untouched.
-func (d *Daemon) resolveModelInvokeThinkingLevel(runtimeType, model, mode, requested string, streamDeltas, piNativeJSONSchema bool) (string, int) {
-	resolved := d.resolveLocalPiThinkingLevel(runtimeType, model, requested)
+// Explicit BYOK selectors coexist with loaded models. Only an active BYOK
+// profile may provide capabilities for Pi's implicit selector.
+func (d *Daemon) resolvePiModel(runtimeType, model string) localmodels.PiModelBinding {
 	if runtimeType != "pi" {
-		return resolved, 0
+		return localmodels.PiModelBinding{}
 	}
-	if streamDeltas && resolved == "none" {
-		return d.byokStreamingEffort(model, mode == provider.ModelInvokeStructured && piNativeJSONSchema)
+	selector := localmodels.NormalizeLocalPiModel(model)
+	if selector == "" || localmodels.IsByokRuntimeModel(selector) {
+		if d.modelSource != nil && (selector != "" || d.modelSource.GatewayMode(runtimeType) == "byok") {
+			return d.modelSource.ResolvePiModel(selector)
+		}
+	} else if d.localModels != nil {
+		return d.localModels.ResolvePiModel(selector)
 	}
-	if !streamDeltas && mode == provider.ModelInvokeStructured && piNativeJSONSchema && resolved != "none" && resolved != "off" && d.piSupportsNativeJSONSchemaThinkingDisable(model) {
-		return "none", 0
-	}
-	return resolved, 0
+	return localmodels.PiModelBinding{}
 }
 
-// piSupportsNativeJSONSchema reports whether runtimeType and model target a
-// managed llama.cpp or PolyStrata model or a probed openai-chat BYOK model that
-// enforces response_format json_schema (and streams incremental deltas when
-// streaming is true).
-func (d *Daemon) piSupportsNativeJSONSchema(runtimeType, model string, streaming bool) bool {
-	if runtimeType != "pi" {
-		return false
-	}
-	if model == "" {
-		if d.modelSource != nil && d.modelSource.GatewayMode(runtimeType) == "byok" {
-			if byokProvider, ok := d.modelSource.(byokNativeSchemaProvider); ok {
-				return byokProvider.SupportsByokNativeJSONSchema("", streaming)
-			}
-		}
-		return false
-	}
-	normalized := localmodels.NormalizeLocalPiModel(model)
-	if localmodels.IsByokRuntimeModel(normalized) {
-		if byokProvider, ok := d.modelSource.(byokNativeSchemaProvider); ok {
-			return byokProvider.SupportsByokNativeJSONSchema(normalized, streaming)
-		}
-		return false
-	}
-	if schemaProvider, ok := d.localModels.(localModelNativeSchemaProvider); ok {
-		return schemaProvider.SupportsNativeJSONSchema(normalized, streaming)
-	}
-	return false
+func isPiDefault(model string) bool {
+	return model == "" || model == "default" || model == "pi-default"
 }
 
-func (d *Daemon) resolveLocalPiEngine(runtimeType, model string) string {
-	if runtimeType != "pi" {
-		return ""
+// managedPiSelector makes implicit Pi requests bind the same live load as
+// explicit requests. Other providers keep their own default selection.
+func managedPiSelector(runtimeType, requested, fallback string) string {
+	if runtimeType == "pi" && isPiDefault(requested) && localmodels.IsLocalRuntimeModel(fallback) {
+		return fallback
 	}
-	normalized := localmodels.NormalizeLocalPiModel(model)
-	if normalized == "" || localmodels.IsByokRuntimeModel(normalized) {
-		if source, ok := d.modelSource.(byokEngineProvider); ok && (normalized != "" || d.modelSource.GatewayMode(runtimeType) == "byok") {
-			return source.ByokEngineForModel(normalized)
-		}
-		return ""
-	}
-	if engineProvider, ok := d.localModels.(localModelEngineProvider); ok {
-		return engineProvider.EngineForModel(normalized)
-	}
-	return ""
+	return requested
 }
 
 // isByokRun reports whether a Run targets a Daemon-managed BYOK model, either
@@ -497,7 +314,7 @@ func (d *Daemon) isByokRun(spec provider.OperationSpec) bool {
 	if localmodels.IsByokRuntimeModel(spec.Model) {
 		return true
 	}
-	if spec.Model == "" || spec.Model == "default" || spec.Model == "pi-default" {
+	if isPiDefault(spec.Model) {
 		if localmodels.IsByokRuntimeModel(spec.DefaultModel) {
 			return true
 		}
@@ -506,45 +323,26 @@ func (d *Daemon) isByokRun(spec provider.OperationSpec) bool {
 	return false
 }
 
-// managedPiDirForModel returns the managed Pi profile directory and normalized
-// selector when runtimeType is "pi" and model names a configured BYOK model
-// (`localmodels-byok/*`, owned by ModelSource even without the localmodels kit)
-// or a known local library model (`localmodels-lib-*`, owned by Library).
-func (d *Daemon) managedPiDirForModel(runtimeType, model string) (piDir, normalizedModel string) {
-	if runtimeType != "pi" || model == "" {
-		return "", model
-	}
-	normalized := localmodels.NormalizeLocalPiModel(model)
-	if localmodels.IsByokRuntimeModel(normalized) {
-		if profileProvider, ok := d.modelSource.(localModelPiProfileProvider); ok {
-			if piDir = profileProvider.ManagedPiDirFor(normalized); piDir != "" {
-				return piDir, normalized
-			}
-		}
-	}
-	if profileProvider, ok := d.localModels.(localModelPiProfileProvider); ok {
-		if piDir = profileProvider.ManagedPiDirFor(normalized); piDir != "" {
-			return piDir, normalized
-		}
-	}
-	return "", model
-}
-
-// applyLocalModelPiProfile ensures a Pi Run targeting a local library model
-// inherits the managed pi-home profile even when the Run was admitted before
-// EnsureLoaded materialized that provider into pi-home/.pi/agent/models.json,
-// rewrites legacy Bifrost localmodels-library/ selectors to direct form, and
-// aligns omitted or unsupported thinking levels with the loaded model's spec.
+// Resolve again after a load or an admission wait. Within one phase keep
+// settings, model-specific hints and context limits from the same binding.
 func (d *Daemon) applyLocalModelPiProfile(spec *provider.OperationSpec) {
 	if spec == nil || spec.Provider != "pi" {
 		return
 	}
-	piDir, normalized := d.managedPiDirForModel(spec.Provider, spec.Model)
-	if normalized != "" && normalized != spec.Model {
-		spec.Model = normalized
+	applyPiBinding(spec, d.resolvePiModel(spec.Provider, managedPiSelector(spec.Provider, spec.Model, spec.DefaultModel)))
+}
+
+func applyPiBinding(spec *provider.OperationSpec, binding localmodels.PiModelBinding) {
+	if spec.Provider != "pi" {
+		return
 	}
-	spec.ThinkingLevel = d.resolveLocalPiThinkingLevel(spec.Provider, spec.Model, spec.ThinkingLevel)
-	spec.LocalEngine = d.resolveLocalPiEngine(spec.Provider, spec.Model)
+	spec.Model = binding.Selector(spec.Model)
+	spec.ContextWindow = binding.RunContextWindow(spec.ContextWindow)
+	piDir, caps := binding.Directory, binding.PiCapabilities
+	spec.ThinkingLevel = caps.ThinkingLevel(spec.ThinkingLevel)
+	spec.LocalEngine = caps.Engine
+	spec.PrefillProgress = caps.PrefillProgress
+	spec.PiUIBudget = caps.UIBudgetDescriptor()
 	if piDir == "" || spec.Environment["PI_CODING_AGENT_DIR"] == piDir {
 		return
 	}
@@ -656,6 +454,9 @@ func (d *Daemon) PublishLocalModels(snapshot wire.LocalModelsSnapshot) {
 	d.connectionMu.Unlock()
 	if stream == nil {
 		return
+	}
+	if !d.localModelsInactive.Load() && snapshot.Reason != nil && snapshot.Reason.Code == localmodels.CodeToolInactive {
+		snapshot.Reason = &wire.LocalModelsUnavailableReason{Code: localmodels.CodeToolNotInstalled}
 	}
 	if !d.localModelsDiagnostics.Load() {
 		snapshot = downgradeLocalModelsSnapshot(snapshot)
@@ -1025,7 +826,7 @@ func stripLocalModelsDownloadSource(snapshot wire.LocalModelsSnapshot) wire.Loca
 
 // downgradeLocalModelsForwardCompat keeps LocalModelsSnapshot compatible with
 // older Agent Services that accept only legacy LocalModelEngine values
-// (llama.cpp, polystrata, strata) and at most 256 catalog rows.
+// and at most 256 catalog rows.
 func downgradeLocalModelsForwardCompat(snapshot wire.LocalModelsSnapshot) wire.LocalModelsSnapshot {
 	if len(snapshot.Models) == 0 {
 		return snapshot
@@ -1056,10 +857,9 @@ func downgradeLocalModelsForwardCompat(snapshot wire.LocalModelsSnapshot) wire.L
 		selected = prioritized
 	}
 	models := make([]wire.LocalModel, len(selected))
+	legacy := kitpolicy.Current().Catalog.LegacyEngines
 	for i, model := range selected {
-		switch model.Engine {
-		case "", "llama.cpp", "polystrata", "strata":
-		default:
+		if !slices.Contains(legacy, model.Engine) {
 			model.Engine = ""
 		}
 		models[i] = model

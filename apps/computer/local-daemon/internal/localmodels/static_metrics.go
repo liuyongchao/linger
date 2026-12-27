@@ -3,12 +3,14 @@ package localmodels
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
@@ -645,4 +647,52 @@ func computeStaticStatsForRecord(
 		Source:     source,
 		RecentRows: []wire.LocalModelStaticMetricsLogRow{},
 	}
+}
+
+const maxRecordedConcurrencyProbesPerModel = 32
+
+var (
+	recordedConcurrencyProbesMu sync.Mutex
+	recordedConcurrencyProbes   = map[string][]string{}
+)
+
+// recordConcurrencyProbeObservation keeps a bounded in-memory set of recent
+// synthetic probe token tuples per model so static log parsing can exclude
+// them accurately without persisting extra state.
+func recordConcurrencyProbeObservation(modelID string, promptTokens, completionTokens uint64) {
+	id := strings.TrimSpace(modelID)
+	if id == "" || promptTokens == 0 || completionTokens == 0 {
+		return
+	}
+	key := fmt.Sprintf("%d:%d", promptTokens, completionTokens)
+	recordedConcurrencyProbesMu.Lock()
+	defer recordedConcurrencyProbesMu.Unlock()
+	list := recordedConcurrencyProbes[id]
+	for _, existing := range list {
+		if existing == key {
+			return
+		}
+	}
+	if len(list) >= maxRecordedConcurrencyProbesPerModel {
+		list = list[1:]
+	}
+	recordedConcurrencyProbes[id] = append(list, key)
+}
+
+func recordedConcurrencyProbeKeys(modelID string) map[string]struct{} {
+	id := strings.TrimSpace(modelID)
+	if id == "" {
+		return nil
+	}
+	recordedConcurrencyProbesMu.Lock()
+	defer recordedConcurrencyProbesMu.Unlock()
+	list := recordedConcurrencyProbes[id]
+	if len(list) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(list))
+	for _, key := range list {
+		out[key] = struct{}{}
+	}
+	return out
 }

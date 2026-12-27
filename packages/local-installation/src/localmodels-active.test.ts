@@ -32,7 +32,6 @@ import {
   KitManifestError,
   MAX_ACTIVE_KIT_FILE_BYTES,
   MAX_TOOL_MANIFEST_BYTES,
-  MINIMUM_RUNTIME_BASELINES,
   activeKitFilePath,
   allowedChannelsForBaseline,
   allowedChannelsForPolicy,
@@ -198,11 +197,6 @@ async function createInstalledKitDir(
       version,
       sourceCommit,
       manifestSha256,
-      runtimeBaselines: {
-        claude: "2.1.282",
-        codex: "0.166.0",
-        pi: "1.2.0",
-      },
     },
   };
 }
@@ -263,11 +257,6 @@ async function packKitArchive(
       version,
       sourceCommit,
       manifestSha256: sha256Hex(toolJsonRaw),
-      runtimeBaselines: {
-        claude: "2.1.282",
-        codex: "0.166.0",
-        pi: "1.2.0",
-      },
     },
   };
 }
@@ -370,7 +359,6 @@ describe("localmodels Schema v2 shared manifest vectors", () => {
           lingerVersion?: string;
           daemonVersion?: string;
           maxCatalogModelsCap?: number;
-          minimumRuntimeBaselines?: Record<string, string>;
         };
         expectOk: boolean;
         expectErrorCode?: string;
@@ -537,30 +525,6 @@ describe("localmodels Schema v2 shared manifest vectors", () => {
         LINGER_UPDATE_CHANNEL: "bogus",
       }),
     ).toBe("stable");
-  });
-
-  it("keeps MINIMUM_RUNTIME_BASELINES aligned with Go native.MinimumVersions", async () => {
-    const goVersionFile = await readFile(
-      path.join(
-        repoRoot,
-        "apps",
-        "computer",
-        "local-daemon",
-        "internal",
-        "provider",
-        "native",
-        "version.go",
-      ),
-      "utf8",
-    );
-    for (const [runtimeName, expected] of Object.entries(
-      MINIMUM_RUNTIME_BASELINES,
-    )) {
-      const match = new RegExp(`"${runtimeName}"\\s*:\\s*"([^"]+)"`).exec(
-        goVersionFile,
-      );
-      expect(match?.[1], `Go MinimumVersions[${runtimeName}]`).toBe(expected);
-    }
   });
 });
 

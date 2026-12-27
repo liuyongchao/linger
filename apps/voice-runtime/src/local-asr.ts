@@ -121,6 +121,8 @@ export interface LocalASRTranscribeInput {
 }
 
 export interface LocalASRTranscribeOutput {
+  /** A guarded preview can be displayed, but must never be promoted to a final. */
+  readonly loopDetected?: boolean;
   readonly text: string;
   readonly language?: string;
 }
@@ -1137,6 +1139,7 @@ class LocalASRStream implements ASRStream {
           if (!text) return undefined;
           const outcome: LocalASRTranscribeOutput = {
             text,
+            ...(result.loopDetected ? { loopDetected: true } : {}),
             ...(result.language ? { language: result.language } : {}),
           };
           track.result = outcome;
@@ -1335,7 +1338,7 @@ class LocalASRStream implements ASRStream {
             ? candidatePartial.result
             : await candidatePartial.promise;
           if (this.closed || this.discardGeneration !== generation) return;
-          if (reused && reused.text.trim().length > 0) {
+          if (reused && !reused.loopDetected && reused.text.trim().length > 0) {
             result = reused;
           }
         }
@@ -1538,6 +1541,20 @@ class LocalASRStream implements ASRStream {
   }
 }
 
+function asrPhaseHeaders(
+  input: LocalASRTranscribeInput,
+): Record<string, string> {
+  // Opt in for Qwen3 and for the sidecar-selected default. Older relays
+  // ignore this header and still accept the unchanged request body.
+  if (
+    input.modelId &&
+    input.modelId !== "default" &&
+    !input.modelId.toLowerCase().startsWith("qwen3-asr")
+  )
+    return {};
+  return { "X-Linger-ASR-Final": input.partial ? "0" : "1" };
+}
+
 function createRelayTranscribe(
   relay: LocalASRRelayTarget,
   fetchImpl: typeof fetch,
@@ -1550,6 +1567,7 @@ function createRelayTranscribe(
     const response = await fetchImpl(endpoint, {
       method: "POST",
       headers: {
+        ...asrPhaseHeaders(input),
         authorization: `Bearer ${relay.token}`,
         "content-type": "application/json",
       },
@@ -1579,6 +1597,7 @@ function createRelayTranscribe(
     const payload = (await response.json()) as {
       text?: unknown;
       language?: unknown;
+      loop_detected?: unknown;
     };
     if (typeof payload.text !== "string") {
       throw new VoiceFailure(
@@ -1588,6 +1607,7 @@ function createRelayTranscribe(
     }
     return {
       text: payload.text,
+      ...(payload.loop_detected === true ? { loopDetected: true } : {}),
       ...(typeof payload.language === "string"
         ? { language: payload.language }
         : {}),
@@ -1616,6 +1636,7 @@ function createDirectTranscribe(
     form.append("response_format", "json");
     const response = await fetchImpl(endpoint, {
       method: "POST",
+      headers: asrPhaseHeaders(input),
       body: form,
       signal: input.signal,
     });
@@ -1631,6 +1652,7 @@ function createDirectTranscribe(
     const payload = (await response.json()) as {
       text?: unknown;
       language?: unknown;
+      loop_detected?: unknown;
     };
     if (typeof payload.text !== "string") {
       throw new VoiceFailure(
@@ -1640,6 +1662,7 @@ function createDirectTranscribe(
     }
     return {
       text: payload.text,
+      ...(payload.loop_detected === true ? { loopDetected: true } : {}),
       ...(typeof payload.language === "string"
         ? { language: payload.language }
         : {}),

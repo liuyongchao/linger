@@ -228,10 +228,10 @@ func businessAction(action string) bool {
 	return knowledgeAction(action)
 }
 
-// Knowledge actions read the Agent owner's personal knowledge and tracking items.
+// Knowledge actions read the Agent owner's personal knowledge, meetings, and tracking items.
 func knowledgeAction(action string) bool {
 	switch action {
-	case "search_knowledge", "read_knowledge", "list_tracking_items", "add_tracking_item", "update_tracking_item", "complete_tracking_item":
+	case "search_knowledge", "read_knowledge", "list_meetings", "regenerate_meeting_summary", "list_tracking_items", "add_tracking_item", "update_tracking_item", "complete_tracking_item":
 		return true
 	}
 	return false

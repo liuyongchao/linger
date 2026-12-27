@@ -33,6 +33,11 @@ const state = vi.hoisted(() => {
         this.openHandler = handler;
       },
     );
+    readonly getUserAgent = vi.fn(
+      () =>
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) @linger/desktop/0.16.20 Chrome/152.0.7977.149 Electron/44.7.2 Safari/537.36",
+    );
+    readonly setUserAgent = vi.fn();
     getURL = () => this.url;
     isDestroyed = () => this.destroyed;
   }
@@ -67,6 +72,11 @@ const state = vi.hoisted(() => {
 });
 
 const previewSession = vi.hoisted(() => ({
+  getUserAgent: vi.fn(
+    () =>
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) @linger/desktop/0.16.20 Chrome/152.0.7977.149 Electron/44.7.2 Safari/537.36",
+  ),
+  setUserAgent: vi.fn(),
   setPermissionRequestHandler: vi.fn(),
   setPermissionCheckHandler: vi.fn(),
 }));
@@ -85,7 +95,9 @@ import { IPC } from "../shared/api.js";
 import {
   PREVIEW_PARTITION,
   PreviewViews,
+  classifyPreviewLoadError,
   previewUrl,
+  sanitizePreviewUserAgent,
   windowBounds,
 } from "./preview-views.js";
 import { session } from "electron";
@@ -155,6 +167,49 @@ describe("preview helpers", () => {
       ),
     ).toBeUndefined();
   });
+
+  it("strips Electron and Linger tokens from preview User-Agent strings", () => {
+    expect(
+      sanitizePreviewUserAgent(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) @linger/desktop/0.16.20 Chrome/152.0.7977.149 Electron/44.7.2 Safari/537.36",
+      ),
+    ).toBe(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.149 Safari/537.36",
+    );
+    expect(
+      sanitizePreviewUserAgent(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Linger Canary/0.2.8-canary.12 Chrome/152.0.0.0 Electron/44.7.2 Safari/537.36",
+      ),
+    ).toBe(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+    );
+    expect(
+      sanitizePreviewUserAgent(
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Linger/0.2.8 Chrome/152.0.0.0 Electron/44.7.2 Safari/537.36",
+      ),
+    ).toBe(
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+    );
+  });
+
+  it("classifies Chromium net errors into friendly categories", () => {
+    expect(classifyPreviewLoadError(-105, "ERR_NAME_NOT_RESOLVED")).toBe("dns");
+    expect(classifyPreviewLoadError(-106, "ERR_INTERNET_DISCONNECTED")).toBe(
+      "network",
+    );
+    expect(classifyPreviewLoadError(-102, "ERR_CONNECTION_REFUSED")).toBe(
+      "network",
+    );
+    expect(classifyPreviewLoadError(-202, "ERR_CERT_AUTHORITY_INVALID")).toBe(
+      "certificate",
+    );
+    expect(classifyPreviewLoadError(-118, "ERR_CONNECTION_TIMED_OUT")).toBe(
+      "timeout",
+    );
+    expect(classifyPreviewLoadError(-999, "ERR_SOMETHING_ELSE")).toBe(
+      "unknown",
+    );
+  });
 });
 
 describe("PreviewViews", () => {
@@ -163,6 +218,12 @@ describe("PreviewViews", () => {
     await call(IPC.previewOpen, "a", "https://github.com/");
     const view = state.views[0]!;
     expect(session.fromPartition).toHaveBeenCalledWith(PREVIEW_PARTITION);
+    expect(previewSession.setUserAgent).toHaveBeenCalledWith(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.149 Safari/537.36",
+    );
+    expect(view.webContents.setUserAgent).toHaveBeenCalledWith(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.149 Safari/537.36",
+    );
     expect(view.options).toMatchObject({
       webPreferences: { session: previewSession, sandbox: true },
     });
@@ -324,11 +385,113 @@ describe("PreviewViews", () => {
       url: "https://github.com/",
       canGoBack: true,
       canGoForward: false,
+      loading: true,
+      error: null,
+    });
+    contents.emit("did-stop-loading");
+    expect(page.send).toHaveBeenLastCalledWith(IPC.previewState, "a", {
+      url: "https://github.com/",
+      canGoBack: true,
+      canGoForward: false,
+      loading: false,
+      error: null,
     });
     await call(IPC.previewCommand, "a", "back");
     expect(contents.navigationHistory.goBack).toHaveBeenCalled();
     await call(IPC.previewCommand, "a", "reload");
     expect(contents.reload).toHaveBeenCalledTimes(1);
+
+    // Navigating to a slow URL reports the requested URL while loading instead
+    // of snapping the address bar back to the previous page's committed URL.
+    contents.loadURL.mockImplementationOnce(async () => undefined);
+    await call(IPC.previewOpen, "a", "https://slow.example/page");
+    expect(page.send).toHaveBeenLastCalledWith(
+      IPC.previewState,
+      "a",
+      expect.objectContaining({
+        url: "https://slow.example/page",
+        loading: true,
+        error: null,
+      }),
+    );
+  });
+
+  it("reports main-frame did-fail-load, hides the failed view, ignores ERR_ABORTED and chrome-error, and reloads the failed URL on retry", async () => {
+    const { call, page } = setup();
+    await call(IPC.previewOpen, "a", "https://bad.invalid/");
+    const view = state.views[0]!;
+    const contents = view.webContents;
+    await call(IPC.previewPlace, "a", { x: 0, y: 0, width: 400, height: 600 });
+    expect(view.visible).toBe(true);
+
+    // Subframe failures and ERR_ABORTED (-3) must not mark the page as failed.
+    contents.emit(
+      "did-fail-load",
+      {},
+      -105,
+      "ERR_NAME_NOT_RESOLVED",
+      "https://sub.invalid/",
+      false,
+    );
+    contents.emit(
+      "did-fail-load",
+      {},
+      -3,
+      "ERR_ABORTED",
+      "https://bad.invalid/",
+      true,
+    );
+    expect(view.visible).toBe(true);
+
+    // Real main-frame failure hides the blank view and reports structured error.
+    contents.url = "chrome-error://chromewebdata/";
+    contents.emit(
+      "did-fail-load",
+      {},
+      -105,
+      "ERR_NAME_NOT_RESOLVED",
+      "https://bad.invalid/",
+      true,
+    );
+    expect(view.visible).toBe(false);
+    expect(page.send).toHaveBeenLastCalledWith(IPC.previewState, "a", {
+      url: "https://bad.invalid/",
+      canGoBack: true,
+      canGoForward: false,
+      loading: false,
+      error: {
+        code: -105,
+        description: "ERR_NAME_NOT_RESOLVED",
+        kind: "dns",
+        url: "https://bad.invalid/",
+      },
+    });
+
+    // Late place calls and chrome-error navigations keep the failed view hidden.
+    await call(IPC.previewPlace, "a", { x: 0, y: 0, width: 400, height: 600 });
+    expect(view.visible).toBe(false);
+    contents.emit("did-navigate");
+    expect(page.send).toHaveBeenLastCalledWith(
+      IPC.previewState,
+      "a",
+      expect.objectContaining({
+        url: "https://bad.invalid/",
+        error: expect.objectContaining({ code: -105, kind: "dns" }),
+      }),
+    );
+
+    // Reloading from a failed page loads the original failed URL and clears error.
+    await call(IPC.previewCommand, "a", "reload");
+    expect(contents.loadURL).toHaveBeenLastCalledWith("https://bad.invalid/");
+    expect(page.send).toHaveBeenLastCalledWith(IPC.previewState, "a", {
+      url: "https://bad.invalid/",
+      canGoBack: true,
+      canGoForward: false,
+      loading: true,
+      error: null,
+    });
+    await call(IPC.previewPlace, "a", { x: 0, y: 0, width: 400, height: 600 });
+    expect(view.visible).toBe(true);
   });
 
   it("reloads a crashed view once, not in a loop", async () => {

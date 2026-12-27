@@ -5,9 +5,7 @@ import {
 import {
   renderReportMarkdown,
   reportBullets,
-  reportSourceRefsSchema,
-  reportTextListSchema,
-  reportTextSchema,
+  reportFields,
   selectReportSources,
 } from "./report-render.js";
 import type { ReportSourceReference } from "./report-source-references.js";
@@ -28,6 +26,7 @@ export interface DailyReportOutput {
 }
 
 export function dailyReportSchema(sourceRefs?: readonly string[]) {
+  const fields = reportFields(sourceRefs);
   const object = (properties: Record<string, unknown>) => ({
     type: "object",
     additionalProperties: false,
@@ -35,21 +34,21 @@ export function dailyReportSchema(sourceRefs?: readonly string[]) {
     properties,
   });
   return object({
-    title: reportTextSchema,
-    description: reportTextSchema,
-    source_refs: reportSourceRefsSchema(sourceRefs),
+    title: fields.text,
+    description: fields.description,
+    source_refs: fields.refs,
     daily_work: {
       type: "array",
-      items: object({ topic: reportTextSchema, text: reportTextSchema }),
+      items: object({ topic: fields.text, text: fields.text }),
     },
-    resolved_items: reportTextListSchema,
-    unresolved_items: reportTextListSchema,
+    resolved_items: fields.list,
+    unresolved_items: fields.list,
     tomorrow_focus: {
       type: "array",
-      items: object({ text: reportTextSchema, suggested: { type: "boolean" } }),
+      items: object({ text: fields.text, suggested: { type: "boolean" } }),
     },
-    changes_compared_to_yesterday: reportTextListSchema,
-    pattern: reportTextListSchema,
+    changes_compared_to_yesterday: fields.list,
+    pattern: fields.list,
   });
 }
 

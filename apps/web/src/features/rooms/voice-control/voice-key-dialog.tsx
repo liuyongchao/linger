@@ -1135,11 +1135,22 @@ function LocalQuickSetupPanel({
 
   return (
     <div className="space-y-4">
-      <p className="text-muted-foreground">
-        {showTtsSection
-          ? t(vs.quickSetupLocalLiveSubtitle)
-          : t(vs.quickSetupLocalSubtitle)}
-      </p>
+      {speechQuery.data?.remote || (showTtsSection && ttsQuery.data?.remote) ? (
+        <>
+          {speechQuery.data?.remote ? (
+            <p className="text-muted-foreground">{t(vs.remoteTranscription)}</p>
+          ) : null}
+          {showTtsSection && ttsQuery.data?.remote ? (
+            <p className="text-muted-foreground">{t(vs.remoteSynthesis)}</p>
+          ) : null}
+        </>
+      ) : speechQuery.data ? (
+        <p className="text-muted-foreground">
+          {showTtsSection
+            ? t(vs.quickSetupLocalLiveSubtitle)
+            : t(vs.quickSetupLocalSubtitle)}
+        </p>
+      ) : null}
 
       {error ? <FormFeedback tone="danger">{error}</FormFeedback> : null}
 

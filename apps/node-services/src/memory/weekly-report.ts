@@ -2,9 +2,7 @@ import { WEEKLY_REPORT_SECTIONS } from "@linger/knowledge-format/sections";
 import {
   renderReportMarkdown,
   reportBullets,
-  reportSourceRefsSchema,
-  reportTextListSchema,
-  reportTextSchema,
+  reportFields,
   selectReportSources,
 } from "./report-render.js";
 import type { ReportSourceReference } from "./report-source-references.js";
@@ -24,15 +22,16 @@ export interface WeeklyReportOutput {
 }
 
 export function weeklyReportSchema(sourceRefs?: readonly string[]) {
+  const fields = reportFields(sourceRefs);
   const properties = {
-    description: reportTextSchema,
-    source_refs: reportSourceRefsSchema(sourceRefs),
-    closed_works: reportTextListSchema,
-    ongoing_works: reportTextListSchema,
-    open_works: reportTextListSchema,
-    big_change: reportTextListSchema,
-    work_intensity: reportTextSchema,
-    pattern: reportTextListSchema,
+    description: fields.description,
+    source_refs: fields.refs,
+    closed_works: fields.list,
+    ongoing_works: fields.list,
+    open_works: fields.list,
+    big_change: fields.list,
+    work_intensity: fields.text,
+    pattern: fields.list,
   };
   return {
     type: "object",

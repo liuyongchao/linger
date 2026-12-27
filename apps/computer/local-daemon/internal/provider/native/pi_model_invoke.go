@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
-	"strings"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
@@ -16,21 +15,18 @@ import (
 //go:embed pi_structured_output.mjs
 var piStructuredOutputExtensionSource []byte
 
-// WritePiStructuredOutputExtension writes the request options and the embedded minimal
+// WritePiStructuredOutputExtension writes the schema and the embedded minimal
 // before_provider_request extension into scratchDir and returns the extension
 // path to pass to `pi --extension`.
-func WritePiStructuredOutputExtension(scratchDir string, schema json.RawMessage, reasoningBudget int) (string, error) {
+func WritePiStructuredOutputExtension(scratchDir string, schema json.RawMessage) (string, error) {
 	if err := privatefs.EnsureDir(scratchDir); err != nil {
 		return "", err
 	}
-	options, err := json.Marshal(struct {
-		Schema                json.RawMessage `json:"schema"`
-		ReasoningBudgetTokens int             `json:"reasoning_budget_tokens,omitempty"`
-	}{schema, reasoningBudget})
+	data, err := json.Marshal(schema)
 	if err != nil {
 		return "", err
 	}
-	if err := privatefs.WriteFile(filepath.Join(scratchDir, "structured.json"), options, true); err != nil {
+	if err := privatefs.WriteFile(filepath.Join(scratchDir, "structured.json"), data, true); err != nil {
 		return "", err
 	}
 	extPath := filepath.Join(scratchDir, "pi_structured_output.mjs")
@@ -51,7 +47,7 @@ func InvokePiModel(ctx context.Context, profile Profile, dir, scratchDir, instru
 
 // InvokePiModelWithExtension runs a single tool-free RPC turn on Pi and
 // optionally loads extensionFile (used to inject native response_format
-// json_schema for managed local llama.cpp models).
+// json_schema on capable endpoints).
 func InvokePiModelWithExtension(ctx context.Context, profile Profile, dir, scratchDir, instructionsFile, extensionFile, model, prompt, effort string) (outcome Outcome, reportedModel string, err error) {
 	return InvokePiModelStreaming(ctx, profile, dir, scratchDir, instructionsFile, extensionFile, model, prompt, effort, nil)
 }
@@ -108,8 +104,6 @@ func InvokePiModelStreaming(ctx context.Context, profile Profile, dir, scratchDi
 		residencyKey = dir
 	}
 	proc.sessionDir, proc.cancel, proc.releaseTemp = residencyKey, stop, releaseTemp
-	proc.providerEndpoints = piLoadProviderEndpoints(piAgentDirFromEnv(childEnvironment(env)))
-	proc.strataPinActive = strings.TrimSpace(env[piStrataPinEnvKey]) != ""
 	proc.res.bind(residencyKey, profile)
 	proc.run()
 	defer func() {
@@ -146,7 +140,6 @@ func InvokePiModelStreaming(ctx context.Context, profile Profile, dir, scratchDi
 	defer cancel()
 	turn := newPiTurn(runCtx, cancel, proc, false, releaseFence{}, profile.Logger)
 	turn.operationID = profile.TaskID
-	turn.strataPinActive = proc.strataPinActive
 	turn.localEngine = normalizePiLocalEngine(profile.LocalEngine)
 	turn.oneShot = true
 	turn.contextWindow = piModelPositiveInt(catalog.Model.ContextWindow)

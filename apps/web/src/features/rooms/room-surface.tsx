@@ -51,7 +51,7 @@ import {
 } from "./chat/voice-mode/voice-materials-context";
 import { useOptionalVoiceModeSession } from "./chat/voice-mode/voice-mode-session";
 import { RoomRealtimeSync } from "./chat/room-realtime-sync";
-import { AgentStatusDot } from "./members/agent-status";
+import { AgentStatusDot } from "./members/agent-status-dot";
 import { RoomAvatar } from "./members/room-avatar";
 import { ActorAvatar } from "./members/actor-avatar";
 import {

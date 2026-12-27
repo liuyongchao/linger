@@ -109,9 +109,6 @@ export const trayMenu = (
   { kind: "action", action: "quit", label: t(m.quit) },
 ];
 
-// Long native errors would stretch the menu; the log has the full text.
-const REASON_LENGTH = 80;
-
 function computerUseItems(
   apps: TrayMenuState["computerUseApps"],
   t: Translate,
@@ -191,16 +188,16 @@ const updateItems = (
         },
       ];
     case "failed": {
-      const reason =
-        update.error.length > REASON_LENGTH
-          ? `${update.error.slice(0, REASON_LENGTH - 1)}…`
-          : update.error;
+      const isCheckFailure = update.phase === "check";
       return [
-        { kind: "label", label: t(m.updateFailed, { reason }) },
+        {
+          kind: "label",
+          label: t(isCheckFailure ? m.updateCheckFailed : m.updateFailed),
+        },
         {
           kind: "action",
           action: "check-update",
-          label: t(m.tryUpdatingAgain),
+          label: t(isCheckFailure ? m.tryCheckingAgain : m.tryUpdatingAgain),
         },
       ];
     }

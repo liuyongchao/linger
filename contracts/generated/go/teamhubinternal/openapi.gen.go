@@ -1694,6 +1694,7 @@ func (e LocalModelsKitUpdateState) Valid() bool {
 // Defines values for LocalModelsUnavailableCode.
 const (
 	TOOLFAILED       LocalModelsUnavailableCode = "TOOL_FAILED"
+	TOOLINACTIVE     LocalModelsUnavailableCode = "TOOL_INACTIVE"
 	TOOLNOTINSTALLED LocalModelsUnavailableCode = "TOOL_NOT_INSTALLED"
 )
 
@@ -1701,6 +1702,8 @@ const (
 func (e LocalModelsUnavailableCode) Valid() bool {
 	switch e {
 	case TOOLFAILED:
+		return true
+	case TOOLINACTIVE:
 		return true
 	case TOOLNOTINSTALLED:
 		return true
@@ -4179,6 +4182,9 @@ type ConnectAgentRuntimeLocalComputerResult struct {
 	// PermissionReview Whether TeamHub currently has a Runtime permission judge enabled.
 	PermissionReview *bool                         `json:"permission_review,omitempty"`
 	Placements       []AgentRuntimeRunnerPlacement `json:"placements"`
+
+	// VoicePrefix What every Standard (Cascaded) Live call of this deployment starts with, so a Computer can prefill it before the first call.
+	VoicePrefix *VoiceLivePrefix `json:"voice_prefix,omitempty"`
 }
 
 // CreateRuntimeHumanInteractionRequest defines model for CreateRuntimeHumanInteractionRequest.
@@ -5053,12 +5059,12 @@ type LocalModelsSnapshot struct {
 	ToolVersion *string                       `json:"tool_version,omitempty"`
 }
 
-// LocalModelsUnavailableCode Why a Computer reports no model library. TOOL_NOT_INSTALLED: its Computer config names no localmodels tool. TOOL_FAILED: the tool did not answer library status.
+// LocalModelsUnavailableCode TOOL_NOT_INSTALLED means there is no Kit. TOOL_INACTIVE means an installed Kit is idle until requested. TOOL_FAILED means setup or library status failed.
 type LocalModelsUnavailableCode string
 
 // LocalModelsUnavailableReason defines model for LocalModelsUnavailableReason.
 type LocalModelsUnavailableReason struct {
-	// Code Why a Computer reports no model library. TOOL_NOT_INSTALLED: its Computer config names no localmodels tool. TOOL_FAILED: the tool did not answer library status.
+	// Code TOOL_NOT_INSTALLED means there is no Kit. TOOL_INACTIVE means an installed Kit is idle until requested. TOOL_FAILED means setup or library status failed.
 	Code LocalModelsUnavailableCode `json:"code"`
 
 	// Detail Diagnostic text for display; never matched on.
@@ -5181,10 +5187,13 @@ type LocalSpeechSnapshot struct {
 	Models    []LocalSpeechModel `json:"models"`
 
 	// ObservedAt UTC timestamp in RFC 3339 format with an explicit offset.
-	ObservedAt  Timestamp                     `json:"observed_at"`
-	Reason      *LocalSpeechUnavailableReason `json:"reason,omitempty"`
-	Runtime     *LocalSpeechRuntime           `json:"runtime,omitempty"`
-	ToolVersion *string                       `json:"tool_version,omitempty"`
+	ObservedAt Timestamp                     `json:"observed_at"`
+	Reason     *LocalSpeechUnavailableReason `json:"reason,omitempty"`
+
+	// Remote True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments.
+	Remote      *bool               `json:"remote,omitempty"`
+	Runtime     *LocalSpeechRuntime `json:"runtime,omitempty"`
+	ToolVersion *string             `json:"tool_version,omitempty"`
 }
 
 // LocalSpeechUnavailableCode defines model for LocalSpeechUnavailableCode.
@@ -5284,10 +5293,13 @@ type LocalTtsSnapshot struct {
 	Models    []LocalTtsModel `json:"models"`
 
 	// ObservedAt UTC timestamp in RFC 3339 format with an explicit offset.
-	ObservedAt  Timestamp                  `json:"observed_at"`
-	Reason      *LocalTtsUnavailableReason `json:"reason,omitempty"`
-	Runtime     *LocalTtsRuntime           `json:"runtime,omitempty"`
-	ToolVersion *string                    `json:"tool_version,omitempty"`
+	ObservedAt Timestamp                  `json:"observed_at"`
+	Reason     *LocalTtsUnavailableReason `json:"reason,omitempty"`
+
+	// Remote True when a remote Kit handles inference and only its host can manage models. Omitted for on-device deployments.
+	Remote      *bool            `json:"remote,omitempty"`
+	Runtime     *LocalTtsRuntime `json:"runtime,omitempty"`
+	ToolVersion *string          `json:"tool_version,omitempty"`
 }
 
 // LocalTtsUnavailableCode defines model for LocalTtsUnavailableCode.
@@ -6280,6 +6292,14 @@ type VoiceLiveContextMessage struct {
 
 // VoiceLiveContextMessageRole defines model for VoiceLiveContextMessage.Role.
 type VoiceLiveContextMessageRole string
+
+// VoiceLivePrefix What every Standard (Cascaded) Live call of this deployment starts with, so a Computer can prefill it before the first call.
+type VoiceLivePrefix struct {
+	// Anchor Where the call-specific part of the instructions begins.
+	Anchor       string          `json:"anchor"`
+	Instructions string          `json:"instructions"`
+	Tools        []VoiceLiveTool `json:"tools"`
+}
 
 // VoiceLiveReply defines model for VoiceLiveReply.
 type VoiceLiveReply struct {

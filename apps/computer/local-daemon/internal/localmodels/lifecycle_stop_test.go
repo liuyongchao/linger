@@ -874,85 +874,20 @@ func TestStopAllCancelsAndFencesPreLaunchStartLoad(t *testing.T) {
 		}
 	})
 
-	t.Run("startup_restore_preempted_during_reset_unload", func(t *testing.T) {
-		fake := newFakeTool(t)
-		failedRow := model(testModel, "failed")
-		failedRow["error"] = map[string]any{"code": "HEALTH_CHECK_FAILED", "detail": "engine unresponsive"}
-		fake.write("status.json", status(failedRow))
-		fake.write("unload.json", fakeScript{
-			Lines: []fakeLine{
-				{WaitFile: "unload-gate", Line: json.RawMessage(`{"schema":"localmodels.library-event/v1","event":"result","ok":true}`)},
-			},
-		})
-		fake.write("load.json", fakeScript{
-			Lines: []fakeLine{
-				{Line: json.RawMessage(`{"schema":"localmodels.library-event/v1","event":"result","ok":true,"model":"` + testModel + `"}`)},
-			},
-			StatusAfter: statusJSON(model(testModel, "loaded")),
-		})
-		fake.write("stack-down-all.json", map[string]any{
-			"schema": stackDownSchema,
-			"scope":  "all",
-			"ok":     true,
-			"parts":  []any{},
-			"notes":  []any{},
-			"subsystems": map[string]any{
-				"stack":       map[string]any{"stopped": []any{}, "skipped": []any{}, "errors": []any{}},
-				"library":     map[string]any{"stopped": []any{testModel}, "skipped": []any{}, "errors": []any{}},
-				"sidecars":    map[string]any{"stopped": []any{}, "skipped": []any{}, "errors": []any{}},
-				"foundations": map[string]any{"stopped": []any{}, "skipped": []any{}, "errors": []any{}},
-			},
-		})
-		if err := WriteResumeLocalModels(fake.state, []string{testModel}); err != nil {
+	t.Run("stop_preempts_pending_kit_restore", func(t *testing.T) {
+		tool, env := lifecycleKit(t)
+		lib := New(Options{Tool: tool, Environment: env, IdleUnloadTTL: -1})
+		defer lib.Close()
+		restore, cleanup, err := lib.registerRestoreContext(t.Context(), false)
+		if err != nil {
 			t.Fatal(err)
 		}
-		gatePath := filepath.Join(fake.state, "unload-gate")
-		if err := os.WriteFile(gatePath, []byte("1"), 0o600); err != nil {
+		defer cleanup()
+		if _, err := lib.StopAll(t.Context(), StopOptions{Timeout: 10 * time.Second}); err != nil {
 			t.Fatal(err)
 		}
-
-		lib := newLibrary(t, fake, &recorder{}, time.Second)
-		lib.Refresh(context.Background())
-
-		restoreDone := make(chan error, 1)
-		go func() {
-			_, err := lib.RestoreOnStartup(context.Background(), RestoreOptions{})
-			restoreDone <- err
-		}()
-
-		waitFor(t, "RestoreOnStartup startLoad entered reset-unload", func() bool {
-			for _, call := range fake.calls() {
-				if strings.HasPrefix(call, "unload "+testModel+" ") {
-					return true
-				}
-			}
-			return false
-		})
-
-		res, err := lib.StopAll(context.Background(), StopOptions{Timeout: 5 * time.Second})
-		if err != nil || !res.OK {
-			t.Fatalf("StopAll during RestoreOnStartup = (%+v, %v), want OK", res, err)
-		}
-
-		select {
-		case restoreErr := <-restoreDone:
-			if !errors.Is(restoreErr, context.Canceled) {
-				t.Fatalf("cancelled RestoreOnStartup err = %v, want context.Canceled", restoreErr)
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("timed out waiting for cancelled RestoreOnStartup to exit")
-		}
-
-		_ = os.Remove(gatePath)
-		time.Sleep(150 * time.Millisecond)
-
-		for _, call := range fake.calls() {
-			if strings.HasPrefix(call, "load "+testModel+" ") {
-				t.Fatalf("orphaned RestoreOnStartup startLoad spawned load after StopAll: %v", fake.calls())
-			}
-		}
-		if resumed, ok := ReadResumeLocalModels(fake.state); !ok || !slices.Equal(resumed, []string{testModel}) {
-			t.Fatalf("expected resume-models.json to preserve %q after preempted restore, got (%v, %v)", testModel, resumed, ok)
+		if !errors.Is(restore.Err(), context.Canceled) {
+			t.Fatal("pending restore was not canceled")
 		}
 	})
 }
@@ -1074,7 +1009,7 @@ func TestStopAllKillsInFlightSidecarLoad(t *testing.T) {
 		speech.Close()
 	})
 	speech.mu.Lock()
-	speech.activeLoad = &runningSpeechLoad{model: "whisper-small", cmd: cmd, done: done}
+	speech.activeLoad = &runningAudioLoad{model: "whisper-small", cmd: cmd, done: done}
 	speech.mu.Unlock()
 
 	lib := New(Options{})

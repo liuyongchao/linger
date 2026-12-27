@@ -144,6 +144,28 @@ describe("runtimeModelLabel", () => {
     });
   });
 
+  it("names the independent Kit model and preserves its exact selector", () => {
+    const id =
+      "localmodels-lib-remote.bb0f486e89fdb36f9e33bfa4/spark-x2.6-4b-q4km:Q4_K_M";
+    expect(
+      formatRuntimeModel({ id, label: "Default · " + id }, translate),
+    ).toMatchObject({
+      isDefault: true,
+      name: "Spark X2.6 4B",
+      subtitle: "Independent Kit · Q4_K_M",
+      rawId: id,
+    });
+    const plain = "localmodels-lib-remote.abc/model-7b";
+    expect(
+      formatRuntimeModel({ id: plain, label: plain }, translate),
+    ).toMatchObject({
+      name: "Model 7B",
+      subtitle: "Independent Kit",
+      isDefault: false,
+      rawId: plain,
+    });
+  });
+
   it("extracts quantization from both underscore and real daemon hyphen-delimited localmodels-lib Pi IDs", async () => {
     expect(
       formatRuntimeModel(

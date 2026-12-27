@@ -3,9 +3,8 @@ name: Codex canary
 # Runs the Computer Daemon's native Codex compatibility tests against npm's
 # newest stable Codex (or the version given to a manual run). The Daemon sets
 # only a minimum Codex version, so a user's own newer Codex reaches it before
-# any lock does; a protocol change shows up here first. The localmodels kit's
-# scheduled Codex lock update MR waits for this canary on its version. A failed
-# scheduled run opens one issue, and later failures comment on it.
+# the next daemon pin.
+# A failed scheduled run opens one issue, and later failures comment on it.
 on:
   schedule:
     - cron: "0 1 * * *"

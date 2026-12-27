@@ -358,4 +358,98 @@ describe("URL preview in a native desktop view", () => {
     expect(view.hide).toHaveBeenCalledTimes(1);
     tooltip.remove();
   });
+
+  it("shows a non-blocking loading progress bar while loading and hides it when finished", () => {
+    const { view, report } = setup();
+    render(<UrlPreviewPanel url="https://github.com/" />);
+    const id = view.open.mock.calls[0]![0];
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    act(() =>
+      report(id, {
+        url: "https://github.com/",
+        canGoBack: false,
+        canGoForward: false,
+        loading: true,
+        error: null,
+      }),
+    );
+    const bar = screen.getByRole("progressbar", { name: "Loading page" });
+    expect(bar).toHaveClass("pointer-events-none");
+
+    act(() =>
+      report(id, {
+        url: "https://github.com/",
+        canGoBack: false,
+        canGoForward: false,
+        loading: false,
+        error: null,
+      }),
+    );
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows a friendly error fallback on load failure and retries cleanly", async () => {
+    const { view, report } = setup();
+    render(<UrlPreviewPanel url="https://bad.invalid/" />);
+    const id = view.open.mock.calls[0]![0];
+
+    act(() =>
+      report(id, {
+        url: "https://bad.invalid/",
+        canGoBack: false,
+        canGoForward: false,
+        loading: false,
+        error: {
+          code: -105,
+          description: "ERR_NAME_NOT_RESOLVED",
+          kind: "dns",
+          url: "https://bad.invalid/",
+        },
+      }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load this page",
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't find the server for bad.invalid",
+    );
+    expect(screen.getByText("ERR_NAME_NOT_RESOLVED")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(view.command).toHaveBeenCalledWith(id, "reload");
+
+    await waitFor(() =>
+      expect(screen.queryByText("Couldn't load this page")).toBeNull(),
+    );
+  });
+
+  it("notifies onNavigateUrl when navigating across domains via address bar or page state", () => {
+    const { view, report } = setup();
+    const onNavigateUrl = vi.fn();
+    render(
+      <UrlPreviewPanel
+        onNavigateUrl={onNavigateUrl}
+        url="https://example.com/"
+      />,
+    );
+    const id = view.open.mock.calls[0]![0];
+
+    const address = screen.getByRole("textbox", { name: "URL address" });
+    fireEvent.change(address, { target: { value: "https://github.com/docs" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(onNavigateUrl).toHaveBeenLastCalledWith("https://github.com/docs");
+
+    act(() =>
+      report(id, {
+        url: "https://www.bilibili.com/",
+        canGoBack: true,
+        canGoForward: false,
+        loading: false,
+        error: null,
+      }),
+    );
+    expect(onNavigateUrl).toHaveBeenLastCalledWith("https://www.bilibili.com/");
+  });
 });

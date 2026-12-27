@@ -2,6 +2,68 @@
   "schema": 1,
   "releases": [
     {
+      "version": "0.2.9",
+      "publishedAt": "2026-12-26",
+      "zh": {
+        "headline": "会议摘要按需重生成、本地模型性能面板、隔离 HTML 预览与本地模型 0.2.9 升级",
+        "highlights": [
+          {
+            "icon": "sparkles",
+            "title": "会议摘要状态准确展示与按需重新生成",
+            "summary": "历史或未能生成摘要的会议录音不再停留在「仍在撰写中」并持续轮询，而是明确提示暂无可用摘要；支持在会议详情页点击「重新生成摘要」或让智能体按需重新生成，并加固本地模型结构化输出约束，对声明支持关闭思考的私有接口在非流式结构化调用时关闭思考。"
+          },
+          {
+            "icon": "cpu",
+            "title": "本地模型性能表现面板与随包本地模型 0.2.9 升级",
+            "summary": "在「设置 → 模型」展开详情中新增零后台轮询的「性能表现」区域，并在本地模型生成的聊天消息上提供「单次请求数值」浮窗；随包本地模型升级至 0.2.9，优化上下文压缩与槽位缓存恢复稳定性，并在底层工具链中新增模型变体切换与保留进度的下载取消能力。"
+          },
+          {
+            "icon": "layout",
+            "title": "隔离源 HTML 产物预览、侧栏网页预览优化与更稳健的更新体验",
+            "summary": "桌面端改为通过独立隔离的 HTTP 源在浏览器中打开 HTML 文档产物以隔绝主应用会话；侧栏原生网页预览新增本地化加载失败提示与重试入口、顶部进度条、桌面版浏览器标识与标签页标题同步；已下载就绪的整壳更新在重启后继续保留，并在显式退出时自动应用等待中的更新。"
+          }
+        ],
+        "fixes": [
+          "已暂存的整壳更新在重启后保持就绪不再重复下载，显式退出（含 macOS Cmd+Q）时提供确认并应用等待中的更新，隐藏后台检查更新的网络报错并本地化手动失败提示，且在远程模式或本地包早于当前壳版本时忽略过期状态",
+          "消除 Windows 退出与升级期间常见安装目录文件占用冲突，保留共享节点退出时的应用目录并补充进程占用诊断",
+          "区分本地 Qwen3 语音识别触发循环保护的实时预览与最终转写结果，在停顿处重新解码恢复最终文本，并统一 MOSS 语音预览与合成响度",
+          "提升 macOS 电脑操控速度并预热智能体浏览器，改进 Windows 按标题与窗口标识定位目标窗口，并适配 cua-driver 0.84.1 的会话启动、经典桌面工具目录与清理逻辑",
+          "支持在文件预览中直接播放采用 Ogg 封装或通用媒体类型的 .opus 录音，并保留 Notion 数据库导入中的成员、文件、电话、编号、时间与公式字段",
+          "修复每日与每周总结可能被截断为单字符、Wiki 项目方向引用来源不完整，以及原始数据重试后失败记忆源未恢复的问题",
+          "支持 Antigravity 统一 OAuth 凭证文件、对齐命令行消息发送帮助与回执展示，并在主机断连或无响应时更快释放中继连接"
+        ]
+      },
+      "en": {
+        "headline": "On-demand meeting summary regeneration, local model performance metrics, isolated HTML previews, and localmodels 0.2.9",
+        "highlights": [
+          {
+            "icon": "sparkles",
+            "title": "Accurate meeting summary status and on-demand regeneration",
+            "summary": "Historical or failed meeting recordings now report when a summary is unavailable and stop endless polling instead of staying stuck as still being written. You can click Regenerate summary in the meeting view or ask your Agent to regenerate it on demand, backed by grammar-safe structured schemas and disabled thinking on non-streaming structured calls to private gateways that advertise none effort."
+          },
+          {
+            "icon": "cpu",
+            "title": "Local model performance metrics and bundled localmodels 0.2.9",
+            "summary": "Adds an on-demand Performance section inside expanded Settings → Models details and a Request metrics popover on local-model chat messages with zero background polling. Upgrades bundled localmodels to 0.2.9 with safer context compaction and SSD slot-cache recovery, plus slot-variant switching and pause-preserving download cancellation in the localmodels toolkit."
+          },
+          {
+            "icon": "layout",
+            "title": "Isolated HTML artifact previews, polished web previews, and reliable staged updates",
+            "summary": "Opens HTML document artifacts in the browser over a dedicated isolated HTTP origin separate from the authenticated app origin. Native sidebar web previews gain a localized load-error card with Retry and Open in new tab, a top loading bar, a standard desktop Chrome User-Agent, and synced tab titles, while staged full-shell updates persist across restarts and apply waiting updates on explicit quit."
+          }
+        ],
+        "fixes": [
+          "Persisted staged full-shell updates across restarts, applied waiting updates on explicit quit (including macOS Cmd+Q) with localized confirmation, silenced background update check network errors with localized manual failure messages, and ignored stale local bundle state in remote mode or when older than the installed shell",
+          "Eliminated common Windows install-directory file locks during shutdown and upgrades, preserved the Windows app directory on shared-Node quit, and added Restart Manager lock diagnostics",
+          "Distinguished loop-guarded Qwen3-ASR live previews from final transcripts so final text re-decodes cleanly at speech pauses, and matched MOSS voice previews and TTS output loudness to Ava",
+          "Accelerated macOS Computer Use and pre-warmed Agent Chrome, guided Windows window targeting by title and window ID, and aligned Windows session startup, legacy tool catalog, and cleanup with cua-driver 0.84.1",
+          "Added inline audio playback in file preview for .opus recordings stored as Ogg or generic audio types, and preserved people, files, phone numbers, unique IDs, timestamps, and formula values when importing Notion database rows",
+          "Prevented one-character truncated Daily and Weekly reports, preserved full project-direction source references in Wiki pages, and recovered failed Memory sources after an unchanged retry",
+          "Supported Antigravity unified OAuth token files for file-based credentials, aligned CLI message target help and delivery receipts, and aborted stalled Relay reads on host close while evicting unresponsive hosts"
+        ]
+      }
+    },
+    {
       "version": "0.2.8",
       "publishedAt": "2026-12-23",
       "zh": {

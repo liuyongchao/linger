@@ -105,6 +105,7 @@ type App struct {
 	pool                      *pgxpool.Pool
 	queries                   *store.Queries
 	handler                   http.Handler
+	documentPreviewHandler    http.Handler
 	logger                    *slog.Logger
 	broker                    *realtime.Broker
 	roomPresence              roomPresenceThrottle
@@ -350,6 +351,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	}
 	a.retention = retention.NewSweeper(pool, a.retentionRules())
 	a.handler = compressResponses(a.routes())
+	a.documentPreviewHandler = compressResponses(a.documentPreviewRoutes())
 	if err := a.startRealtimeListener(ctx); err != nil {
 		a.closeBuilt()
 		return nil, err
@@ -1045,6 +1047,11 @@ func newDatabasePoolConfig(cfg config.Config, tracer pgx.QueryTracer) (*pgxpool.
 // Handler returns the HTTP handler with the public routes and authentication middleware.
 func (a *App) Handler() http.Handler { return a.handler }
 
+// DocumentPreviewHandler returns the minimal read-only HTTP handler mounted on
+// TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS. It exposes only /healthz and
+// /v0/document-previews/:token/* with zero authenticated API routes.
+func (a *App) DocumentPreviewHandler() http.Handler { return a.documentPreviewHandler }
+
 // StopStreams actively closes existing SSE and Voice Stream connections, but keeps the database and background workers running for the graceful shutdown phase.
 func (a *App) StopStreams() { a.stopStreams() }
 
@@ -1094,6 +1101,21 @@ func (a *App) routes() *gin.Engine {
 	engine.HEAD("/v0/document-previews/:token/*previewPath", a.headDocumentPreview)
 	a.registerContractRoutes(engine)
 	return engine
+}
+
+func (a *App) documentPreviewRoutes() *gin.Engine {
+	engine := gin.New()
+	engine.Use(a.requestContext(), gin.Recovery(), a.writeFenceMiddleware())
+	engine.GET("/healthz", a.documentPreviewHealthz)
+	engine.HEAD("/healthz", a.documentPreviewHealthz)
+	engine.GET("/v0/document-previews/:token/*previewPath", a.serveIsolatedDocumentPreview)
+	engine.HEAD("/v0/document-previews/:token/*previewPath", a.headIsolatedDocumentPreview)
+	return engine
+}
+
+func (a *App) documentPreviewHealthz(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
 var traceparentPattern = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$`)
@@ -1360,8 +1382,9 @@ func (a *App) writeError(c *gin.Context, status int, code, message string) {
 
 func (a *App) writeErrorWithDetails(c *gin.Context, status int, code, message string, details []httpapi.ErrorDetail) {
 	requestID, _ := c.Get("request_id")
+	requestIDText, _ := requestID.(string)
 	c.JSON(status, httpapi.ErrorResponse{Error: httpapi.Error{
-		Code: code, Message: message, RequestId: requestID.(string),
+		Code: code, Message: message, RequestId: requestIDText,
 		Details: func() *[]httpapi.ErrorDetail {
 			if len(details) == 0 {
 				return nil

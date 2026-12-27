@@ -103,6 +103,26 @@ func TestBuildLiveContextBaseProjectsCascadedFields(t *testing.T) {
 	}
 }
 
+// The idle warm-up is only worth its time when a real call starts with the
+// same bytes.
+func TestLivePrefixMatchesACascadedCallUpToItsAnchor(t *testing.T) {
+	prefix := (&Service{}).LivePrefix(true)
+	call := buildLiveContextBase(voicelive.Session{
+		Agent: store.Actor{DisplayName: "Robin"}, LiveEngine: voicemedia.LiveEngineCascaded,
+	}, "Planning", voicelive.UserMemory{Name: "Bo", Markdown: "Prefers mornings."}, nil, nil)
+	shared, _, ok := strings.Cut(prefix.Instructions, prefix.Anchor)
+	if !ok || shared == "" || !strings.HasPrefix(call.Instructions, shared+prefix.Anchor) {
+		t.Fatal("the warmed instructions differ from a call before its call context")
+	}
+	want := voiceLiveToolsForEngine(voiceLiveTools(false, true), voicemedia.LiveEngineCascaded)
+	if !reflect.DeepEqual(prefix.Tools, want) {
+		t.Fatal("the warmed tools differ from a call's tools")
+	}
+	if len((&Service{}).LivePrefix(false).Tools) >= len(prefix.Tools) {
+		t.Fatal("connected-app tools must follow the deployment")
+	}
+}
+
 func TestVoiceLiveToolsForEngineUsesCascadedDescriptionsOnlyForCascaded(t *testing.T) {
 	sample := append([]voicelive.Tool{}, voicelive.Tools...)
 	sample = append(sample, voicelive.BrowserTool)

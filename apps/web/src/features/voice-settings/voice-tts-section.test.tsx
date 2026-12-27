@@ -331,6 +331,38 @@ async function findTtsRow(
 }
 
 describe("VoiceTtsSection inside VoiceSettingsPage", () => {
+  it("selects a remote voice without prewarming or changing host configuration", async () => {
+    const fixture = setupTtsFixture({
+      view: {
+        remote: true,
+        models: [
+          kokoroModel({ state: "idle" }),
+          mossTtsModel({ state: "idle" }),
+        ],
+      },
+    });
+    renderPage(fixture);
+    const section = await screen.findByRole("region", {
+      name: "Text to speech",
+    });
+    const row = await findTtsRow(section, "moss-tts-nano-100m");
+    expect(
+      within(section).getByText(/text is sent to the remote kit/i),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByRole("button", { name: /remove|delete/i }),
+    ).toBeNull();
+    fireEvent.click(within(row).getByRole("radio"));
+    await within(row).findByText("In use");
+    expect(fixture.settingsUpdates).toContainEqual(
+      expect.objectContaining({
+        tts_model_id: "moss-tts-nano-100m",
+        tts_voice: "Ava",
+      }),
+    );
+    expect(fixture.actions).toEqual([]);
+  });
+
   it("lists local TTS models with MOSS first and omits System speech", async () => {
     const fixture = setupTtsFixture({
       view: {
@@ -485,12 +517,11 @@ describe("VoiceTtsSection inside VoiceSettingsPage", () => {
 
     // Visiting Voice Settings silently pre-warms the selected idle local model
     await waitFor(() =>
-      expect(fixture.actions).toContainEqual(
-        expect.objectContaining({
-          action: "load",
-          model_id: "kokoro-v1.0-int8",
-        }),
-      ),
+      expect(fixture.actions).toContainEqual({
+        action: "load",
+        model_id: "kokoro-v1.0-int8",
+        use_gpu: true,
+      }),
     );
 
     // Inline Preview beside Voice plays the bundled static MP3 at once
@@ -715,6 +746,30 @@ describe("VoiceTtsSection inside VoiceSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["TOOL_NOT_INSTALLED", undefined, "FUTURE_REASON"] as const)(
+    "links the setup message to Models on this Computer for %s",
+    async (code) => {
+      renderPage(
+        setupTtsFixture({
+          view: {
+            available: false,
+            models: [],
+            reason: code
+              ? { code: code as "TOOL_NOT_INSTALLED", detail: "Missing" }
+              : undefined,
+            runtime: undefined,
+          },
+        }),
+      );
+      expect(
+        await screen.findByRole("link", { name: "Settings → Models" }),
+      ).toHaveAttribute(
+        "href",
+        `/t/${tenantId}/settings/models?computer=${computerId}&tab=local`,
+      );
+    },
+  );
+
   it("degrades gracefully for older localmodels kits without offering System speech", async () => {
     const fixture = setupTtsFixture({
       view: {
@@ -735,6 +790,9 @@ describe("VoiceTtsSection inside VoiceSettingsPage", () => {
     expect(
       await within(section).findByText("Local TTS requires a newer kit"),
     ).toBeInTheDocument();
+    expect(
+      within(section).getByRole("link", { name: "Settings → Computers" }),
+    ).toHaveAttribute("href", `/t/${tenantId}/settings/computers`);
     expect(
       within(section).queryByRole("radio", { name: "System speech" }),
     ).toBeNull();

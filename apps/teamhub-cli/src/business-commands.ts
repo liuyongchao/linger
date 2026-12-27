@@ -1397,6 +1397,74 @@ const itemFlag = (args: CommandArguments): string => {
     throw missingFlag(["--item", "--item-file"]);
   return "--item";
 };
+const meetingsList = definition(
+  ["meetings", "list"],
+  "list_meetings",
+  "List the Human owner's personal meetings and summary statuses.",
+  listOptions,
+  async (args) => {
+    assertPositionals(args, 0);
+    return {
+      input: await validate("list_meetings", {
+        ...optional("cursor", option(args, "--cursor")),
+        ...optional(
+          "limit",
+          integer(option(args, "--limit"), "--limit", 1, 100),
+        ),
+      }),
+    };
+  },
+  {
+    readOnly: true,
+    operationId: false,
+    execute: async (input, context) =>
+      teamHubData(
+        context.client.api.POST("/api/agent/v1/meetings/list", {
+          body: input as never,
+        }),
+      ),
+  },
+);
+const meetingsRegenerate = definition(
+  ["meetings", "regenerate"],
+  "regenerate_meeting_summary",
+  "Queue summary regeneration for one unavailable personal meeting.",
+  {},
+  async (args) => {
+    assertPositionals(args, 1);
+    return {
+      input: await validate("regenerate_meeting_summary", {
+        capture_id: args.positionals[0]!,
+      }),
+    };
+  },
+  {
+    readOnly: false,
+    operationId: false,
+    usage: ["teamhub meetings regenerate <capture-id> [flags]"],
+    arguments: ["<capture-id>  Exact capture_id from teamhub meetings list."],
+    notes: [
+      "Idempotent: returns pending when queued or already running, and ready when the summary is already written.",
+    ],
+    execute: async (input, context) => {
+      try {
+        return await teamHubData(
+          context.client.api.POST("/api/agent/v1/meetings/regenerate", {
+            body: input as never,
+          }),
+        );
+      } catch (error) {
+        if (!(error instanceof CliError) || error.code !== "connection_failed")
+          throw error;
+        throw new CliError(
+          "outcome_unknown",
+          "The connection was lost; regeneration may have been queued. Run teamhub meetings list to check summary_status before retrying.",
+        );
+      }
+    },
+  },
+);
+
 const trackingItemCommands = (
   [
     ["list", "list_tracking_items"],
@@ -1613,6 +1681,8 @@ export const businessCommandDefinitions: readonly CommandDefinition[] = [
   appsSearch,
   appsExecute,
   ...knowledgeDefinitions,
+  meetingsList,
+  meetingsRegenerate,
   ...trackingItemCommands,
   personalProfileShow,
   personalProfileStart,

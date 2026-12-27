@@ -1,16 +1,12 @@
 package localmodels
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/process"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/redact"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
@@ -515,150 +511,25 @@ func (l *Library) startEngineUpgradeJob(ctx context.Context, action Action, dead
 }
 
 func (l *Library) launchEngineUpgradeJob(launchCtx context.Context, action Action, answer *pendingAnswer, gen uint64, opts engineUpgradeLaunchOpts) {
-	if fenced := l.checkLaunchAllowed(gen); fenced != nil {
+	follow, refusal := l.startLibraryStream(launchCtx, action, gen)
+	if refusal != nil {
 		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		answer.give(fenced)
-		if opts.fromDeferred {
-			l.publishEngineUpgradeSnapshot(true)
-		}
-		return
-	}
-	output, err := l.jobOutput()
-	if err != nil {
-		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		slog.Warn("local_models.engine_upgrade_output_failed", "model", action.Model, "error", err)
-		refusal := &wire.LocalModelActionRefusal{Code: CodeToolFailed, Detail: "the Computer could not start localmodels"}
 		answer.give(refusal)
 		if opts.fromDeferred {
-			l.recordEngineUpgradeFailure(action.Model, "UNKNOWN_ERROR", refusal.Detail)
+			if refusal.Code == CodeToolFailed {
+				l.recordEngineUpgradeFailure(action.Model, "UNKNOWN_ERROR", refusal.Detail)
+			} else {
+				l.publishEngineUpgradeSnapshot(true)
+			}
 		}
 		return
 	}
-	if fenced := l.reserveLaunch(gen); fenced != nil {
-		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		_ = output.Close()
-		_ = os.Remove(output.Name())
-		answer.give(fenced)
-		if opts.fromDeferred {
-			l.publishEngineUpgradeSnapshot(true)
-		}
-		return
-	}
-	tool := l.currentTool()
-	if tool == nil || !tool.installed() {
-		l.wg.Add(-2)
-		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		_ = output.Close()
-		_ = os.Remove(output.Name())
-		answer.give(&wire.LocalModelActionRefusal{Code: CodeToolNotInstalled})
-		if opts.fromDeferred {
-			l.publishEngineUpgradeSnapshot(true)
-		}
-		return
-	}
-	cmd := tool.command(l.environment, action)
-	cmd.Stdout, cmd.Stderr = output, output
-	process.Prepare(cmd)
-	if err := cmd.Start(); err != nil {
-		l.wg.Add(-2)
-		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		_ = output.Close()
-		_ = os.Remove(output.Name())
-		slog.Warn("local_models.engine_upgrade_start_failed", "model", action.Model, "error", err)
-		refusal := &wire.LocalModelActionRefusal{Code: CodeToolFailed, Detail: "the Computer could not start localmodels"}
-		answer.give(refusal)
-		if opts.fromDeferred {
-			l.recordEngineUpgradeFailure(action.Model, "UNKNOWN_ERROR", refusal.Detail)
-		}
-		return
-	}
-	_ = output.Close()
-
-	l.mu.Lock()
-	fencedByStop := l.stoppingCount > 0 || l.stopGen != gen
-	l.mu.Unlock()
-	if fencedByStop {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = os.Remove(output.Name())
-		l.wg.Add(-2)
-		l.releasePreclaimedEngineUpgrade(action.Model, opts.preclaimedOverlayID)
-		refusal := stoppingRefusal
-		answer.give(&refusal)
-		if opts.fromDeferred {
-			l.publishEngineUpgradeSnapshot(true)
-		}
-		return
-	}
-
-	slog.Info("local_models.engine_upgrade_started", "model", action.Model, "pid", cmd.Process.Pid, "deferred", opts.fromDeferred, "stage_only", action.StageOnly)
-	exited := make(chan int, 1)
-	go func() {
-		_ = cmd.Wait()
-		exited <- cmd.ProcessState.ExitCode()
-	}()
-	events := make(chan upgradeEvent, 64)
-	ended := make(chan int, 1)
-	go func() {
-		defer l.wg.Done()
-		ended <- l.tailUpgrade(output.Name(), exited, events)
-	}()
-	go func() {
-		defer l.wg.Done()
+	readKitEvents(l, follow, parseUpgradeEvent, func(events <-chan upgradeEvent, ended <-chan jobTailResult) {
 		l.superviseEngineUpgrade(action, events, ended, answer, opts)
-	}()
+	})
 }
 
-func (l *Library) tailUpgrade(path string, exited <-chan int, events chan<- upgradeEvent) int {
-	defer close(events)
-	defer func() { _ = os.Remove(path) }()
-	file, err := os.Open(path)
-	if err != nil {
-		select {
-		case code := <-exited:
-			return code
-		case <-l.ctx.Done():
-			return -1
-		}
-	}
-	defer file.Close()
-	reader := bufio.NewReader(file)
-	var pending []byte
-	drain := func() {
-		for {
-			chunk, err := reader.ReadBytes('\n')
-			pending = append(pending, chunk...)
-			if len(pending) > maxEventLine {
-				pending = nil
-			}
-			if err != nil {
-				return
-			}
-			if event, ok := parseUpgradeEvent(bytes.TrimSpace(pending)); ok {
-				events <- event
-			}
-			pending = nil
-		}
-	}
-	ticker := time.NewTicker(tailPollInterval)
-	defer ticker.Stop()
-	for {
-		drain()
-		select {
-		case code := <-exited:
-			drain()
-			if event, ok := parseUpgradeEvent(bytes.TrimSpace(pending)); ok {
-				events <- event
-			}
-			return code
-		case <-l.ctx.Done():
-			return -1
-		case <-ticker.C:
-		}
-	}
-}
-
-func (l *Library) superviseEngineUpgrade(action Action, events <-chan upgradeEvent, ended <-chan int, answer *pendingAnswer, opts engineUpgradeLaunchOpts) {
+func (l *Library) superviseEngineUpgrade(action Action, events <-chan upgradeEvent, ended <-chan jobTailResult, answer *pendingAnswer, opts engineUpgradeLaunchOpts) {
 	answered := opts.preclaimedOverlayID != 0
 	accepted := opts.preclaimedOverlayID != 0
 	overlayID := opts.preclaimedOverlayID
@@ -802,7 +673,7 @@ func (l *Library) superviseEngineUpgrade(action Action, events <-chan upgradeEve
 		}
 	}
 
-	exitCode := <-ended
+	exitCode := (<-ended).exitCode
 	if l.ctx.Err() != nil {
 		return
 	}
@@ -1062,16 +933,9 @@ func (l *Library) invalidateEngineUpgradeCaches(modelID string) {
 	}
 	l.mu.Lock()
 	l.cancelProbeLocked(modelID)
-	delete(l.probeUnknown, modelID)
 	delete(l.piInstances, modelID)
 	invalidated := l.cancelPrefixWarmupLocked(modelID)
-	delete(l.prefixWarmed, modelID)
-	l.evictThinkingControlsForModelLocked(modelID)
-	prober := l.prober
 	l.mu.Unlock()
 	l.notifyBeforeModelTeardown()
 	l.notifyPrefixWarmupInvalidatedModels(invalidated)
-	if prober != nil && prober.cache != nil {
-		prober.cache.delete(modelID)
-	}
 }

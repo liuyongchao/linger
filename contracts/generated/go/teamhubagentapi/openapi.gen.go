@@ -1049,6 +1049,27 @@ func (e EditNativeDocumentSemanticOperationCommand) Valid() bool {
 	}
 }
 
+// Defines values for MeetingSummaryStatus.
+const (
+	MeetingSummaryStatusPending     MeetingSummaryStatus = "pending"
+	MeetingSummaryStatusReady       MeetingSummaryStatus = "ready"
+	MeetingSummaryStatusUnavailable MeetingSummaryStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the MeetingSummaryStatus enum.
+func (e MeetingSummaryStatus) Valid() bool {
+	switch e {
+	case MeetingSummaryStatusPending:
+		return true
+	case MeetingSummaryStatusReady:
+		return true
+	case MeetingSummaryStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PersonalProfileTimelineEntryKind.
 const (
 	Education  PersonalProfileTimelineEntryKind = "education"
@@ -2510,6 +2531,34 @@ type AgentListRoutinesResponse struct {
 	Routines []AgentRoutine `json:"routines"`
 }
 
+// AgentMeetingListRequest defines model for AgentMeetingListRequest.
+type AgentMeetingListRequest struct {
+	Cursor *string `json:"cursor,omitempty"`
+	Limit  *int    `json:"limit,omitempty"`
+}
+
+// AgentMeetingListResponse defines model for AgentMeetingListResponse.
+type AgentMeetingListResponse struct {
+	Items      []AgentMeetingSummary `json:"items"`
+	NextCursor *string               `json:"next_cursor,omitempty"`
+}
+
+// AgentMeetingRegenerateRequest defines model for AgentMeetingRegenerateRequest.
+type AgentMeetingRegenerateRequest struct {
+	CaptureId string `json:"capture_id"`
+}
+
+// AgentMeetingSummary defines model for AgentMeetingSummary.
+type AgentMeetingSummary struct {
+	CanRegenerate bool                 `json:"can_regenerate"`
+	CaptureId     string               `json:"capture_id"`
+	Date          *openapi_types.Date  `json:"date,omitempty"`
+	StartedAt     time.Time            `json:"started_at"`
+	SummaryReady  bool                 `json:"summary_ready"`
+	SummaryStatus MeetingSummaryStatus `json:"summary_status"`
+	Title         string               `json:"title"`
+}
+
 // AgentMessageCommitMultipart defines model for AgentMessageCommitMultipart.
 type AgentMessageCommitMultipart struct {
 	// File Repeated opaque upload_id file parts, at most 50 MiB each and 512 MiB combined.
@@ -3461,6 +3510,15 @@ type MeetingNotesSegment struct {
 	Type    string `json:"type"`
 }
 
+// MeetingSummaryRegenerateResult defines model for MeetingSummaryRegenerateResult.
+type MeetingSummaryRegenerateResult struct {
+	CaptureId     string               `json:"capture_id"`
+	SummaryStatus MeetingSummaryStatus `json:"summary_status"`
+}
+
+// MeetingSummaryStatus defines model for MeetingSummaryStatus.
+type MeetingSummaryStatus string
+
 // MessageReactionId Stable emoji ID in the official Reaction library shared by Humans and Agents: the emoji IDs of @emoji-mart/data 1.2.1 set 15 (Unicode Emoji 15). TeamHub rejects IDs outside that library.
 type MessageReactionId = string
 
@@ -4253,6 +4311,12 @@ type ReadAgentKnowledgeJSONRequestBody = AgentKnowledgeReadRequest
 
 // SearchAgentKnowledgeJSONRequestBody defines body for SearchAgentKnowledge for application/json ContentType.
 type SearchAgentKnowledgeJSONRequestBody = AgentKnowledgeSearchRequest
+
+// ListAgentMeetingsJSONRequestBody defines body for ListAgentMeetings for application/json ContentType.
+type ListAgentMeetingsJSONRequestBody = AgentMeetingListRequest
+
+// RegenerateAgentMeetingSummaryJSONRequestBody defines body for RegenerateAgentMeetingSummary for application/json ContentType.
+type RegenerateAgentMeetingSummaryJSONRequestBody = AgentMeetingRegenerateRequest
 
 // CommitAgentMessageMultipartRequestBody defines body for CommitAgentMessage for multipart/form-data ContentType.
 type CommitAgentMessageMultipartRequestBody = AgentMessageCommitMultipart

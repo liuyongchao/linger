@@ -34,6 +34,11 @@ installation core.
   `INKLING_2_MINI_HF_URL`, `isInkling2MiniModelId`), exported as
   `@linger/service-kit/featured-models` for Web, Desktop, and
   `@linger/local-installation`.
+- `src/live-voice-prompt.ts`: the live voice's client tools, tool order and
+  Standard Live routing text (`liveCallTools`, `clientTools`,
+  `cascadedInstructions`, `pageChainRule`), exported as
+  `@linger/service-kit/live-voice-prompt` for Voice Runtime calls and Agent
+  Service's idle voice prefill, which must produce the same bytes.
 - `src/local-model-id.ts`: isomorphic localmodels identifier pattern and
   validator (`LOCAL_MODEL_ID_PATTERN`, `MAX_LOCAL_MODEL_ID_LENGTH`,
   `isLocalModelId`), kept in sync with Go `ValidModelID` and exported as

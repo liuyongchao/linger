@@ -20,6 +20,7 @@ import {
   useDesktopUpdate,
 } from "@/features/auth/desktop-update";
 import { openDesktopUpdatePanel } from "@/features/desktop-update/desktop-update-panel-trigger";
+import { resolveDesktopUpdateFailurePhase } from "@/features/desktop-update/update-error-copy";
 import { ActorAvatar } from "@/features/rooms/members/actor-avatar";
 import { isMacLikePlatform } from "@/features/search/search-shortcut";
 import type { TeamHubCurrentIdentity } from "@/features/teamhub/teamhub-types";
@@ -34,8 +35,6 @@ interface UpdatePresentation {
   // Target version shown on the right only while an update is available/in flight.
   readonly version?: string;
   readonly tone?: "danger";
-  // Full error text for the tooltip when truncated.
-  readonly detail?: string;
   // Action executed when clicking the Updates row (temporary lightweight wiring
   // until the redesigned single-version update card is attached).
   readonly action?: "install" | "check";
@@ -92,9 +91,11 @@ function updatePresentation(
       };
     case "failed":
       return {
-        status: t(m.failed, { error: state.error }),
+        status:
+          resolveDesktopUpdateFailurePhase(state) === "check"
+            ? t(m.checkFailed)
+            : t(m.failed),
         tone: "danger",
-        detail: state.error,
         action: "check",
         attention: false,
       };
@@ -234,7 +235,7 @@ export function AccountMenu({
       keepOpen: true,
       description: update.status,
       descriptionTone: update.tone,
-      title: update.detail ?? update.status,
+      title: update.status,
       trailing,
       onSelect: (close) => {
         if (openDesktopUpdatePanel()) {

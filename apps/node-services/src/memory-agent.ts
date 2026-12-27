@@ -167,15 +167,21 @@ function agentActionsSchema(task: AgentTask): Record<string, unknown> {
   };
 }
 
-/** The schema of one step: up to `maxActions` actions of this task. */
+/** The canonical schema of one step: up to `maxActions` actions of this task. */
 export function agentStepSchema(
   task: AgentTask,
   actions: Record<string, unknown> = agentActionsSchema(task),
 ): Record<string, unknown> {
+  return strictObject({ actions });
+}
+
+/** Claude CLI's `--json-schema` can stringify a long `actions` array and fail
+ * internal retries; isolate that tolerance to Claude's wire schema so grammar
+ * decoders keep strict enforcement on `actions[]` and nested payloads. */
+function claudeAgentStepSchema(
+  actions: Record<string, unknown>,
+): Record<string, unknown> {
   return strictObject({
-    // Claude's structured output can send a long array as its JSON text and
-    // then fail validation on every retry; parseActions reads either form,
-    // and the step checks the text against the array schema.
     actions: { anyOf: [actions, { type: "string" }] },
   });
 }
@@ -308,7 +314,7 @@ export function diagnoseStepOutput(
 ): string | undefined {
   if (!Array.isArray(output.actions)) {
     return typeof output.actions === "string"
-      ? undefined
+      ? "`actions` is text that is not a JSON array; send `actions` as an array of action objects"
       : 'top-level "actions" must be a JSON array of action objects';
   }
   if (output.actions.length > task.maxActions) {
@@ -389,7 +395,9 @@ export async function runAgentTask(request: {
 }): Promise<AgentRunResult> {
   const { task, environment } = request;
   const instructions = agentInstructions(task);
-  const schema = agentStepSchema(task);
+  const actionsSchema = agentActionsSchema(task);
+  const schema = agentStepSchema(task, actionsSchema);
+  const claudeSchema = claudeAgentStepSchema(actionsSchema);
   const signal = request.signal ?? new AbortController().signal;
   // Session keys of this run never meet a thread an earlier run left open.
   const session = randomUUID();
@@ -406,6 +414,7 @@ export async function runAgentTask(request: {
       session,
       instructions,
       schema,
+      claudeSchema,
       steps,
       index,
     ).catch((error: unknown) => {
@@ -516,6 +525,7 @@ async function callStep(
   session: string,
   instructions: string,
   schema: Record<string, unknown>,
+  claudeSchema: Record<string, unknown>,
   steps: readonly AgentStepRecord[],
   index: number,
 ): Promise<Record<string, unknown>> {
@@ -526,12 +536,10 @@ async function callStep(
     input: stepInput(request, instructions, steps, index),
     schemaName: STEP_SCHEMA_NAME,
     outputSchema: schema,
+    wireOutputSchema: (runtimeType) =>
+      runtimeType === "claude" ? claudeSchema : undefined,
     normalize: (raw) => normalizeStepOutput(raw, request.task),
     formatSchemaError: (raw) => diagnoseStepOutput(raw, request.task),
-    validate: (output) =>
-      typeof output.actions === "string"
-        ? "`actions` is text that is not a JSON array; send `actions` as an array of action objects"
-        : undefined,
     timeoutMs: request.task.timeoutMs,
     ...(request.budget ? { budget: request.budget } : {}),
     ...(request.task.maxOutputChars === undefined

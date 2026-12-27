@@ -105,6 +105,7 @@ import {
   memoryInsufficientRefusalCopy,
   modelSourceReadErrorCopy,
 } from "./local-models-copy";
+import { independentKitModel } from "@/features/rooms/members/runtime-model-label";
 import { localModelsMessages as m } from "./local-models.messages";
 import {
   actOnLocalComputerModel,
@@ -154,6 +155,11 @@ import {
 } from "./model-source-queries";
 
 const offlinePollIntervalMs = 5_000;
+
+function setupAction(view?: LocalModelsView) {
+  if (view?.reason?.code === "TOOL_INACTIVE") return m.libraryEnable;
+  if (view?.reason?.code === "TOOL_NOT_INSTALLED") return m.librarySetup;
+}
 
 function isModelSourceOffline(
   data: ModelSourceView | undefined,
@@ -517,7 +523,10 @@ function ComputerModels({
     tenantId,
   ]);
   const status = source.data?.status;
-  const [tab, setTab] = useState<ModelsPageTab | null>(null);
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<ModelsPageTab | null>(
+    params.get("tab") === "local" ? "local" : null,
+  );
   // A Computer on a subscription opens on Local model, which offers the way
   // off it; the Subscription tab is not offered.
   const shownTab: ModelsPageTab =
@@ -577,7 +586,7 @@ function ComputerModels({
   const refresh = useMutation<
     LocalModelsRefreshAccepted,
     Error,
-    { automatic?: boolean; reconnected?: boolean } | undefined
+    { automatic?: boolean; reconnected?: boolean; setupAt?: string } | undefined
   >({
     mutationFn: () => refreshLocalComputerModels(client, tenantId, computerId),
     mutationKey: localModelsRefreshMutationKey(tenantId, computerId),
@@ -618,8 +627,18 @@ function ComputerModels({
   const { mutate: triggerRefresh } = refresh;
   function recheckMemory() {
     if (refresh.isPending) return;
-    triggerRefresh(undefined);
+    triggerRefresh(
+      view && setupAction(view) ? { setupAt: view.observed_at } : undefined,
+    );
   }
+  // Setup is acknowledged before download. Keep the action busy until the
+  // Computer reports a new snapshot, even if an immediate refetch is stale.
+  const settingUp =
+    refresh.isSuccess &&
+    refresh.variables?.setupAt !== undefined &&
+    refresh.variables.setupAt === view?.observed_at &&
+    Boolean(setupAction(view)) &&
+    !offline;
   const canRecheck = Boolean(
     view?.available && view.viewer_is_owner && !offline,
   );
@@ -891,7 +910,7 @@ function ComputerModels({
                 triggerPiPrewarm("local");
                 switcher.request({ local_model_id: modelId, mode: "local" });
               }}
-              rechecking={refresh.isPending}
+              rechecking={refresh.isPending || settingUp}
               setDialog={setDialog}
               status={status}
               switching={switching}
@@ -1532,8 +1551,13 @@ function Library({
   const unavailable = view.available
     ? undefined
     : libraryUnavailableCopy(view.reason?.code, name, t);
+  const independent =
+    status?.mode === "local"
+      ? independentKitModel(status.runtime_model)
+      : undefined;
+  const setup = setupAction(view);
   const canRetryUnavailable =
-    !offline && !readOnly && view.reason?.code === "TOOL_FAILED";
+    !offline && !readOnly && (view.reason?.code === "TOOL_FAILED" || setup);
   const pendingSwitchTarget = pendingSwitch
     ? find(pendingSwitch.modelId)
     : undefined;
@@ -1724,6 +1748,9 @@ function Library({
         <Notice>{t(m.readOnlyNotice, { name })}</Notice>
       ) : null}
 
+      {independent ? (
+        <Notice>{t(m.independentKit, { model: independent })}</Notice>
+      ) : null}
       {unavailable ? (
         <EmptyState
           action={
@@ -1734,11 +1761,15 @@ function Library({
                 onClick={onRefresh}
                 size="compact"
               >
-                {t(commonMessages.tryAgain)}
+                {t(setup ?? commonMessages.tryAgain)}
               </Button>
             ) : undefined
           }
-          title={unavailable.title}
+          title={
+            independent && view.reason?.code === "TOOL_NOT_INSTALLED"
+              ? t(m.libraryOnDevice, { computer: name })
+              : unavailable.title
+          }
         >
           {unavailable.body}
         </EmptyState>

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
 
@@ -113,7 +114,7 @@ func UnrecognizedKitAutoUpdateEnv(environment map[string]string) string {
 }
 
 func parseKitAutoUpdateEnv(environment map[string]string) (enabled bool, forced bool, invalidRaw string) {
-	raw, ok := lookupEnvCaseInsensitive(environment, KitAutoUpdateEnvVar)
+	raw, ok := artifact.LookupEnv(environment, KitAutoUpdateEnvVar)
 	if !ok {
 		return true, false, ""
 	}
@@ -171,7 +172,7 @@ func ReadAutoUpdatePrefs(toolsRoot string) (AutoUpdatePrefsRecord, error) {
 		doc.LastAutoUpdate.ReleaseNotesURL = strings.TrimSpace(doc.LastAutoUpdate.ReleaseNotesURL)
 		if doc.LastAutoUpdate.Version == "" || doc.LastAutoUpdate.AppliedAt == "" {
 			doc.LastAutoUpdate = nil
-		} else if doc.LastAutoUpdate.ReleaseNotesURL != "" && validatePublicHTTPSURL(doc.LastAutoUpdate.ReleaseNotesURL) != nil {
+		} else if doc.LastAutoUpdate.ReleaseNotesURL != "" && artifact.ValidatePublicHTTPSURL(doc.LastAutoUpdate.ReleaseNotesURL) != nil {
 			doc.LastAutoUpdate.ReleaseNotesURL = ""
 		}
 	}
@@ -344,6 +345,10 @@ func (u *KitUpdater) inspectRollbackTarget() (available bool, previousVersion st
 	if err != nil || active == nil {
 		return false, ""
 	}
+	// Status checks the version without launching Python. Rollback validates the adapter.
+	eligible := func(version string) bool {
+		return u.prepareInference == nil || supportsInferenceKit(version)
+	}
 	if active.Record.Previous != nil {
 		prevSnap := *active.Record.Previous
 		prevOpts := verifyOpts
@@ -355,7 +360,7 @@ func (u *KitUpdater) inspectRollbackTarget() (available bool, previousVersion st
 		if _, _, _, err := verifyKitDirectory(u.toolsRoot, prevSnap.KitDir, prevSnap.Target, &prevKit); err != nil {
 			return false, ""
 		}
-		return true, prevManifest.Version
+		return eligible(prevManifest.Version), prevManifest.Version
 	}
 
 	bundledTarget := u.bundledTool
@@ -375,10 +380,11 @@ func (u *KitUpdater) inspectRollbackTarget() (available bool, previousVersion st
 		return false, ""
 	}
 	ver := bundledTarget.VersionFromDisk()
+	available = eligible(ver)
 	if ver == "" {
 		ver = u.bundledVersion
 	}
-	return true, ver
+	return available, ver
 }
 
 func (u *KitUpdater) autoApplySkipReason(cand *verifiedKitCandidate, now time.Time) (reason string, lastErr string) {

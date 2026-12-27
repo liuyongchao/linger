@@ -62,6 +62,7 @@ vi.mock("./tray-icon.js", () => ({
   renderComputerUseBadgeIcon: () => Buffer.alloc(16),
 }));
 
+import { translator } from "../i18n/language.js";
 import type { LinuxTrayHostStatus } from "./linux-tray-probe.js";
 import { EventBus } from "./modules.js";
 import { silentLog, stubModule, testHost } from "./test-support.js";
@@ -205,6 +206,127 @@ describe("TrayModule availability", () => {
       await host.start();
       expect(await tray.checkAvailable()).toBe(true);
       expect(probe).not.toHaveBeenCalled();
+      await host.stop("quit");
+    }
+  });
+
+  it("hides stale local V2 updates and blocks orchestrator applyStaged after local -> remote server.changed", async () => {
+    let localMode = true;
+    const shellInstall = vi.fn(async () => {});
+    const shellCheck = vi.fn(async () => {});
+    const applyStaged = vi.fn(async () => true);
+    const bundleCheck = vi.fn(async () => {});
+    const bus = new EventBus();
+    const tray = new TrayModule({
+      quit: vi.fn(),
+      isLocalMode: async () => localMode,
+    });
+    const host = testHost(
+      [
+        {
+          ...stubModule("ComputerDaemon"),
+          computerUseApps: () => [],
+        } as never,
+        {
+          ...stubModule("Status"),
+          current: () => ({ tone: "ready", label: "Ready" }),
+        } as never,
+        {
+          ...stubModule("PowerGuard"),
+          alwaysOn: () => false,
+        } as never,
+        {
+          ...stubModule("WindowManager"),
+          show: vi.fn(),
+        } as never,
+        {
+          ...stubModule("Enrollment"),
+        } as never,
+        {
+          ...stubModule("SetupWindow"),
+          showApp: vi.fn(),
+        } as never,
+        {
+          ...stubModule("Updater"),
+          state: () => ({ kind: "idle" }),
+          install: shellInstall,
+          check: shellCheck,
+          openDownloadPage: vi.fn(async () => {}),
+        } as never,
+        {
+          ...stubModule("BundleUpdater"),
+          state: () => ({
+            kind: "staged",
+            version: "0.2.9",
+            changedModules: ["web"],
+          }),
+          lastCheckSucceeded: () => true,
+          shouldManageUpdates: () => localMode,
+          check: bundleCheck,
+        } as never,
+        {
+          ...stubModule("ReleaseOrchestrator"),
+          state: () => ({
+            kind: "ready",
+            version: "0.2.9",
+            diff: {
+              changedModules: ["web"],
+              nodeDepsChanged: false,
+              scope: "web",
+              action: "reload-page",
+              requiresDrain: false,
+            },
+          }),
+          applyStaged,
+        } as never,
+        {
+          ...stubModule("Diagnostics"),
+          uploadUrl: () => undefined,
+        } as never,
+        {
+          ...stubModule("Language"),
+          t: translator("en"),
+        } as never,
+        tray,
+      ],
+      {},
+      bus,
+    );
+    await host.start();
+    try {
+      const mockTray = state.trays.at(-1)!;
+      const latestTemplate = () =>
+        (
+          mockTray.setContextMenu.mock.calls.at(-1)?.[0] as {
+            template: Array<{ label?: string; click?: () => void }>;
+          }
+        )?.template ?? [];
+
+      await vi.waitFor(() => {
+        expect(
+          latestTemplate().some((item) => item.label === "Update Services"),
+        ).toBe(true);
+      });
+      const localInstallItem = latestTemplate().find(
+        (item) => item.label === "Update Services",
+      )!;
+
+      // Switch local -> remote in the same process.
+      localMode = false;
+      bus.emit("server.changed", "https://team.example.com");
+      await vi.waitFor(() => {
+        expect(
+          latestTemplate().some((item) => item.label === "Update Services"),
+        ).toBe(false);
+      });
+
+      // Even if a stale menu click fires after switching to remote, orchestrator.applyStaged must not run.
+      localInstallItem.click?.();
+      await vi.waitFor(() => {
+        expect(shellInstall).toHaveBeenCalledOnce();
+      });
+      expect(applyStaged).not.toHaveBeenCalled();
+    } finally {
       await host.stop("quit");
     }
   });

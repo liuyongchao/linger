@@ -161,6 +161,8 @@ export const chatMessages = defineMessages("chat", {
   fullNotesReady: "Full meeting notes are ready",
   fullNotesSoon:
     "Full meeting notes in a few minutes, in <link>Library › Meetings</link>",
+  fullNotesUnavailable:
+    "Full meeting notes aren’t available for this recording",
   // Forwarding a Message.
   forwardTargetChanged:
     "A target changed while forwarding. Refresh and try again.",

@@ -5849,6 +5849,26 @@ paths:
           description: The meeting no longer shows in this Human's Meetings.
         '401': { $ref: '../components/common.yaml#/components/responses/Unauthenticated' }
         '404': { $ref: '../components/common.yaml#/components/responses/NotFound' }
+  /v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/CaptureSessionId'
+    post:
+      tags: [Personal Wiki]
+      operationId: regenerateMeetingSummary
+      summary: Queue regeneration of an unavailable meeting summary for the authenticated Human.
+      description: Resets the durable summary trigger and any summary-less checkpoint for this recording so Memory regenerates the personal summary. Idempotent when the summary is already pending or ready.
+      responses:
+        '200':
+          description: Updated summary lifecycle state for this meeting.
+          content:
+            application/json:
+              schema: { $ref: '../components/memory-browser.yaml#/components/schemas/MeetingSummaryRegenerateResult' }
+        '400': { $ref: '../components/common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: '../components/common.yaml#/components/responses/Unauthenticated' }
+        '404': { $ref: '../components/common.yaml#/components/responses/NotFound' }
+        '409': { $ref: '../components/common.yaml#/components/responses/Conflict' }
+        '503': { $ref: '../components/common.yaml#/components/responses/ServiceUnavailable' }
   /v0/tenants/{tenantId}/personal-profile:
     parameters:
       - $ref: '#/components/parameters/TenantId'

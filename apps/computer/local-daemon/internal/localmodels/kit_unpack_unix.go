@@ -12,19 +12,6 @@ import (
 	"time"
 )
 
-func openNewStagedFile(path string, mode os.FileMode) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
-	if err != nil {
-		return nil, err
-	}
-	// Enforce exact mode regardless of process umask.
-	if err := file.Chmod(mode); err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	return file, nil
-}
-
 func openNoFollowReadOnly(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }

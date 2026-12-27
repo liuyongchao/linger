@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LocalReleaseDescriptor } from "@linger/local-installation/release-descriptor";
 import { BundleStoreModule } from "./bundle-store.js";
@@ -13,7 +13,10 @@ import { EventBus, ModuleHost } from "./modules.js";
 import { ReleaseOrchestratorModule } from "./release-orchestrator.js";
 import {
   buildV2HealthProbes,
+  resolveActiveDaemonExecutable,
   resolveColdStartDaemonLaunch,
+  resolveEffectiveAppVersion,
+  resolveEffectiveBundleRelease,
   resolveToolsNodePath,
 } from "./v2-runtime-helpers.js";
 
@@ -585,14 +588,32 @@ describe("resolveColdStartDaemonLaunch", () => {
       env: {},
     });
     expect(sameOrNewerLaunch.source).toBe("store");
+
+    // In remote-server (Thin Client) mode, cold start ignores any local
+    // state/current.json even when its appVersion is >= shellVersion.
+    const remoteModeLaunch = await resolveColdStartDaemonLaunch({
+      home,
+      shellDaemonPath: "/shell/linger-computer-daemon",
+      shellTeamhubCliDirectory: "/shell/teamhub-cli",
+      shellVersion: "0.1.10-v2test.0",
+      isLocalMode: false,
+      platform: "darwin",
+      env: {},
+    });
+    expect(remoteModeLaunch).toEqual({
+      daemonPath: "/shell/linger-computer-daemon",
+      teamhubCliDirectory: "/shell/teamhub-cli",
+      source: "shell",
+    });
   });
 
-  it("honors LINGER_COMPUTER_DAEMON override over V2 store", async () => {
+  it("honors LINGER_COMPUTER_DAEMON override over V2 store and remote mode", async () => {
     const home = await makeTempDir("linger-cold-daemon-");
     const launch = await resolveColdStartDaemonLaunch({
       home,
       shellDaemonPath: "/shell/linger-computer-daemon",
       shellTeamhubCliDirectory: "/shell/teamhub-cli",
+      isLocalMode: false,
       env: { LINGER_COMPUTER_DAEMON: "/custom/daemon" },
     });
     expect(launch).toEqual({
@@ -600,5 +621,145 @@ describe("resolveColdStartDaemonLaunch", () => {
       teamhubCliDirectory: "/shell/teamhub-cli",
       source: "env",
     });
+  });
+});
+
+describe("effective bundle release & daemon fallback (WHI-1913)", () => {
+  it("ignores local state/current.json in remote mode even when current.json is stale or newer", async () => {
+    const readRelease = vi.fn(async () => ({
+      ...mkRelease("0.2.6", "stale"),
+      channel: "canary" as const,
+    }));
+    const readBundled = vi.fn(async () => "/home/store/backend/daemon");
+
+    expect(
+      await resolveEffectiveBundleRelease({
+        isLocalMode: () => false,
+        shellVersion: "0.2.8",
+        readRelease,
+      }),
+    ).toBeUndefined();
+    expect(
+      await resolveEffectiveAppVersion({
+        isLocalMode: () => false,
+        shellVersion: "0.2.8",
+        readCurrentVersion: async () => "0.2.9",
+      }),
+    ).toBe("0.2.8");
+    expect(
+      await resolveActiveDaemonExecutable({
+        env: {},
+        isLocalMode: () => false,
+        shellVersion: "0.2.8",
+        shellDaemonPath: "/shell/linger-computer-daemon",
+        readRelease: async () => mkRelease("0.2.9", "newer"),
+        readBundledDaemonExecutable: readBundled,
+      }),
+    ).toBe("/shell/linger-computer-daemon");
+    expect(readRelease).not.toHaveBeenCalled();
+    expect(readBundled).not.toHaveBeenCalled();
+  });
+
+  it("falls back to shellVersion and shell daemon in local mode when stale current.json lags behind shellVersion", async () => {
+    const readBundled = vi.fn(async () => "/home/store/backend/old-daemon");
+
+    expect(
+      await resolveEffectiveBundleRelease({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readRelease: async () => ({
+          ...mkRelease("0.2.6", "stale"),
+          channel: "beta" as const,
+        }),
+      }),
+    ).toBeUndefined();
+    expect(
+      await resolveEffectiveAppVersion({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readCurrentVersion: async () => "0.2.6",
+      }),
+    ).toBe("0.2.8");
+    expect(
+      await resolveActiveDaemonExecutable({
+        env: {},
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        shellDaemonPath: "/shell/linger-computer-daemon",
+        readRelease: async () => mkRelease("0.2.6", "stale"),
+        readBundledDaemonExecutable: readBundled,
+      }),
+    ).toBe("/shell/linger-computer-daemon");
+    expect(readBundled).not.toHaveBeenCalled();
+
+    // Malformed non-semver appVersion ("garbage") also fails closed to shell fallback.
+    expect(
+      await resolveEffectiveBundleRelease({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readRelease: async () => mkRelease("garbage", "bad"),
+      }),
+    ).toBeUndefined();
+    expect(
+      await resolveEffectiveAppVersion({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readCurrentVersion: async () => "garbage",
+      }),
+    ).toBe("0.2.8");
+    expect(
+      await resolveActiveDaemonExecutable({
+        env: {},
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        shellDaemonPath: "/shell/linger-computer-daemon",
+        readRelease: async () => mkRelease("garbage", "bad"),
+        readBundledDaemonExecutable: readBundled,
+      }),
+    ).toBe("/shell/linger-computer-daemon");
+    expect(readBundled).not.toHaveBeenCalled();
+  });
+
+  it("uses local V2 bundle version, channel, and daemon in local mode when release >= shellVersion", async () => {
+    const rel: LocalReleaseDescriptor = {
+      ...mkRelease("0.2.9", "active"),
+      channel: "canary",
+    };
+    expect(
+      await resolveEffectiveBundleRelease({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readRelease: async () => rel,
+      }),
+    ).toEqual(rel);
+    expect(
+      await resolveEffectiveAppVersion({
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        readCurrentVersion: async () => "0.2.9",
+      }),
+    ).toBe("0.2.9");
+    expect(
+      await resolveActiveDaemonExecutable({
+        env: {},
+        isLocalMode: () => true,
+        shellVersion: "0.2.8",
+        shellDaemonPath: "/shell/linger-computer-daemon",
+        readRelease: async () => rel,
+        readBundledDaemonExecutable: async () => "/home/store/backend/daemon",
+      }),
+    ).toBe("/home/store/backend/daemon");
+
+    // Env override still wins regardless of local/remote mode.
+    expect(
+      await resolveActiveDaemonExecutable({
+        env: { LINGER_COMPUTER_DAEMON: "/override/daemon" },
+        isLocalMode: () => false,
+        shellVersion: "0.2.8",
+        shellDaemonPath: "/shell/linger-computer-daemon",
+        readRelease: async () => rel,
+        readBundledDaemonExecutable: async () => "/home/store/backend/daemon",
+      }),
+    ).toBe(path.resolve("/override/daemon"));
   });
 });

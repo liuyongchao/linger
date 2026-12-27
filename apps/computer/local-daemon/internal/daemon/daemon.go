@@ -98,14 +98,10 @@ type Options struct {
 	// browser OAuth and API key flows.
 	RuntimeSetup RuntimeSetupManager
 	// WarmupRoomPrefix runs one detached Layer-2 cold-Room ephemeral prefix
-	// warm-up turn for a single-Agent PolyStrata Meta Room. Nil disables it.
+	// warm-up turn for a single-Agent Meta Room. Nil disables it.
 	WarmupRoomPrefix func(ctx context.Context, req RoomPrefixWarmupRequest) (int, error)
-	// ProbeRoomWarmupCapabilities probes the loaded PolyStrata server for model
-	// to gate Layer-2 warm-up on hardware, offload, and anti-eviction status.
-	ProbeRoomWarmupCapabilities func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities
-	// HostRAMBytes returns host total RAM in bytes as a fallback when PolyStrata
-	// status omits hardware RAM metadata.
-	HostRAMBytes func() uint64
+	// ProbeRoomWarmupCapabilities returns the Kit's decision for a cold Room.
+	ProbeRoomWarmupCapabilities func(ctx context.Context, model string) localmodels.RoomWarmupPlan
 	// PinnedMinimalSkills holds minimal-tier Pi skill entries currently pinned
 	// by prefix warm-up so matching Runs align their <skills> block before the
 	// static-prefix boundary.
@@ -226,6 +222,8 @@ type Daemon struct {
 	// localSpeechForwardCompat holds whether the current Agent Service declared
 	// serviceFeatureLocalSpeechForwardCompat in its welcome.
 	localSpeechForwardCompat atomic.Bool
+	remoteAudioMetadata      atomic.Bool
+	localModelsInactive      atomic.Bool
 	downloadSourceFile       string
 	legacyDownloadSourceFile string
 	downloadSourceEnv        map[string]string
@@ -350,8 +348,7 @@ type Daemon struct {
 	roomWarmupWG           sync.WaitGroup
 	cleanupWG              sync.WaitGroup
 	warmupRoomPrefix       func(ctx context.Context, req RoomPrefixWarmupRequest) (int, error)
-	probeRoomWarmupCaps    func(ctx context.Context, model string) localmodels.PolyStrataWarmupCapabilities
-	hostRAMBytesFn         func() uint64
+	probeRoomWarmupCaps    func(ctx context.Context, model string) localmodels.RoomWarmupPlan
 	roomWarmupDebounce     time.Duration
 	roomWarmupTimeout      time.Duration
 	// roomWarmupMu is strictly a leaf lock protecting Layer-2 Room prefix warm-up
@@ -485,7 +482,6 @@ func New(options Options) (*Daemon, error) {
 		runtimeSetup:             options.RuntimeSetup,
 		warmupRoomPrefix:         options.WarmupRoomPrefix,
 		probeRoomWarmupCaps:      options.ProbeRoomWarmupCapabilities,
-		hostRAMBytesFn:           options.HostRAMBytes,
 		pinnedMinimalSkills:      options.PinnedMinimalSkills,
 		welcomeRefreshStagger:    defaultWelcomeRefreshStagger,
 		contextDispatchLimit:     defaultContextDispatchLimit,

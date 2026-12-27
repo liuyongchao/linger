@@ -332,17 +332,12 @@ Gateway and runs Agents. The daemon exits with the app.
   subscription"). Every card
   carries the same mark, with no colour per source: the picked one fills
   with ink and its dot pops in, the others show only its outline.
-  The card picked first is the advice: the Local model when the
-  localmodels report recommends `local-models` with a model that runs now
-  and no subscription runtime is signed in, else Subscription (also while
-  the check runs); Model API key (`byok`) is never picked. While the check (and a first
-  download of the localmodels tool) runs, the Local model card can be
-  picked and says "Checking this computer…" with a soft shimmer, no
-  spinner and no tool names; Continue to it shows step 2's model card as
-  a shimmering outline with Change and Set up workspace off until the answer fills
-  it in. The advice settles once, when the answer arrives (the glider
-  moves); a card the person picked, or went on with, never moves by
-  itself. A local model that cannot run, or is held, shows its card
+  Subscription is initially selected. Probe subscription CLIs independently
+  on entry. Only a Local model selection or recheck may start the local
+  eligibility check and any required Kit download. During that check the card
+  says "Checking this computer…" and the model details stay disabled until
+  the answer arrives. Do not move a selection when a probe completes.
+  A local model that cannot run, or is held, shows its card
   disabled ("Not available here" or "Temporarily unavailable") with the reason and any
   Check again / driver actions inside the Local model card itself (keeping
   step 1 card heights and stage top offset stable across check completion),
@@ -603,8 +598,8 @@ Gateway and runs Agents. The daemon exits with the app.
   `com.apple.quarantine` before running recursive `xattr -dr`. Before
   `UpdaterModule` announces an unpacked macOS bundle or Windows archive `ready`,
   `prepareUpdateTool` (resolving `resources/app/dist/installer` on Windows and
-  `Contents/Resources/app/dist/installer` on macOS) best-effort pre-fetches
-  that bundle's pinned `localmodels` tool (explicitly with `origin: "bundled"`
+  `Contents/Resources/app/dist/installer` on macOS) only pre-fetches
+  a local deployment's pinned `localmodels` tool (explicitly with `origin: "bundled"`
   so the incoming Shell's bundled archive stages cleanly without colliding with
   or mutating the running Shell's `<home>/tools/localmodels/active.json`) into
   the enrolled local installation's tool cache, pre-stages the staged bundle's packed source
@@ -614,8 +609,13 @@ Gateway and runs Agents. The daemon exits with the app.
   `<defaultHome>/desktop/node/v<version>/node.exe` on Windows, or
   `runtime/bin/node` to `.../bin/node` on macOS, logged as
   `local_server.update_node_prepared`) without mutating setup/resume progress or
-  getting deleted by background pruning (failures warn as
-  `update.prepare_failed` without blocking the app update). A prune never removes a folder a running process
+  getting deleted by background pruning. Preparation failures normally warn
+  as `update.prepare_failed`. If an on-device deployment lacks a compatible
+  installed Kit, a missing or unverifiable replacement blocks readiness.
+  An independent Kit source uses the saved Pi profile without requiring
+  local Kit installation or repair. Preserve the
+  running installation until the replacement is available.
+  A prune never removes a folder a running process
   still starts from (`foldersInUse`; when processes cannot be listed, it
   removes nothing) and logs `local_server.source_in_use` instead. To keep a retired source folder
   during cleanup, create an empty `.linger-keep` in `<home>/desktop/source/<archive-hash-prefix>/`
@@ -783,7 +783,16 @@ Gateway and runs Agents. The daemon exits with the app.
   `${version}-`), atomically swaps and deletes the superseded stage once
   `prepareUpdate` completes, and aborts in-flight `prepareUpdate` while
   discarding the newer stage if `install()` enters `waiting`/`installing`
-  first. On installed Windows builds (`windows-setup` with
+  first. Scheduled background checks in both `UpdaterModule` and
+  `BundleUpdaterModule` stay silent on check/download failures (logging with
+  deduplication and backing off via `#consecutiveCheckFailures` /
+  `#consecutiveFailures` while preserving the last known state instead of
+  surfacing red orb/sheet/tray errors), while manual `check()` calls (including
+  a manual call coalescing onto an in-flight background check) and `install()`
+  failures attach `phase` (`"check"` | `"install"`) and `errorCode`
+  (`"network"` | `"server"` | `"unknown"`) so the UI and tray render distinct,
+  friendly localized messages without exposing raw `net::ERR_*` or HTTP status
+  strings. On installed Windows builds (`windows-setup` with
   `installDir`), when the signed manifest includes `win32-x64-archive`
   (`archivePackageFor`, pointing to `Linger-<ver>-windows-x64-portable.zip`
   while keeping `win32-x64` at `setup.exe` for older clients), it downloads and
@@ -800,6 +809,50 @@ Gateway and runs Agents. The daemon exits with the app.
   warm local services running. When `win32-x64-archive` or `installDir` is
   absent, it falls back cleanly to downloading and running `setup.exe`
   (`/update /relaunch`).
+  Staged shell update persistence and startup recovery live in
+  `src/main/staged-update-store.ts`: once a shell package is verified,
+  extracted, and prepared, `UpdaterModule` atomically persists schema-1
+  metadata (`mode`, `version`, `path`, target bundle/installDir, and `pkg`
+  digest/size) to `<userData>/updates/staged-update.json`. On startup,
+  `UpdaterModule.start()` restores valid stages back to `ready` after strict
+  regular-file, version (`> current`), path-confinement, exact
+  `.Linger-update-<version>` wrapper, and on-disk integrity checks (non-empty
+  non-symlink app bundle, `verifyStagedWindowsApp`, or streaming SHA-256 for
+  `windows-setup`), discarding obsolete/invalid metadata cleanly; `#cleanup()`
+  protects both the active staged directory and `staged-update.json`, and
+  `check()` / `applyVerifiedShell()` reuse same-version/same-digest stages
+  with zero bytes downloaded (discarding and re-downloading only if the signed
+  manifest changes digest). After spawning the detached Windows archive helper
+  or `setup.exe`, `staged-update.json` intentionally stays on disk: if the
+  external apply succeeds, the upgraded version discards the obsolete metadata
+  on next launch; if the external helper fails or rolls back after exit, the
+  previous version recovers the intact staged folder back into `ready` without
+  re-downloading.
+  Quit-time `waiting` shell update orchestration, unified interactive quit
+  confirmation (`createQuitConfirmationCoordinator`), and localized
+  quit-and-update confirmation copy live in `src/main/quit-update-apply.ts`
+  (`dialogs.messages.ts` and `zh-CN.json`): both UI quit entry points (Tray
+  Quit, window close without tray) and OS-level `before-quit` triggers
+  (macOS `Cmd+Q`, Application Menu Quit, Dock Quit) route through the same
+  confirmation gate whenever tasks are busy, a V2 update is transitioning, or a
+  `waiting` shell update will apply on quit (deferring the modal alert off the
+  synchronous `before-quit` turn so AppKit processes `event.preventDefault()`
+  first, while programmatic quits — `--quit`, `--quit --keep-services`,
+  `requestRestart()`, `requestUpdateQuit()` — and confirmed quits bypass via
+  `AppLifecycle.shouldBypassQuitConfirmation()` / `confirmQuit()`). Once
+  confirmed (or when non-interactive), explicit quit (`before-quit` with
+  `stopReason === "quit"`, excluding `--quit --keep-services` and
+  restart/update flows) calls `updater.prepareQuit()` synchronously to detach
+  `runtime.activity` listeners (and `AppLifecycle.requestRestart()` ignores
+  late restart requests once quitting or confirmed), waits for local models,
+  daemon tasks, and local services to stop, and calls
+  `updater.applyWaitingOnQuit({ relaunch })` to complete the swap (macOS `.app`
+  bundle swap in-process, or Windows archive
+  detached helper with `relaunch: false` unless reopened mid-quit). Swap
+  failures log `update.quit_apply_failed` and preserve valid staged artifacts
+  for next-launch recovery without blocking app exit; non-`waiting` (`ready`)
+  updates and legacy `windows-setup` installers stay persisted on disk without
+  applying or popping a GUI wizard on quit.
   Windows refuses to rename a directory that is any process's cwd, so on
   Windows `main()` also moves the main process's cwd from `installDir` to
   `<userData>` (`working-directory.ts`) before any module starts, so the
@@ -1383,13 +1436,21 @@ Gateway and runs Agents. The daemon exits with the app.
   during pre-enrollment Setup, and skipping when
   `<active home>/installer/stop-completed.json` already records a full clean
   stop including local models since quit began), stops all modules in
-  `ModuleHost.stop("quit")` (`ComputerDaemon` and `WindowManager`), and then
+  `ModuleHost.stop("quit")` (`ComputerDaemon` — using `DAEMON_STOP_GRACE_MS`
+  of 8 s and `DAEMON_STOP_TIMEOUT_MS` of 12 s above Pi's 7.1 s `stopTree`
+  budget, terminating hung Windows daemons via `windowsTreeTermination`
+  `taskkill /PID /T /F`, and sending `{"type":"shutdown","stop_managed_services":true}`
+  only on explicit `"quit"` so agent-started `ManagedServiceRegistry` services
+  stop on quit while surviving `"update"` — and `WindowManager`), and then
   runs `LocalServer.stopLocalServicesOnQuit({ requestedAt })` outside
-  `ModuleHost`'s 5 s module timeout. It waits briefly for any aborted
+  `ModuleHost`'s 5 s default module timeout. It waits briefly for any aborted
   `--resume` / fast-ready reconcile child to exit (`SIGTERM` with `SIGKILL`
   escalation), then runs
   `installer.js --home <default home> [--extra-home <custom>] [--requested-at <epoch-ms>] --stop [--skip-localmodels] --instance desktop`
-  under `ELECTRON_RUN_AS_NODE` with output in `<active home>/installer/quit-stop.log`
+  using the shared `<home>/desktop/node/v*/node.exe` on Windows when staged
+  (avoiding holding an `installDir\Linger.exe` image handle if teardown exceeds
+  20 s) or `ELECTRON_RUN_AS_NODE` otherwise, with output in
+  `<active home>/installer/quit-stop.log`
   (skipping the spawn if `<active home>/installer/stop-completed.json` already
   records a clean stop covering every target home — and local models too when
   `--skip-localmodels` is omitted — since quit began, so a preserved older
@@ -1487,10 +1548,15 @@ Gateway and runs Agents. The daemon exits with the app.
   `<userData>/artifact-files/v-<versionId>/`, while mutable unversioned
   documents always re-fetch fresh from `/v0/documents/{documentId}/downloads`.
   User downloads are placed atomically without clobbering in the OS Downloads
-  directory (`placeFileWithoutClobber`). Direct launches via `shell.openPath`
-  (or Linux `xdg-open`) enforce the canonical `@linger/service-kit/executable-artifact`
-  blocklist against request metadata, server `Content-Type` /
-  `Content-Disposition` headers, and final on-disk filenames.
+  directory (`placeFileWithoutClobber`). HTML artifacts (`.html`/`.htm`) opened
+  via `openWithDefaultApp` request a signed `/v0/document-versions/{id}/preview-sessions`
+  URL and launch the system browser (`shell.openExternal` / Linux `xdg-open`)
+  directly on the preview HTTP origin instead of `file://`, preserving
+  `isSecureContext` and relative sibling assets. Direct launches via
+  `shell.openPath` (or Linux `xdg-open`) enforce the canonical
+  `@linger/service-kit/executable-artifact` blocklist against request metadata,
+  server `Content-Type` / `Content-Disposition` headers, and final on-disk
+  filenames.
 - `context-menu.ts` (`src/main/context-menu.ts`) attaches a localized native
   Electron `context-menu` handler to the main content view (providing Copy
   Image, Save Image As…, Copy Link Address, and standard text edit items while
@@ -1566,8 +1632,25 @@ building a package.
   section, which the daemon's model library runs. Every `--resume` reports
   the runtime again; a change updates `runtimeEnvironment` and restarts the
   daemon once its tasks end (`computer.runtime`), so an install from before
-  the daemon knew the tool gains it. Non-local installs (BYOK / subscription)
-  skip downloading a missing `localmodels` kit during setup and resume; when
+  the daemon knew the tool gains it. Managed local setup and fast resume
+  wait for a usable Kit before Ready. A persisted source takes precedence over
+  the original setup choice. Subscription and BYOK need no local Kit or Python
+  for discovery, activation or resume. These sources never trigger a new Kit
+  installation. Desktop offers the onboarding package over stdio
+  (`localmodels.prepare.v1`) only when the Daemon shares its model state
+  directory. A separately enrolled Computer uses its own signed installer
+  without changing the model state directory or the saved source.
+  Include an independently installed local library or speech Kit
+  in Desktop update planning and online background repair, even when the active
+  chat source is remote. Persist `pendingKitRepairHome` in Desktop settings when
+  retiring stale paths so an interrupted repair survives restart. Only that home
+  remains eligible until a verified replacement is adopted or setup is reset.
+  Offline resume preserves working library paths
+  without downloading a replacement for a remote chat source. Subscription repairs must use and retain the same
+  instance account profile as discovery. Local deployments require Kit
+  `0.2.10rc1` or later with a native adapter and `engine-update-policy.json`. The Daemon
+  validates both policies. Resolve an older pin through the signed Computer
+  updater when no compatible active Kit exists. When
   `--resume` omits `LINGER_LOCALMODELS_*` on a shell upgrade because the newly
   pinned kit is not yet staged, `#adoptRuntime` preserves existing verified
   `LINGER_LOCALMODELS_*` paths on disk instead of wiping them (avoiding an
@@ -1585,7 +1668,10 @@ building a package.
   `local_server.background_tool_failed` on error without leaving Ready), and
   emits `computer.runtime`. Local model startup restore runs inside
   the Go Computer Daemon itself and republishes snapshots and the Pi model
-  catalog in-place without restarting the daemon.
+  catalog in-place without restarting the daemon. The first daemon launch
+  waits for a managed local source upgrade to adopt its runtime and gateway.
+  A remote chat source or unchanged source does not wait for service resume.
+  Release the startup wait on failure as well as success.
 - `LINGER_BUNDLED_LOCALMODELS_KIT_DIR`: optional packaging-time directory
   holding `<target>.tgz` (and `runtimes/<target>.tgz` when `localmodelsTool`
   pins `pythonRuntime` for `npm-package-v2`) matching `distribution/<target>.json`'s

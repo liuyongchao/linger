@@ -380,8 +380,8 @@ function formatLiveToolDefinition(tool: VoiceLiveLlmToolDef): string {
 }
 
 /**
- * Appends generic JSON tool-calling instructions and structurally compact tool
- * signatures for Standard (cascaded) Live turns without altering description prose.
+ * Put the response format and tool catalog before the call-specific instructions
+ * so warm-up and real turns share the same prefix across calls.
  */
 export function buildLiveToolInstructions(
   baseInstructions: string,
@@ -390,8 +390,6 @@ export function buildLiveToolInstructions(
   if (tools.length === 0) return baseInstructions;
   const catalog = tools.map(formatLiveToolDefinition).join("\n");
   return [
-    baseInstructions,
-    "",
     "## Structured Turn Response",
     'Return ONLY a single JSON object like `{"speech":"...","tool_calls":[]}` with `speech` first and `tool_calls` second; never output the JSON schema itself.',
     "- Put what you say aloud right now in `speech` (plain spoken prose, no Markdown or tags).",
@@ -401,6 +399,8 @@ export function buildLiveToolInstructions(
     "",
     "## Available Tools",
     catalog,
+    "",
+    baseInstructions,
   ].join("\n");
 }
 

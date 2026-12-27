@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/artifact"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/netguard"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/redact"
 )
@@ -649,20 +650,20 @@ func hubTargets(hub, region string) []string {
 }
 
 func resolveSearchRegion(req CustomHubSearchRequest) string {
-	if region := parseExplicitRegion(req.Region); region != "" {
+	if region := artifact.ExplicitRegion(req.Region); region != "" {
 		return region
 	}
 	regionFile := strings.TrimSpace(req.RegionFile)
 	legacyFile := strings.TrimSpace(req.LegacyRegionFile)
 	if regionFile == "" && legacyFile == "" {
-		if stateDir, ok := lookupEnvCaseInsensitive(req.Env, "LINGER_LOCALMODELS_STATE"); ok {
+		if stateDir, ok := artifact.LookupEnv(req.Env, "LINGER_LOCALMODELS_STATE"); ok {
 			if trimmed := strings.TrimSpace(stateDir); filepath.IsAbs(trimmed) {
 				regionFile = InstallerRegionFile(trimmed)
 				legacyFile = LegacyRuntimeRegionFile(trimmed)
 			}
 		}
 	}
-	state := ReadDownloadSourceState(req.Env, regionFile, legacyFile, time.Now().UTC())
+	state := artifact.ReadDownloadSourceState(req.Env, regionFile, legacyFile, time.Now().UTC())
 	if state.EffectiveRegion != "" {
 		return state.EffectiveRegion
 	}

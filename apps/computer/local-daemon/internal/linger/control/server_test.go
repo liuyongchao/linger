@@ -260,15 +260,17 @@ func TestServerLocalModelsStopAndShutdownOptions(t *testing.T) {
 		}
 	})
 
-	t.Run("POST /shutdown defaults stop_localmodels to false and honors true", func(t *testing.T) {
+	t.Run("POST /shutdown honors stop_localmodels and stop_managed_services", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			body json.RawMessage
-			want bool
+			name        string
+			body        json.RawMessage
+			wantModels  bool
+			wantManaged bool
 		}{
-			{name: "empty body defaults false", body: nil, want: false},
-			{name: "explicit false", body: json.RawMessage(`{"stop_localmodels":false}`), want: false},
-			{name: "explicit true", body: json.RawMessage(`{"stop_localmodels":true}`), want: true},
+			{name: "empty body defaults false", body: nil, wantModels: false, wantManaged: false},
+			{name: "explicit false", body: json.RawMessage(`{"stop_localmodels":false,"stop_managed_services":false}`), wantModels: false, wantManaged: false},
+			{name: "explicit stop_localmodels true", body: json.RawMessage(`{"stop_localmodels":true}`), wantModels: true, wantManaged: false},
+			{name: "explicit stop_managed_services true", body: json.RawMessage(`{"stop_managed_services":true}`), wantModels: false, wantManaged: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				controller := &fakeController{shutdownDone: make(chan ShutdownOptions, 1)}
@@ -291,8 +293,8 @@ func TestServerLocalModelsStopAndShutdownOptions(t *testing.T) {
 				}
 				select {
 				case opts := <-controller.shutdownDone:
-					if opts.StopLocalModels != tc.want {
-						t.Fatalf("StopLocalModels = %v, want %v", opts.StopLocalModels, tc.want)
+					if opts.StopLocalModels != tc.wantModels || opts.StopManagedServices != tc.wantManaged {
+						t.Fatalf("opts = %+v, want StopLocalModels=%v StopManagedServices=%v", opts, tc.wantModels, tc.wantManaged)
 					}
 				case <-time.After(2 * time.Second):
 					t.Fatal("timed out waiting for shutdown callback")

@@ -5,7 +5,6 @@ import {
   resolveDaemonExecutable,
 } from "./daemon-executable.js";
 import type { InstallerEvent } from "./events.js";
-import type { LocalmodelsComputerTool } from "./localmodels-computer.js";
 import type { DaemonProbeRuntimeKind } from "./daemon-runtime-probe.js";
 import { runProcess } from "./process.js";
 
@@ -15,8 +14,7 @@ export type DaemonRuntimeSetupRuntime = "codex" | "claude" | "antigravity";
 
 /**
  * Subscription runtimes managed through `linger-computer-daemon runtime-setup`.
- * Pi is strictly Linger-managed for Local Models and BYOK via bundled Pi or
- * direct `localmodels harness` installation, never `runtime-setup`.
+ * The daemon discovers Pi in the Computer bundle or an existing installation.
  */
 export function isDaemonRuntimeSetupRuntime(
   runtime: DaemonProbeRuntimeKind,
@@ -69,8 +67,6 @@ export interface DaemonRuntimeSetupEvent {
 export interface DaemonRuntimeInstallOptions {
   readonly runtime: DaemonProbeRuntimeKind;
   readonly harnessRoot: string;
-  readonly tool?: LocalmodelsComputerTool;
-  readonly nodeExecutable?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly daemonExecutable?: string;
   readonly platform?: NodeJS.Platform;
@@ -115,7 +111,7 @@ export function parseDaemonRuntimeSetupEvent(
 /**
  * Installs or updates a runtime by delegating to
  * `linger-computer-daemon runtime-setup install --jsonl`, reusing the exact
- * same Go `runtimesetup.Manager` + `localmodels harness` pipeline as the
+ * same Go `runtimesetup.Manager` and native installer as the
  * resident daemon. Returns `null` when no daemon executable is available.
  */
 export async function installRuntimeWithDaemon(
@@ -139,25 +135,6 @@ export async function installRuntimeWithDaemon(
     path.resolve(options.harnessRoot),
     "--jsonl",
   ];
-  if (options.tool) {
-    args.push(
-      "--python",
-      options.tool.python,
-      "--module-dir",
-      options.tool.moduleDirectory,
-      "--state-dir",
-      options.tool.stateDirectory,
-    );
-    if (options.tool.baseDirectory) {
-      args.push("--base-dir", options.tool.baseDirectory);
-    }
-  }
-  if (
-    options.nodeExecutable &&
-    isAbsoluteForPlatform(options.nodeExecutable, platform)
-  ) {
-    args.push("--node", options.nodeExecutable);
-  }
 
   let buffer = "";
   let finalResult: DaemonRuntimeInstallResult | undefined;
@@ -235,7 +212,7 @@ export async function installRuntimeWithDaemon(
       `Runtime ${options.runtime} setup failed (exit ${outcome.code}).`;
     throw Object.assign(new Error(message), { code });
   }
-  if (!finalResult || !finalResult.installed) {
+  if (!finalResult?.installed || !finalResult.executable) {
     throw Object.assign(
       new Error(
         `Runtime ${options.runtime} did not report an installed executable.`,

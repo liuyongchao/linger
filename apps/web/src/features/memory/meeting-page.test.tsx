@@ -669,6 +669,312 @@ describe("MeetingPage", () => {
     );
     expect(downloadedText).not.toContain("[R1]");
   });
+
+  it("shows unavailable state and stops polling when no active summary job will run", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const runtime = await loggedInRuntime();
+    const base = meetingEntry();
+    const entry = meetingEntry({
+      meeting: { ...base.meeting!, summary_status: "unavailable" },
+    });
+    const detailReads = vi.fn<TestRouteHandler>(() => entry);
+    runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => ({
+      items: query.get("kind") === "meeting" ? [entry] : [],
+    }));
+    serveMemoryEntry(runtime, detailReads);
+
+    renderPage(runtime, `?entry=${entry.id}&file=summary`);
+    expect(
+      await screen.findByText(
+        "No summary is available for this meeting. The transcript and recording are ready.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/The summary is still being written/)).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Meeting recording" }),
+    ).toBeInTheDocument();
+
+    const settledReads = detailReads.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(detailReads).toHaveBeenCalledTimes(settledReads);
+  });
+
+  it("polls while pending and stops once summary_status transitions to unavailable", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const runtime = await loggedInRuntime();
+    const base = meetingEntry();
+    let current = meetingEntry({
+      meeting: { ...base.meeting!, summary_status: "pending" },
+    });
+    const detailReads = vi.fn<TestRouteHandler>(() => current);
+    runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => ({
+      items: query.get("kind") === "meeting" ? [current] : [],
+    }));
+    serveMemoryEntry(runtime, detailReads);
+
+    renderPage(runtime, `?entry=${current.id}&file=summary`);
+    expect(
+      await screen.findByText(/The summary is still being written/),
+    ).toBeVisible();
+
+    current = meetingEntry({
+      meeting: { ...base.meeting!, summary_status: "unavailable" },
+    });
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(
+      await screen.findByText(
+        "No summary is available for this meeting. The transcript and recording are ready.",
+      ),
+    ).toBeVisible();
+
+    const settledReads = detailReads.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(detailReads).toHaveBeenCalledTimes(settledReads);
+  });
+
+  it("regenerates an unavailable summary when can_regenerate is true and resumes polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const runtime = await loggedInRuntime();
+    const base = meetingEntry();
+    let current = meetingEntry({
+      meeting: {
+        ...base.meeting!,
+        summary_status: "unavailable",
+        can_regenerate: true,
+      },
+    });
+    let resolveRegenerate!: (value: unknown) => void;
+    const regeneratePost = vi.fn<TestRouteHandler>(
+      () =>
+        new Promise((resolve) => {
+          resolveRegenerate = resolve;
+        }),
+    );
+    const detailReads = vi.fn<TestRouteHandler>(() => current);
+    runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => ({
+      items: query.get("kind") === "meeting" ? [current] : [],
+    }));
+    serveMemoryEntry(runtime, detailReads);
+    runtime.server.on(
+      "POST",
+      "/v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate",
+      regeneratePost,
+    );
+
+    renderPage(runtime, `?entry=${current.id}&file=summary`);
+    const button = await screen.findByRole("button", {
+      name: "Regenerate summary",
+    });
+    expect(button).toBeEnabled();
+
+    // Single-submit guard disables while request is in flight.
+    fireEvent.click(button);
+    await waitFor(() => expect(regeneratePost).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByRole("button", { name: "Regenerating…" }),
+    ).toBeDisabled();
+
+    // Server accepts regeneration -> UI flips to pending and resumes 15s polling.
+    current = meetingEntry({
+      meeting: {
+        ...base.meeting!,
+        summary_status: "pending",
+        can_regenerate: false,
+      },
+    });
+    await act(async () => {
+      resolveRegenerate({
+        capture_id: base.meeting!.capture_id,
+        summary_status: "pending",
+      });
+    });
+    expect(
+      await screen.findByText(/The summary is still being written/),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Regenerat/ })).toBeNull();
+
+    const readsAfterRegenerate = detailReads.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(detailReads.mock.calls.length).toBeGreaterThan(readsAfterRegenerate);
+  });
+
+  it("hides the regenerate button when can_regenerate is false and shows inline alert on failure", async () => {
+    const runtime = await loggedInRuntime();
+    const base = meetingEntry();
+    const nonRegenerable = meetingEntry({
+      id: "meeting_noregen",
+      meeting: {
+        ...base.meeting!,
+        capture_id: "capture_noregen",
+        summary_status: "unavailable",
+        can_regenerate: false,
+      },
+    });
+    const regenerable = meetingEntry({
+      id: "meeting_regen",
+      meeting: {
+        ...base.meeting!,
+        capture_id: "capture_regen",
+        summary_status: "unavailable",
+        can_regenerate: true,
+      },
+    });
+    serveMeetings(runtime, [nonRegenerable, regenerable]);
+    runtime.server.on(
+      "POST",
+      "/v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate",
+      () =>
+        teamHubErrorResponse(
+          409,
+          "MEETING_SUMMARY_REGENERATION_UNAVAILABLE",
+          "Cannot regenerate.",
+        ),
+    );
+
+    const router = renderPage(
+      runtime,
+      `?entry=${nonRegenerable.id}&file=summary`,
+    );
+    await screen.findByText(
+      "No summary is available for this meeting. The transcript and recording are ready.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Regenerate summary" }),
+    ).toBeNull();
+
+    await act(() =>
+      router.navigate(
+        `/t/tenant-northstar/library/meetings?entry=${regenerable.id}&file=summary`,
+      ),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Regenerate summary",
+    });
+    fireEvent.click(button);
+    expect(
+      await screen.findByText(
+        "Could not start summary regeneration. Try again.",
+      ),
+    ).toHaveAttribute("role", "alert");
+    expect(
+      screen.getByRole("button", { name: "Regenerate summary" }),
+    ).toBeEnabled();
+
+    // Switching away and returning clears the stale transient error alert.
+    await act(() =>
+      router.navigate(
+        `/t/tenant-northstar/library/meetings?entry=${nonRegenerable.id}&file=summary`,
+      ),
+    );
+    await act(() =>
+      router.navigate(
+        `/t/tenant-northstar/library/meetings?entry=${regenerable.id}&file=summary`,
+      ),
+    );
+    await screen.findByRole("button", { name: "Regenerate summary" });
+    expect(
+      screen.queryByText("Could not start summary regeneration. Try again."),
+    ).toBeNull();
+  });
+
+  it("keeps single-submit disabled across meeting switches and refreshes into ready when already completed", async () => {
+    const runtime = await loggedInRuntime();
+    const base = meetingEntry();
+    const meetingA = meetingEntry({
+      id: "meeting_a",
+      meeting: {
+        ...base.meeting!,
+        capture_id: "capture_a",
+        summary_status: "unavailable",
+        can_regenerate: true,
+      },
+    });
+    const meetingB = meetingEntry({
+      id: "meeting_b",
+      meeting: {
+        ...base.meeting!,
+        capture_id: "capture_b",
+        summary_status: "unavailable",
+        can_regenerate: true,
+      },
+    });
+    let currentA = meetingA;
+    let resolveA!: (value: unknown) => void;
+    const regeneratePost = vi.fn<TestRouteHandler>(
+      () =>
+        new Promise((resolve) => {
+          resolveA = resolve;
+        }),
+    );
+    runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => ({
+      items: query.get("kind") === "meeting" ? [currentA, meetingB] : [],
+    }));
+    serveMemoryEntry(runtime, ({ params }) =>
+      params.entryId === meetingA.id ? currentA : meetingB,
+    );
+    runtime.server.on(
+      "POST",
+      "/v0/tenants/{tenantId}/me/meetings/{captureSessionId}/summary/regenerate",
+      regeneratePost,
+    );
+
+    const router = renderPage(runtime, `?entry=${meetingA.id}&file=summary`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Regenerate summary" }),
+    );
+    await waitFor(() => expect(regeneratePost).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByRole("button", { name: "Regenerating…" }),
+    ).toBeDisabled();
+
+    // Switch to Meeting B (not regenerating -> enabled) and back to Meeting A (still regenerating -> disabled).
+    await act(() =>
+      router.navigate(
+        `/t/tenant-northstar/library/meetings?entry=${meetingB.id}&file=summary`,
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Regenerate summary" }),
+    ).toBeEnabled();
+
+    await act(() =>
+      router.navigate(
+        `/t/tenant-northstar/library/meetings?entry=${meetingA.id}&file=summary`,
+      ),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Regenerating…" }),
+    ).toBeDisabled();
+
+    // Server returns idempotent "ready" -> open reader refreshes to show the finished summary.
+    currentA = meetingEntry(
+      {
+        id: "meeting_a",
+        content: "## Decisions\n\nSummary already completed.",
+        meeting: {
+          ...base.meeting!,
+          capture_id: "capture_a",
+          summary_ready: true,
+          summary_status: "ready",
+          can_regenerate: false,
+        },
+      },
+      true,
+    );
+    await act(async () => {
+      resolveA({ capture_id: "capture_a", summary_status: "ready" });
+    });
+    expect(await screen.findByText("Summary already completed.")).toBeVisible();
+  });
 });
 
 async function loggedInRuntime() {

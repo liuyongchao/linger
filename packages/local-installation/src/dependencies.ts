@@ -1,11 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { runProcess } from "./process.js";
+import type { ModelSourceMode } from "./daemon-model-source.js";
 import { privateDirectory } from "./instance.js";
 import type { InstallOutcome, InstallerEvent } from "./events.js";
 import {
   installNativeRuntime,
-  runtimeFailureCode,
   runtimeVersionFailure,
   type RuntimeDependencies,
 } from "./managed-runtimes.js";
@@ -14,31 +13,20 @@ export type Dependency = "codex" | "claude" | "pi" | "antigravity";
 export interface PreparationOptions {
   home: string;
   dependency: Dependency;
+  source?: ModelSourceMode;
   signal: AbortSignal;
   onEvent: (event: InstallerEvent) => void;
   interactive?: boolean;
   /** Desktop installers use the OS agent; passwords never pass through Linger. */
   env?: NodeJS.ProcessEnv;
-  /**
-   * Optional lazy environment resolver evaluated only when falling through to
-   * `localmodels harness plan` / `apply` so fast-bind and compatible-reuse paths
-   * avoid eager runtime environment probes.
-   */
   resolveEnv?: () => Promise<NodeJS.ProcessEnv>;
   platform?: NodeJS.Platform;
-  /**
-   * When true for `pi`, binds the verified bundled Pi directly instead of
-   * running `localmodels harness plan` and `apply` when no higher-precedence
-   * Pi exists.
-   */
-  skipHarnessWhenBundledPiMatches?: boolean;
 }
 export async function prepareDependencies(
   options: PreparationOptions,
   dependencies: RuntimeDependencies = {},
 ): Promise<InstallOutcome> {
   options.signal.throwIfAborted();
-  const run = dependencies.run ?? runProcess;
   const stage = "runtime";
   const emit = (state: InstallerEvent["state"], message: string) =>
     options.onEvent({ kind: "stage", stage, state, message });
@@ -59,10 +47,11 @@ export async function prepareDependencies(
   }
   try {
     emit("running", `Preparing the native ${options.dependency} runtime…`);
-    return await installNativeRuntime(options.dependency, options, {
-      ...dependencies,
-      run,
-    });
+    return await installNativeRuntime(
+      options.dependency,
+      options,
+      dependencies,
+    );
   } catch (error) {
     options.signal.throwIfAborted();
     const versionFailure = runtimeVersionFailure(error);
@@ -74,7 +63,6 @@ export async function prepareDependencies(
     emit("failed", message);
     const code =
       versionFailure?.code ??
-      runtimeFailureCode(error) ??
       ((error as { code?: unknown } | null)?.code === "COMMAND_TIMEOUT"
         ? "COMMAND_TIMEOUT"
         : undefined);

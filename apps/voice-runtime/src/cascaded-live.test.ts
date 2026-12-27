@@ -3050,6 +3050,58 @@ describe("CascadedLiveSession", () => {
     await session.close();
   });
 
+  it("lets the first turn continue from a slow warm-up instead of restarting it", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "performance"],
+    });
+    const llmCalls: CascadedLlmTurnInput[] = [];
+    const session = await CascadedLiveSession.open({
+      asr: createFakeAsr().provider,
+      vad: createScriptedVad([]),
+      eotDetector: { predict: async () => 0.9 },
+      warmUpLlm: true,
+      setup: { instructions: "Speak concisely.", tools: [], history: [] },
+      llmStream: async function* (input) {
+        llmCalls.push(input);
+        if (llmCalls.length === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 40_000));
+          // A read-only warm-up has no reply but keeps its resident session.
+          yield {
+            type: "error",
+            code: "invalid_output",
+            message: "empty",
+            statefulSession: true,
+            sessionInstanceId: "warmed",
+          };
+          return;
+        }
+        yield { type: "delta", text: "Hello." };
+        yield { type: "done", statefulSession: true };
+      },
+      tts: {
+        synthesize: async () => ({
+          pcm: syntheticSpeechPcm(0.1),
+          sampleRate: 24_000,
+        }),
+      },
+    });
+    onTestFinished(async () => {
+      vi.useRealTimers();
+      await session.close();
+    });
+    session.respond();
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(llmCalls).toHaveLength(1);
+    expect(llmCalls[0]?.timeoutMs).toBe(45_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(llmCalls).toHaveLength(2);
+    expect(llmCalls[0]?.signal.aborted).toBe(false);
+    expect(llmCalls[1]).toMatchObject({
+      sessionKey: llmCalls[0]?.sessionKey,
+      expectedSessionInstanceId: "warmed",
+    });
+  });
+
   it("rotates sessionKey and proceeds cleanly if background LLM warm-up stalls past budget", async () => {
     const asr = createFakeAsr();
     const vad = createScriptedVad([]);

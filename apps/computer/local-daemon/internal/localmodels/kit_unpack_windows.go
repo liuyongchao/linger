@@ -14,10 +14,6 @@ import (
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 )
 
-func openNewStagedFile(path string, mode os.FileMode) (*os.File, error) {
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-}
-
 func openNoFollowReadOnly(path string) (*os.File, error) {
 	info, err := os.Lstat(path)
 	if err != nil {

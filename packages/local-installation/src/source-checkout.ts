@@ -1,4 +1,4 @@
-import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import {
@@ -11,15 +11,19 @@ import {
   type InstanceLockOptions,
 } from "./instance.js";
 import {
+  collectReservedInstancePorts,
+  collectReservedInstancePortsDetailed,
+  documentPreviewEnvironment,
+  prepareDocumentPreviewSettings,
+} from "./native-document-preview.js";
+import {
   liveKitEnvironment,
   prepareLiveKitSettings,
-  readLiveKitSettings,
   type LiveKitSettings,
 } from "./native-livekit.js";
 import { hasNativeSearchToolsForHost } from "./native-dependencies.js";
 import {
   prepareRustXNGSettings,
-  readRustXNGSettings,
   rustXNGEnvironment,
   type RustXNGSettings,
 } from "./native-rustxng.js";
@@ -86,9 +90,7 @@ export interface SourceInstallOptions {
   // Cold-resume restarts of an existing checkout reuse an installed runtime
   // after one inspection and overlap runtime preparation with service startup.
   resume?: boolean;
-  // Cross-version updates onto a new checkout skip `localmodels harness plan`
-  // and `apply` when the daemon probe confirms an already-installed runtime
-  // meets the pinned runtime baseline.
+  // Reuse installations that meet the daemon compatibility requirements.
   reuseInstalledIfCompatible?: boolean;
   // A start from the saved setup (a resume, including the first one after an
   // app update onto a new checkout) reports local models that do not come
@@ -291,38 +293,8 @@ export async function prepareSourceConfiguration(
         "Instance is already bound to another release or checkout; select a new instance.",
       );
     // The ports every other instance of this home keeps, Native LiveKit's too.
-    const reservedPorts = async () => {
-      const reserved = new Set<number>([
-        instance.port,
-        ...Object.values(instance.source?.ports ?? {}),
-      ]);
-      for (const name of await readdir(path.dirname(instance.root))) {
-        if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || name === instance.name)
-          continue;
-        const other = await loadInstance({
-          name,
-          home: path.resolve(instance.root, "../.."),
-        });
-        if (other) {
-          reserved.add(other.port);
-          for (const port of Object.values(other.source?.ports ?? {}))
-            reserved.add(port);
-          const livekit = await readLiveKitSettings(other.root).catch(
-            () => undefined,
-          );
-          if (livekit) reserved.add(livekit.httpPort).add(livekit.rtcPort);
-          const rustxng = await readRustXNGSettings(other.root).catch(
-            () => undefined,
-          );
-          if (rustxng) reserved.add(rustxng.httpPort);
-        }
-      }
-      const livekit = await readLiveKitSettings(instance.root);
-      if (livekit) reserved.add(livekit.httpPort).add(livekit.rtcPort);
-      const rustxng = await readRustXNGSettings(instance.root);
-      if (rustxng) reserved.add(rustxng.httpPort);
-      return reserved;
-    };
+    const reservedPorts = (options?: { excludeOwnDocumentPreview?: boolean }) =>
+      collectReservedInstancePorts(instance, options);
     if (!instance.source) {
       const reserved = await reservedPorts();
       instance.source = {
@@ -440,6 +412,19 @@ export async function prepareSourceConfiguration(
       (await readPrivate(path.join(instance.root, "services.env")))!,
     );
     const ports = instance.source.ports;
+    const previewDiscovery = await collectReservedInstancePortsDetailed(
+      instance,
+      { excludeOwnDocumentPreview: true },
+    );
+    const documentPreview = await prepareDocumentPreviewSettings(
+      instance.root,
+      previewDiscovery.ports,
+      {
+        repo,
+        incompleteDiscovery: previewDiscovery.incomplete,
+        onMoved: (message) => warnings.push(message),
+      },
+    );
     let liveKit: LiveKitSettings | undefined;
     try {
       liveKit = await prepareLiveKitSettings(
@@ -486,11 +471,10 @@ export async function prepareSourceConfiguration(
       DOCUMENT_RUNTIME_HTTP_PORT: String(ports.document),
       POSTGRES_PORT: String(ports.postgres),
       WEB_PUBLIC_ORIGIN: instance.origin,
-      // Serve Document previews through the Web proxy origin so desktop
-      // clients never bypass localhost:<web-port> onto an IPv4-only random
-      // TeamHub port. Both the response CSP and the Web iframe keep
-      // `sandbox="allow-scripts"` without `allow-same-origin`.
-      TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN: instance.origin,
+      // Serve Document previews from a dedicated IPv4 loopback port persisted
+      // in document-preview.env so previewed HTML runs on a separate host and
+      // cookie boundary from localhost:<web-port> without changing instance.json.
+      ...documentPreviewEnvironment(documentPreview),
       AGENT_RUNNER_PUBLIC_GATEWAY_URL: localRunnerGatewayUrl(
         ports.nodeServices,
       ),

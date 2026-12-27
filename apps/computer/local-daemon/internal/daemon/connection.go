@@ -447,6 +447,8 @@ func (d *Daemon) acceptRunnerWelcome(ctx, connectionCtx context.Context, stream 
 	d.localModelsDownloadSource.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsDownloadSource))
 	d.localModelsForwardCompat.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsForwardCompat))
 	d.localModelsEngineUpgrade.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalModelsEngineUpgrade))
+	d.localModelsInactive.Store(slices.Contains(command.ServiceFeatures, "local_models_inactive"))
+	d.remoteAudioMetadata.Store(slices.Contains(command.ServiceFeatures, "remote_audio_metadata"))
 	d.localSpeechForwardCompat.Store(slices.Contains(command.ServiceFeatures, serviceFeatureLocalSpeechForwardCompat))
 	d.prestartRuntimeStages.Store(slices.Contains(command.ServiceFeatures, serviceFeaturePrestartRuntimeStages))
 	d.activityProgress.Store(slices.Contains(command.ServiceFeatures, serviceFeatureActivityProgress))
@@ -707,6 +709,7 @@ func (d *Daemon) clearDiagnosticsStream(stream transport.Stream) {
 	}
 	if d.localModelsStream == stream {
 		d.localModelsStream = nil
+		d.localModelsInactive.Store(false)
 		d.localModelsDiagnostics.Store(false)
 		d.localModelsEngine.Store(false)
 		d.localModelsConcurrencyProbe.Store(false)
@@ -728,6 +731,7 @@ func (d *Daemon) clearDiagnosticsStream(stream transport.Stream) {
 	}
 	if d.localSpeechStream == stream {
 		d.localSpeechStream = nil
+		d.remoteAudioMetadata.Store(false)
 		d.localSpeechForwardCompat.Store(false)
 	}
 	if d.localTtsStream == stream {

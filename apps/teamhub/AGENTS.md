@@ -22,6 +22,29 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
 
 - `internal/app`: routing, authentication, request decoding, response encoding,
   and error mapping. `app.go` and `feature*.go` build the domain services.
+- Document previews (`internal/app/handlers_document_preview.go`,
+  `cmd/teamhub/shutdown.go`, `internal/config/config.go`): when
+  `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS` is configured (bound synchronously
+  before the main listener and drained in parallel on shutdown), TeamHub
+  exposes a dedicated read-only preview listener (`App.DocumentPreviewHandler`)
+  serving only `GET/HEAD /healthz` and `GET/HEAD /v0/document-previews/:token/*previewPath`
+  with zero authenticated API routes and zero CORS middleware. When
+  `TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN` is isolated from `WEB_PUBLIC_ORIGIN`
+  (distinct normalized hostnames, and distinct ports when both are loopback)
+  AND the incoming `Host` header on the dedicated preview listener matches that
+  configured authority, preview responses omit the opaque `CSP: sandbox` and
+  blanket `Permissions-Policy` while preserving `Referrer-Policy: no-referrer`,
+  `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`,
+  `Cross-Origin-Resource-Policy: cross-origin`, and non-credentialed
+  `Access-Control-Allow-Origin: null`. The main HTTP listener ALWAYS fails
+  closed with full sandbox headers (preventing `/v0` proxy Host rewrites such
+  as `apps/web/static-host.mjs` from stripping the sandbox on the authenticated
+  Web origin), and mismatched host aliases hitting the dedicated socket also
+  fail closed. `cors.go` strips the isolated preview origin from
+  `CORSAllowedOrigins`, rejects non-safe requests (`POST`/`PUT`/`PATCH`/
+  `DELETE`) carrying that `Origin`, and rejects cookie-authenticated
+  state-changing requests carrying opaque (`Origin: null`) or untrusted origins
+  with `403 Forbidden` to prevent same-site `SameSite=Lax` cookie CSRF.
 - Connector authorization defaults to the public Web callback. For a desktop
   request, pass only a validated one-time loopback address to Composio. For a
   paired phone session, omit loopback callbacks so Composio renders its own
@@ -210,6 +233,10 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   call. `needs_confirmation` asks the model to put the question in its own
   words, never reading the summary out, and asks for no progress line of its
   own when the yes comes: Voice Runtime's acknowledgement rule covers it.
+- `CascadedInstructions` keeps everything about one call after
+  `voicelive.CallContextHeading`. Connecting a Computer returns the text before
+  it and the cascaded tools as `voice_prefix` (`Service.LivePrefix`), so the
+  Computer can prefill them while idle.
 - The live voice's persona is warm and lightly playful and says what it does
   in the first person; Voice Runtime's tone rules have each reply open with a
   brief reaction and keep it to two or three short sentences. Humor softens
@@ -579,7 +606,9 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   (`GET/POST /v0/tenants/{tenantId}/local-computers/{computerId}/local-tts`,
   `POST .../local-tts/actions`, `POST .../local-tts/synthesize`, and internal
   `POST /v0/agent-runtime/local-computers/local-tts` publishing `local-tts`
-  invalidations). `voice_sessions.speech_config` persists the
+  invalidations). Both views pass through the optional `remote` flag so the
+  client can distinguish a read-only Kit catalog from a host it can manage.
+  `voice_sessions.speech_config` persists the
   resolved `SpeechDispatchConfig` for a session so LiveKit dispatch metadata
   stays identical across reconnects and reconciles. Its `tts` part is set when
   the account's read-aloud engine is `local` and an online Computer
@@ -598,7 +627,10 @@ Go service owning Human HTTP/SSE, Agent callbacks, and active product state.
   serially on 25 s non-overlapping quiet-cut blocks without requiring a Soniox
   key, yielding 15 s without spending a failure attempt whenever the same
   Computer has a foreground local recording or connected dictation) while cloud
-  sessions continue recovering through Soniox. `VoiceMediaPolicy` keeps
+  sessions continue recovering through Soniox. Local archive requests for
+  Qwen3-ASR or the default model mark each block as final on either route
+  so the recognizer can retry a looping block once at a pause.
+  `VoiceMediaPolicy` keeps
   `voice_media_supported` as the unified boolean while adding optional
   `active_speech_provider`, `speech_provider`, `local_speech_enabled`,
   `local_speech_available`, and `local_speech_ready`, and keeps `live_supported`

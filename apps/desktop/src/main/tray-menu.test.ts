@@ -107,22 +107,49 @@ describe("trayMenu", () => {
     });
   });
 
-  it("says why an update failed and offers to try again", () => {
-    const items = menu({
+  it("shows friendly localized failure copy without exposing raw network or unpack errors", () => {
+    const installItems = menu({
       status: { tone: "online", label: "Online" },
       preventSleep: false,
       enrolled: true,
-      update: { kind: "failed", error: `Couldn't unpack ${"x".repeat(200)}` },
+      update: {
+        kind: "failed",
+        phase: "install",
+        errorCode: "unknown",
+        error: `Couldn't unpack ${"x".repeat(200)}`,
+      },
     });
-    expect(items[1]).toMatchObject({ kind: "label" });
-    const label = (items[1] as { label: string }).label;
-    expect(label.startsWith("Update Failed: Couldn't unpack")).toBe(true);
-    expect(label.length).toBe("Update Failed: ".length + 80);
-    expect(items[2]).toEqual({
+    expect(installItems[1]).toEqual({
+      kind: "label",
+      label: "Update Failed",
+    });
+    expect(installItems[2]).toEqual({
       kind: "action",
       action: "check-update",
       label: "Try Updating Again",
     });
+
+    const checkItems = menu({
+      status: { tone: "online", label: "Online" },
+      preventSleep: false,
+      enrolled: true,
+      update: {
+        kind: "failed",
+        phase: "check",
+        errorCode: "network",
+        error: "net::ERR_INTERNET_DISCONNECTED",
+      },
+    });
+    expect(checkItems[1]).toEqual({
+      kind: "label",
+      label: "Couldn't Check for Updates",
+    });
+    expect(checkItems[2]).toEqual({
+      kind: "action",
+      action: "check-update",
+      label: "Check for Updates Again",
+    });
+    expect(JSON.stringify(checkItems)).not.toContain("ERR_INTERNET");
   });
 
   it("shows nothing while idle or checking", () => {

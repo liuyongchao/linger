@@ -839,6 +839,11 @@ func (op *operation) retryClose() {
 // page snapshot after an action: the line right under the Snapshot heading.
 var snapshotLink = regexp.MustCompile(`### Snapshot\n- \[Snapshot\]\(([^)\n]+\.yml)\)`)
 
+// consoleEventsFooter matches Playwright MCP's verbose relative console log
+// path footer appended to snapshots, which bloats model context without adding
+// actionable page state.
+var consoleEventsFooter = regexp.MustCompile(`\n*### Events\n- New console entries: [^\n]+`)
+
 // requestBrowserTimed calls one Playwright tool. After an action, Playwright
 // saves the page snapshot to a file and links it. The result carries the
 // snapshot itself instead, so the model sees the changed page without
@@ -871,14 +876,53 @@ func (op *operation) requestBrowserTimed(ctx context.Context, name string, args 
 		timing.snapshotBytes = len(result)
 		timing.inlineSkippedDisk = !hadLink
 	}
+	if name == "browser_file_upload" && uploadsFiles(args) {
+		result = enrichFileUploadPathHint(result, op.spec.WorkingDirectory)
+	}
 	op.pages.observe(result)
 	return result, nil
+}
+
+// enrichFileUploadPathHint appends an actionable workspace-directory recovery
+// hint when Playwright MCP rejects a browser_file_upload path outside the
+// session workspace root.
+func enrichFileUploadPathHint(result json.RawMessage, workspace string) json.RawMessage {
+	if workspace == "" || !failed(result) {
+		return result
+	}
+	lower := strings.ToLower(string(result))
+	if !strings.Contains(lower, "outside") && !strings.Contains(lower, "allowed root") && !strings.Contains(lower, "file access") && !strings.Contains(lower, "not allowed") {
+		return result
+	}
+	var reply map[string]any
+	if json.Unmarshal(result, &reply) != nil {
+		return result
+	}
+	content, _ := reply["content"].([]any)
+	hint := "\nHint: browser_file_upload only accepts files inside the current workspace (" + workspace + "). Save or copy the file into that directory and retry browser_file_upload with the workspace path."
+	for _, item := range content {
+		part, _ := item.(map[string]any)
+		if text, ok := part["text"].(string); ok {
+			if !strings.Contains(text, "only accepts files inside the current workspace") {
+				part["text"] = text + hint
+			}
+			encoded, err := json.Marshal(reply)
+			if err != nil {
+				return result
+			}
+			return encoded
+		}
+	}
+	return result
 }
 
 // inlineSnapshot replaces a snapshot link with the file's text and removes
 // the file. Only a regular file directly inside output qualifies.
 func inlineSnapshot(result json.RawMessage, workspace, output string) json.RawMessage {
-	if !strings.Contains(string(result), "[Snapshot](") {
+	raw := string(result)
+	hasLink := strings.Contains(raw, "[Snapshot](")
+	hasConsoleFooter := strings.Contains(raw, "New console entries:")
+	if !hasLink && !hasConsoleFooter {
 		return result
 	}
 	var reply map[string]any
@@ -892,21 +936,27 @@ func inlineSnapshot(result json.RawMessage, workspace, output string) json.RawMe
 		if !ok {
 			continue
 		}
-		part["text"] = snapshotLink.ReplaceAllStringFunc(text, func(link string) string {
-			path := filepath.Join(workspace, filepath.FromSlash(snapshotLink.FindStringSubmatch(link)[1]))
-			if filepath.Dir(path) != filepath.Clean(output) {
-				return link
-			}
-			if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-				return link
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return link
-			}
-			_ = os.Remove(path)
-			return "### Snapshot\n```yaml\n" + strings.TrimRight(string(data), "\n") + "\n```"
-		})
+		if hasLink {
+			text = snapshotLink.ReplaceAllStringFunc(text, func(link string) string {
+				path := filepath.Join(workspace, filepath.FromSlash(snapshotLink.FindStringSubmatch(link)[1]))
+				if filepath.Dir(path) != filepath.Clean(output) {
+					return link
+				}
+				if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+					return link
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return link
+				}
+				_ = os.Remove(path)
+				return "### Snapshot\n```yaml\n" + strings.TrimRight(string(data), "\n") + "\n```"
+			})
+		}
+		if hasConsoleFooter {
+			text = strings.TrimRight(consoleEventsFooter.ReplaceAllString(text, ""), "\n")
+		}
+		part["text"] = text
 	}
 	encoded, _ := json.Marshal(reply)
 	return encoded

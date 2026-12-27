@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MemoryScheduleConfig } from "../../src/memory/config.js";
 import { PersonalKnowledgeGraphNotFoundError } from "../../src/memory/graph-visualization.js";
+import {
+  MeetingRegenerateNotFoundError,
+  MeetingSummaryRegenerateUnavailableError,
+} from "../../src/memory/meeting-browser.js";
 import { MemoryScheduler } from "../../src/memory/scheduler.js";
 import { startHttpHost } from "../../src/http-host.js";
 import { startMemoryServer } from "../../src/memory/server.js";
@@ -866,6 +870,99 @@ describe("failure health", () => {
       expect(summary).not.toHaveProperty("openwiki_jobs");
       expect(summary.session_facts).toEqual({ configured: false });
       expect(failedSources).toHaveBeenCalledWith(200);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("authenticates and maps status codes for meeting summary regeneration", async () => {
+    const dataRoot = await fs.mkdtemp(
+      path.join(os.tmpdir(), "memory-regenerate-"),
+    );
+    roots.push(dataRoot);
+    const regenerateMeetingSummary = vi.fn();
+    const server = await startMemoryServer({
+      dataRoot,
+      host: "127.0.0.1",
+      port: 0,
+      scheduler: new MemoryScheduler(schedule, async () => undefined),
+      serviceToken: "memory-token",
+      regenerateMeetingSummary,
+    });
+    const body = JSON.stringify({
+      tenant_id: "tenant_acme",
+      owner_actor_id: "actor_alice",
+    });
+    const headers = {
+      authorization: "Bearer memory-token",
+      "content-type": "application/json",
+    };
+    try {
+      // Unauthenticated requests always return 401, even with an invalid capture ID.
+      expect(
+        (
+          await fetch(
+            `${server.url}/internal/v1/memory/meetings/bad.id/regenerate`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body,
+            },
+          )
+        ).status,
+      ).toBe(401);
+
+      expect(
+        (
+          await fetch(
+            `${server.url}/internal/v1/memory/meetings/bad.id/regenerate`,
+            { method: "POST", headers, body },
+          )
+        ).status,
+      ).toBe(400);
+
+      regenerateMeetingSummary.mockResolvedValueOnce({
+        capture_id: "capture_1",
+        summary_status: "pending",
+      });
+      const ok = await fetch(
+        `${server.url}/internal/v1/memory/meetings/capture_1/regenerate`,
+        { method: "POST", headers, body },
+      );
+      expect(ok.status).toBe(200);
+      await expect(ok.json()).resolves.toEqual({
+        capture_id: "capture_1",
+        summary_status: "pending",
+      });
+      expect(regenerateMeetingSummary).toHaveBeenCalledWith({
+        tenantId: "tenant_acme",
+        ownerActorId: "actor_alice",
+        captureId: "capture_1",
+      });
+
+      regenerateMeetingSummary.mockRejectedValueOnce(
+        new MeetingRegenerateNotFoundError("not found"),
+      );
+      expect(
+        (
+          await fetch(
+            `${server.url}/internal/v1/memory/meetings/capture_missing/regenerate`,
+            { method: "POST", headers, body },
+          )
+        ).status,
+      ).toBe(404);
+
+      regenerateMeetingSummary.mockRejectedValueOnce(
+        new MeetingSummaryRegenerateUnavailableError("no another me"),
+      );
+      expect(
+        (
+          await fetch(
+            `${server.url}/internal/v1/memory/meetings/capture_1/regenerate`,
+            { method: "POST", headers, body },
+          )
+        ).status,
+      ).toBe(409);
     } finally {
       await server.close();
     }

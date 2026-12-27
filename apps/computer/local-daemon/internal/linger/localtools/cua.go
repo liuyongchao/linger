@@ -87,6 +87,11 @@ type cuaSession struct {
 	// pid so focusApp still recognizes them if hidesOnDeactivate or a transient
 	// panel scan timeout hides them from kCGWindowListOptionOnScreenOnly.
 	knownModals map[int]map[float64]bool
+	// sheetHostActive maps a macOS host window_id to its pid while an attached
+	// native Save/Open AXSheet is active, so subsequent get_window_state and
+	// post-action withWindowState reads use shallow max_depth:3 first instead
+	// of timing out after 4s walking deep AXOutline file lists.
+	sheetHostActive map[uint32]int
 	// panelCache coalesces back-to-back read-only macOS modalPanels osascript
 	// probes within a short window when no recent write occurred for the pid.
 	panelCache        map[int]cachedModalPanels
@@ -283,26 +288,49 @@ func (m *Manager) openCua(ctx context.Context, op *operation) (*cuaSession, []to
 	return m.openCuaWithCatalog(ctx, op, true)
 }
 
+func cuaLaunchConfig(targetOS, cuaPath, socket string, baseEnv []string) (arguments []string, environment []string) {
+	if targetOS == "windows" {
+		// Each Operation owns one in-process driver in the signed-in session;
+		// Windows needs no permission grant beyond UI Automation. Skip Cua's
+		// internal post-action window-change wait because withWindowState
+		// performs the post-input read directly. Pass --legacy-mcp so
+		// cua-driver 0.84.1+ exposes the full legacy desktop tool catalog
+		// instead of the default packed apps/computer surface.
+		environment = append(append([]string{}, baseEnv...), cuaServiceEnvironment...)
+		if themeDir := cuaCursorThemeDir(cuaPath); themeDir != "" {
+			environment = append(environment, "CUA_DRIVER_CURSOR_THEME_DIR="+themeDir)
+		}
+		return []string{"mcp", "--direct", "--legacy-mcp"}, environment
+	}
+	// The signed application owns TCC permissions. Embedded mode here applies
+	// only to the proxy: it must not auto-launch another, prompting service.
+	environment = append(append([]string{}, baseEnv...), cuaQuietEnvironment...)
+	environment = append(environment, "CUA_DRIVER_EMBEDDED=1")
+	if themeDir := cuaCursorThemeDir(cuaPath); themeDir != "" {
+		environment = append(environment, "CUA_DRIVER_CURSOR_THEME_DIR="+themeDir)
+	}
+	return []string{"mcp", "--socket", socket}, environment
+}
+
 func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCatalog bool) (*cuaSession, []tool, error) {
 	if !filepath.IsAbs(m.options.CuaPath) {
 		return nil, nil, errors.New("managed Cua driver is not installed; repair the Computer installation")
 	}
-	environment := append(append([]string{}, m.env...), cuaQuietEnvironment...)
-	arguments := []string{"mcp", "--direct"}
-	run := process.Run
-	servicePID := 0
-	if runtime.GOOS == "windows" {
-		// Each Operation owns one in-process driver in the signed-in session;
-		// Windows needs no permission grant beyond UI Automation. Skip Cua's
-		// internal post-action window-change wait because withWindowState
-		// performs the post-input read directly.
+	targetOS := runtime.GOOS
+	if m.goos != "" {
+		targetOS = m.goos
+	}
+	var (
+		arguments   []string
+		environment []string
+		run         = process.Run
+		servicePID  = 0
+	)
+	if targetOS == "windows" {
 		if err := interactiveSession(); err != nil {
 			return nil, nil, err
 		}
-		environment = append(append([]string{}, m.env...), cuaServiceEnvironment...)
-		if themeDir := cuaCursorThemeDir(m.options.CuaPath); themeDir != "" {
-			environment = append(environment, "CUA_DRIVER_CURSOR_THEME_DIR="+themeDir)
-		}
+		arguments, environment = cuaLaunchConfig(targetOS, m.options.CuaPath, "", m.env)
 		// Applications that launch_app starts belong to the user. Only the
 		// driver joins the Operation's Job Object, so task end never closes
 		// them, as on macOS where Launch Services starts them.
@@ -312,13 +340,7 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 		if err != nil {
 			return nil, nil, err
 		}
-		// The signed application owns TCC permissions. Embedded mode here applies
-		// only to the proxy: it must not auto-launch another, prompting service.
-		environment = append(environment, "CUA_DRIVER_EMBEDDED=1")
-		if themeDir := cuaCursorThemeDir(m.options.CuaPath); themeDir != "" {
-			environment = append(environment, "CUA_DRIVER_CURSOR_THEME_DIR="+themeDir)
-		}
-		arguments = []string{"mcp", "--socket", socket}
+		arguments, environment = cuaLaunchConfig(targetOS, m.options.CuaPath, socket, m.env)
 		servicePID = cuaServicePID(socket)
 	}
 	var client *mcpClient
@@ -339,7 +361,7 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 	if client != nil {
 		var watcher *windowShareWatcher
 		var sharedWatcher bool
-		if runtime.GOOS == "darwin" && op != nil {
+		if targetOS == "darwin" && op != nil {
 			watcher = m.sharedWindowShare()
 			sharedWatcher = watcher != nil
 		}
@@ -356,28 +378,36 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 	if err != nil {
 		return session, nil, err
 	}
+	tools, err := filterCuaCatalog(catalog, targetOS)
+	if err != nil {
+		return session, nil, err
+	}
+	return session, tools, nil
+}
+
+func filterCuaCatalog(catalog []tool, targetOS string) ([]tool, error) {
 	var tools []tool
 	for _, item := range catalog {
-		if !cuaTools[item.Name] && (item.Name != "run_script" || runtime.GOOS != "darwin") {
+		if !cuaTools[item.Name] && (item.Name != "run_script" || targetOS != "darwin") {
 			continue
 		}
-		if runtime.GOOS != "darwin" && item.Name == "invoke_menu" {
+		if targetOS != "darwin" && item.Name == "invoke_menu" {
 			continue
 		}
-		if runtime.GOOS == "darwin" && item.Name == "get_desktop_state" {
+		if targetOS == "darwin" && item.Name == "get_desktop_state" {
 			continue
 		}
-		if runtime.GOOS == "windows" && windowsHiddenTools[item.Name] {
+		if targetOS == "windows" && windowsHiddenTools[item.Name] {
 			continue
 		}
-		if compact, ok := macCompactTools[item.Name]; ok && runtime.GOOS == "darwin" {
+		if compact, ok := macCompactTools[item.Name]; ok && targetOS == "darwin" {
 			// Codex shows these tools directly, so the model sees every schema
 			// field; only the fields the Computer routes stay.
 			item.InputSchema = compact.schema()
 		}
 		var input map[string]any
 		if json.Unmarshal(item.InputSchema, &input) != nil {
-			return session, nil, errors.New("invalid Cua tool schema")
+			return nil, errors.New("invalid Cua tool schema")
 		}
 		if props, ok := input["properties"].(map[string]any); ok {
 			delete(props, "session")
@@ -394,11 +424,11 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 			}
 			input["required"] = kept
 		}
-		if runtime.GOOS == "windows" && inputTools[item.Name] {
+		if targetOS == "windows" && inputTools[item.Name] {
 			windowsSchema(input)
 		}
 		item.InputSchema, _ = json.Marshal(input)
-		if runtime.GOOS == "windows" {
+		if targetOS == "windows" {
 			switch item.Name {
 			case "scroll":
 				item.Description = windowsScrollDescription
@@ -407,20 +437,20 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 			}
 		}
 		if inputTools[item.Name] {
-			if runtime.GOOS == "darwin" {
+			if targetOS == "darwin" {
 				item.Description += macInputResult
 			} else {
 				item.Description += " With pid and window_id, the result ends with the updated window state as text with a new snapshot_id. The read replaces the snapshot, so use the new snapshot's tokens next. A screenshot follows only when the window has no readable tree. Send several inputs planned on one snapshot as one run_actions call."
 			}
 		}
-		if item.Name == "launch_app" && runtime.GOOS == "darwin" {
+		if item.Name == "launch_app" && targetOS == "darwin" {
 			item.Description = "Open a macOS app in the background through Launch Services, as `open -g` does, and return its pid and windows. Optional urls are handed to the app; for Finder, pass a folder to open it in a window."
 			item.InputSchema = schema(map[string]any{"bundle_id": map[string]string{"type": "string", "description": "Preferred, for example com.apple.TextEdit."}, "name": map[string]string{"type": "string", "description": "App name, when the bundle id is unknown."}, "urls": map[string]any{"type": "array", "items": map[string]string{"type": "string"}, "description": "Files or folders to open in the app."},
 				"agent_browser":   map[string]string{"type": "boolean", "description": "Open one site's home page or a clean non-search direct URL in a dedicated window of the user's everyday browser (Chrome, Edge, Firefox, or Safari) without remote debugging, keeping the user's sign-ins and applying humanlike pacing and blocker guardrails. Constructed search/filter URLs fail with COMPUTER_DEEPLINK_BLOCKED unless allow_deep_link is true. With no bundle_id it picks the first installed of Chrome, Edge, Firefox and Safari; a bundle_id of com.google.Chrome, com.microsoft.edgemac, org.mozilla.firefox or com.apple.Safari picks one. If a Chromium browser was already running without --disable-backgrounding-occluded-windows and becomes completely covered, calls fail with COMPUTER_WINDOW_OCCLUDED so you can ask the user to uncover any corner of the window."},
 				"allow_deep_link": map[string]string{"type": "boolean", "description": "Explicitly allow opening a user-supplied search or filter URL when agent_browser is true."},
 				"reopen":          map[string]string{"type": "boolean", "description": "Bypass cross-task same-origin window reuse and open a fresh browser window when agent_browser is true."}})
 		}
-		if item.Name == "launch_app" && runtime.GOOS == "windows" {
+		if item.Name == "launch_app" && targetOS == "windows" {
 			props, _ := input["properties"].(map[string]any)
 			if props == nil {
 				props = map[string]any{}
@@ -434,22 +464,25 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 		if item.Name == "get_desktop_state" {
 			item.Description += " Read-only whole-screen view; act through the window tools with a pid and window_id. A system privacy prompt about CuaDriver belongs to the user: never answer it, and keep working through the window tools."
 		}
-		if compact, ok := macCompactTools[item.Name]; ok && runtime.GOOS == "darwin" {
+		if compact, ok := macCompactTools[item.Name]; ok && targetOS == "darwin" {
 			item.Description = compact.description
 		}
 		if item.Name == "run_script" {
 			item.Description, item.InputSchema = macScriptDescription, macScriptSchema()
 		}
 		if item.Name == "type_text" {
-			item.Description += typeTextOSNote(runtime.GOOS)
+			item.Description += typeTextOSNote(targetOS)
 		}
 		tools = append(tools, item)
 	}
-	tools = append(tools, buildRunActionsTool(runtime.GOOS))
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+	if len(tools) == 0 {
+		return nil, errors.New("Cua driver exposed no legacy desktop tools; ensure --legacy-mcp is enabled")
+	}
+	tools = append(tools, buildRunActionsTool(targetOS))
+	if targetOS == "darwin" || targetOS == "windows" {
 		tools = append(tools, tool{Name: "report_blocker", Description: reportBlockerDescription, InputSchema: reportBlockerSchema()})
 	}
-	if runtime.GOOS == "windows" {
+	if targetOS == "windows" {
 		tools = append(tools, tool{
 			Name:        "open_url",
 			Description: "Open an http(s) URL or a safe local file:// URL inside the workspace or user's home in the user's default browser so the user can view it. To inspect or automate a web page or workspace HTML file yourself, use ui.page(url) instead.",
@@ -457,7 +490,7 @@ func (m *Manager) openCuaWithCatalog(ctx context.Context, op *operation, needCat
 		})
 	}
 	tools = append(tools, tool{Name: checkPermissionsTool, Description: "Read Cua application permissions without prompting. Also reports an unresolved prior action.", InputSchema: schema(map[string]any{})})
-	return session, tools, nil
+	return tools, nil
 }
 
 func buildRunActionsTool(goos string) tool {
@@ -597,10 +630,14 @@ type cuaBringToFrontObserved struct {
 type cuaResult struct {
 	IsError    bool `json:"isError"`
 	Structured struct {
-		Session           string                   `json:"session"`
-		Active            *bool                    `json:"active"`
-		Code              string                   `json:"code"`
-		Error             cuaStructuredError       `json:"error"`
+		Session string             `json:"session"`
+		Active  *bool              `json:"active"`
+		Code    string             `json:"code"`
+		Error   cuaStructuredError `json:"error"`
+		Refusal *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"refusal"`
 		Effect            string                   `json:"effect"`
 		Detail            string                   `json:"detail"`
 		Degraded          string                   `json:"degraded_reason"`
@@ -1501,6 +1538,14 @@ func (c *cuaSession) prepareInput(ctx context.Context, name string, arguments ma
 	// with them.
 	if name == "get_window_state" {
 		textRead = applyDefaultWindowStateArgs(runtime.GOOS, arguments)
+		if runtime.GOOS == "darwin" && c.uiFeatures().SaveV2 &&
+			arguments["include_accessibility_tree"] != false &&
+			arguments["max_depth"] == nil && arguments["query"] == nil &&
+			c.isSheetHost(arguments["pid"], arguments["window_id"]) {
+			arguments["max_depth"] = float64(macSheetShallowDepth)
+			arguments["timeout_ms"] = float64(macSheetShallowTimeoutMs)
+			delete(arguments, "since")
+		}
 	}
 	if runtime.GOOS == "darwin" && arguments["scope"] != "desktop" {
 		c.notifyPiPActivity(name, arguments)
@@ -2868,15 +2913,39 @@ func (c *cuaSession) rereadWindow(ctx context.Context, name string, arguments ma
 		read = cuaResult{}
 	}
 	if err == nil && runtime.GOOS == "darwin" && name == "get_window_state" && since == "" && arguments["max_depth"] == nil && arguments["query"] == nil && isTruncatedMacSheetRead(result) {
+		c.markSheetHost(arguments["pid"], arguments["window_id"])
 		// Full-depth Save/Open sheets walk deep AXOutline/AXBrowser file lists
 		// and time out or truncate before reaching Save/Cancel. Retry once with
 		// max_depth: 3 to surface the sheet controls cleanly.
 		retry := maps.Clone(arguments)
-		retry["max_depth"] = float64(3)
+		retry["max_depth"] = float64(macSheetShallowDepth)
+		retry["timeout_ms"] = float64(macSheetShallowTimeoutMs)
 		if again, againErr := c.client.request(ctx, "tools/call", map[string]any{"name": name, "arguments": retry}); againErr == nil && !failed(again) {
 			var reread cuaResult
 			if json.Unmarshal(again, &reread) == nil && reread.Structured.Degraded == "" {
 				result = again
+			}
+		}
+	} else if err == nil && runtime.GOOS == "darwin" && name == "get_window_state" && arguments["include_accessibility_tree"] != false {
+		if isMacSheetHostState(result) {
+			c.markSheetHost(arguments["pid"], arguments["window_id"])
+		} else if c.isSheetHost(arguments["pid"], arguments["window_id"]) {
+			var check cuaResult
+			if json.Unmarshal(result, &check) == nil && !check.IsError && check.Structured.Degraded == "" {
+				c.clearSheetHost(arguments["window_id"])
+				if maxDepth, hasMD := asFloat64(arguments["max_depth"]); hasMD && maxDepth == float64(macSheetShallowDepth) && arguments["query"] == nil {
+					// The attached sheet closed; re-read at full depth (~50ms)
+					// so the caller sees the full post-sheet document window.
+					fullArgs := maps.Clone(arguments)
+					delete(fullArgs, "max_depth")
+					fullArgs["timeout_ms"] = float64(windowReadTimeoutMs)
+					if fullRes, fullErr := c.client.request(ctx, "tools/call", map[string]any{"name": name, "arguments": fullArgs}); fullErr == nil && !failed(fullRes) {
+						var fullCheck cuaResult
+						if json.Unmarshal(fullRes, &fullCheck) == nil && fullCheck.Structured.Degraded == "" {
+							result = fullRes
+						}
+					}
+				}
 			}
 		}
 	}
@@ -3628,14 +3697,13 @@ func (c *cuaSession) startSession(ctx context.Context, scope string) error {
 	if started {
 		return nil
 	}
-	captureScope := scope
-	if runtime.GOOS == "darwin" && scope != "desktop" {
-		captureScope = "window"
+	if runtime.GOOS == "darwin" && scope != "desktop" && c.op != nil && c.op.manager != nil && strings.TrimSpace(c.op.manager.options.CuaPath) != "" {
+		warmupMacCGQueryAsync()
 	}
-	arguments := map[string]any{"session": label, "capture_scope": captureScope}
+	arguments := map[string]any{"session": label}
 	hasCursorTheme := c.op != nil && c.op.manager != nil && cuaCursorThemeDir(c.op.manager.options.CuaPath) != ""
 	if hasCursorTheme {
-		arguments["cursor_theme"] = lingerCursorThemeID
+		arguments["cursor_theme"] = map[string]any{"theme_id": lingerCursorThemeID}
 		arguments["cursor_motion"] = map[string]any{
 			"style": "signature_arc",
 			"effects": map[string]any{
@@ -3646,19 +3714,74 @@ func (c *cuaSession) startSession(ctx context.Context, scope string) error {
 		}
 	}
 	result, err := c.client.request(ctx, "tools/call", map[string]any{"name": "start_session", "arguments": arguments})
-	if hasCursorTheme && ctx.Err() == nil && (err != nil || !confirmedStartSession(result, label)) {
+	firstErr := err
+	firstMaybeStarted := false
+	if hasCursorTheme && ctx.Err() == nil && !c.client.closed() && (err != nil || !confirmedStartSession(result, label)) {
+		if err != nil {
+			firstMaybeStarted = true
+		} else if _, refused := startSessionInvalidArgsRefusal(result); !refused {
+			firstMaybeStarted = true
+		}
 		result, err = c.client.request(ctx, "tools/call", map[string]any{
 			"name":      "start_session",
-			"arguments": map[string]any{"session": label, "capture_scope": captureScope},
+			"arguments": map[string]any{"session": label},
 		})
 	}
 	if err != nil {
+		if firstMaybeStarted && !errors.Is(err, errOutcomeUnknown) && !errors.Is(err, errUnconfirmedSession) {
+			if firstErr != nil {
+				return errors.Join(firstErr, err)
+			}
+			return errors.Join(errUnconfirmedSession, err)
+		}
 		return err
 	}
 	if !confirmedStartSession(result, label) {
+		if !firstMaybeStarted {
+			if msg, refused := startSessionInvalidArgsRefusal(result); refused {
+				// The driver explicitly rejected the arguments before creating any
+				// session, so roll back the local started mark and report a clean
+				// non-mutating failure instead of locking the desktop as unknown.
+				c.mu.Lock()
+				if scope == "desktop" {
+					c.desktop = false
+				} else {
+					c.started = false
+				}
+				c.mu.Unlock()
+				return fmt.Errorf("Cua start_session refused (%s): %w", msg, errNotSent)
+			}
+		}
 		return errUnconfirmedSession
 	}
 	return nil
+}
+
+func startSessionInvalidArgsRefusal(result json.RawMessage) (string, bool) {
+	var start cuaResult
+	if json.Unmarshal(result, &start) != nil || !start.IsError {
+		return "", false
+	}
+	code := strings.ToLower(strings.TrimSpace(start.Structured.Code))
+	if code == "" {
+		code = strings.ToLower(strings.TrimSpace(start.Structured.Error.Code))
+	}
+	msg := strings.TrimSpace(start.Structured.Detail)
+	if start.Structured.Refusal != nil {
+		if code == "" {
+			code = strings.ToLower(strings.TrimSpace(start.Structured.Refusal.Code))
+		}
+		if refMsg := strings.TrimSpace(start.Structured.Refusal.Message); refMsg != "" {
+			msg = refMsg
+		}
+	}
+	if code != "invalid_arguments" {
+		return "", false
+	}
+	if msg == "" {
+		msg = "invalid_arguments"
+	}
+	return msg, true
 }
 
 func confirmedStartSession(result json.RawMessage, label string) bool {
@@ -3761,7 +3884,13 @@ func (c *cuaSession) deferActionSettle(name string, arguments map[string]any, ap
 		return
 	}
 	if appKeys || name == "hotkey" || name == "press_key" || name == "launch_app" || name == "invoke_menu" {
-		c.settler.DeferApp(pid, inputSettle)
+		settle := inputSettle
+		if c.uiFeatures().SettleV2 && runtime.GOOS == "darwin" && (name == "hotkey" || (name == "press_key" && !strings.EqualFold(fmt.Sprint(arguments["key"]), "return"))) &&
+			!isMacFileSheetHotkey(name, arguments) && !isMacNewWindowHotkey(name, arguments) &&
+			settle > 120*time.Millisecond {
+			settle = 120 * time.Millisecond
+		}
+		c.settler.DeferApp(pid, settle)
 		return
 	}
 	delay := viewDelayForTool(name)
@@ -4370,6 +4499,15 @@ const windowReadTimeoutMs = 4000
 // slow dense trees have a larger budget on retry.
 const windowRetryTimeoutMs = 4500
 
+// macSheetShallowDepth and macSheetShallowTimeoutMs bound shallow-first AX
+// reads of macOS windows hosting an active native Save/Open sheet so
+// get_window_state and post-action readbacks do not time out after 4s walking
+// deep AXOutline file browsers.
+const (
+	macSheetShallowDepth     = 3
+	macSheetShallowTimeoutMs = 1500
+)
+
 // withWindowState appends what an input changed in its window, as text and
 // optionally pixels, so the Agent sees the effect and the new element tokens
 // without another model turn. Like any read, it replaces the window's snapshot.
@@ -4425,13 +4563,30 @@ func (c *cuaSession) withWindowState(ctx context.Context, toolName string, argum
 		}
 		data, err := c.client.request(ctx, "tools/call", map[string]any{"name": "get_window_state", "arguments": args})
 		if err == nil && c.targetOS() == "darwin" && args["include_accessibility_tree"] != false && args["since"] == nil && args["max_depth"] == nil && args["query"] == nil && isTruncatedMacSheetRead(data) {
+			c.markSheetHost(pid, window)
 			retry := maps.Clone(args)
-			retry["max_depth"] = float64(3)
-			retry["timeout_ms"] = float64(windowRetryTimeoutMs)
+			retry["max_depth"] = float64(macSheetShallowDepth)
+			retry["timeout_ms"] = float64(macSheetShallowTimeoutMs)
 			if again, againErr := c.client.request(ctx, "tools/call", map[string]any{"name": "get_window_state", "arguments": retry}); againErr == nil && !failed(again) {
 				var reread cuaResult
 				if json.Unmarshal(again, &reread) == nil && reread.Structured.Degraded == "" {
 					data = again
+				}
+			}
+		}
+		if err == nil && c.targetOS() == "darwin" && args["include_accessibility_tree"] != false && !failed(data) {
+			if isMacSheetHostState(data) {
+				c.markSheetHost(pid, window)
+			} else if c.isSheetHost(pid, window) {
+				var sheetCheck struct {
+					IsError    bool `json:"isError"`
+					Structured struct {
+						Degraded    string `json:"degraded_reason"`
+						SinceStatus string `json:"since_status"`
+					} `json:"structuredContent"`
+				}
+				if json.Unmarshal(data, &sheetCheck) == nil && !sheetCheck.IsError && sheetCheck.Structured.Degraded == "" && sheetCheck.Structured.SinceStatus == "" {
+					c.clearSheetHost(window)
 				}
 			}
 		}
@@ -4538,7 +4693,38 @@ func (c *cuaSession) withWindowState(ctx context.Context, toolName string, argum
 			added = c.frame.visualRead(runtime.GOOS, visualRead, merged)
 		}
 	} else {
-		if c.snapshots.hasBaseline(pid, window) {
+		preferShallowSheet := false
+		if c.targetOS() == "darwin" && c.uiFeatures().SaveV2 {
+			preferShallowSheet = c.isSheetHost(pid, window)
+			if !preferShallowSheet && (toolName == "hotkey" || toolName == "press_key" || toolName == "invoke_menu") {
+				if pVal, okP := asFloat64(pid); okP && pVal > 0 {
+					if panels, pErr := c.readModalPanels(ctx, int(pVal)); pErr == nil {
+						for _, panel := range panels {
+							if panel.Layer == modalPanelLayer {
+								preferShallowSheet = true
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+		if preferShallowSheet {
+			// Active Save/Open sheets time out after 4s on unbounded full-depth
+			// or delta reads walking AXOutline file lists; read shallow directly
+			// (~45ms). If the sheet has now closed, clear sheetHostActive and
+			// fall through to a normal read.
+			shallow := readMeta(map[string]any{
+				"include_screenshot": false,
+				"max_depth":          float64(macSheetShallowDepth),
+				"max_elements":       float64(500),
+				"timeout_ms":         float64(macSheetShallowTimeoutMs),
+			})
+			if shallow.content != nil && c.isSheetHost(pid, window) {
+				added = shallow.content
+			}
+		}
+		if added == nil && !preferShallowSheet && c.snapshots.hasBaseline(pid, window) {
 			// Request a compact delta when a baseline exists for this window;
 			// ui.window() merges delta rows into its cached tree. Fall back to
 			// a full tree if the delta fails or reindexes.
@@ -4814,6 +5000,13 @@ func (c *cuaSession) verifySetValueReadback(check setValueCheck, pid, window any
 		}
 	}
 	if sawMismatch {
+		if strings.Contains(check.written, "\n") {
+			normJoined := strings.ReplaceAll(joined, "\r\n", "\n")
+			normWritten := strings.TrimSpace(strings.ReplaceAll(check.written, "\r\n", "\n"))
+			if normWritten != "" && strings.Contains(normJoined, normWritten) {
+				return ""
+			}
+		}
 		return setValueReadbackMismatchNote
 	}
 	return ""
@@ -6462,7 +6655,9 @@ func (c *cuaSession) focusAppWithPanel(ctx context.Context, name string, argumen
 					}
 				}
 			}
-			if allowSheet, _ := ctx.Value(cuaAttachedSheetKey{}).(bool); allowSheet && runtime.GOOS == "darwin" && window != nil && !panel && !isPointer {
+			explicitSheet, _ := ctx.Value(cuaAttachedSheetKey{}).(bool)
+			proactiveSheet := !explicitSheet && c.uiFeatures().SaveV2 && runtime.GOOS == "darwin" && window != nil && !panel && !isPointer && c.isSheetHost(pid, window)
+			if (explicitSheet || proactiveSheet) && runtime.GOOS == "darwin" && window != nil && !panel && !isPointer {
 				liveTop := frontKeyWindow(windows)
 				if liveTop == nil || targetIdx < 0 {
 					return false, codedErrorf("COMPUTER_INPUT_NOT_SENT", "window %v is not the app's front window: %w", window, errNotSentFrontWindowBlocked)
@@ -6470,6 +6665,9 @@ func (c *cuaSession) focusAppWithPanel(ctx context.Context, name string, argumen
 				if liveTop.WindowID != window || hasHigherOnScreenWindow(windows, targetIdx) {
 					okSheet, sheetUnresolved := c.verifiedAttachedSheetAboveTarget(ctx, number, windows, targetIdx, liveTop, arguments["session"])
 					if !okSheet {
+						if proactiveSheet {
+							c.clearSheetHost(window)
+						}
 						return false, codedErrorf("COMPUTER_INPUT_NOT_SENT", "window %v is not the app's front window; window %v %q of this app is in front of it and would receive the input: %w", window, liveTop.WindowID, liveTop.Title, errNotSentFrontWindowBlocked)
 					}
 					panel = true
@@ -6478,8 +6676,10 @@ func (c *cuaSession) focusAppWithPanel(ctx context.Context, name string, argumen
 				} else if c.windowHostsAttachedSheet(ctx, number, windows[targetIdx].WindowID, arguments["session"]) {
 					panel = true
 					effectiveTop = &windows[targetIdx]
-				} else {
+				} else if explicitSheet {
 					return false, codedErrorf("COMPUTER_INPUT_NOT_SENT", "window %v no longer hosts an active sheet: %w", window, errNotSentFrontWindowBlocked)
+				} else {
+					c.clearSheetHost(window)
 				}
 			}
 			if window != nil && !panel && (effectiveTop == nil || effectiveTop.WindowID != window) {
@@ -6744,6 +6944,17 @@ function run(argv) {
 var setClipboard = func(ctx context.Context, text string) (func(), error) {
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), pasteboardTimeout)
 	defer cancel()
+	if runtime.GOOS == "darwin" {
+		if count, archive, swiftErr := queryMacPasteboardSaveSet(save, text); swiftErr == nil {
+			return func() {
+				rCtx, rCancel := context.WithTimeout(context.WithoutCancel(ctx), pasteboardTimeout)
+				defer rCancel()
+				if err := queryMacPasteboardRestore(rCtx, count, archive); err != nil {
+					slog.Warn("cua.pasteboard.restore_failed", "error", err)
+				}
+			}, nil
+		}
+	}
 	command := exec.CommandContext(save, "/usr/bin/osascript", "-l", "JavaScript", "-e", pasteboardScript, "save")
 	command.Stdin = strings.NewReader(text)
 	output, err := command.Output()
@@ -6776,6 +6987,11 @@ function run() {
 var readMacPasteboardChangeCount = func(ctx context.Context) (int64, error) {
 	readCtx, cancel := context.WithTimeout(ctx, pasteboardTimeout)
 	defer cancel()
+	if runtime.GOOS == "darwin" {
+		if count, swiftErr := queryMacPasteboardChangeCount(readCtx); swiftErr == nil {
+			return count, nil
+		}
+	}
 	out, err := exec.CommandContext(readCtx, "/usr/bin/osascript", "-l", "JavaScript", "-e", pasteboardChangeCountScript).Output()
 	if err != nil {
 		return 0, err
@@ -6829,7 +7045,7 @@ const pasteboardTimeout = 5 * time.Second
 
 // pasteSettle is how long an app gets to read the pasteboard after cmd+v
 // before the earlier items go back.
-var pasteSettle = 200 * time.Millisecond
+var pasteSettle = 100 * time.Millisecond
 
 // typedChunk is how many characters go to the front app between checks that
 // the user has not brought another app forward.
@@ -7803,7 +8019,17 @@ func (c *cuaSession) launchApp(ctx context.Context, arguments map[string]any) (j
 		hasVisible := slices.ContainsFunc(windows, func(item listedWindow) bool {
 			return windowVisibilityRank(item) > 0
 		})
-		if pidErr == nil && (openedVisible || (len(urls) == 0 || running) && hasVisible) || time.Now().After(deadline) {
+		var launchedModalPanels []modalPanel
+		if runtime.GOOS == "darwin" && pidErr == nil && !hasVisible && len(urls) == 0 {
+			if panels, pErr := c.readModalPanels(ctx, pid); pErr == nil {
+				for _, p := range panels {
+					if p.Layer == modalPanelLayer && p.WindowID > 0 {
+						launchedModalPanels = append(launchedModalPanels, p)
+					}
+				}
+			}
+		}
+		if pidErr == nil && (openedVisible || (len(urls) == 0 || running) && hasVisible || len(launchedModalPanels) > 0) || time.Now().After(deadline) {
 			if pidErr != nil {
 				return nil, fmt.Errorf("launch_app: %s did not start", app)
 			}
@@ -7839,6 +8065,21 @@ func (c *cuaSession) launchApp(ctx context.Context, arguments map[string]any) (j
 					entry["minimized"] = true
 				}
 				listed = append(listed, entry)
+			}
+			if len(listed) == 0 && len(launchedModalPanels) > 0 {
+				var modalIDs []uint32
+				for _, p := range launchedModalPanels {
+					text += fmt.Sprintf("\n- %q [window_id: %v] modal panel", p.Title, p.WindowID)
+					listed = append(listed, map[string]any{
+						"window_id": p.WindowID,
+						"title":     p.Title,
+						"new":       true,
+						"on_screen": true,
+						"layer":     p.Layer,
+					})
+					modalIDs = append(modalIDs, uint32(p.WindowID))
+				}
+				c.recordKnownModals(pid, modalIDs)
 			}
 			if runtime.GOOS == "darwin" {
 				c.recordWindowsList(pid, windows)
@@ -8076,7 +8317,115 @@ func (c *cuaSession) invalidateSnapshotsAfterPause() {
 	}
 	c.mu.Lock()
 	clear(c.panelCache)
+	clear(c.sheetHostActive)
 	c.mu.Unlock()
+}
+
+func (c *cuaSession) markSheetHost(pid, window any) {
+	if c == nil {
+		return
+	}
+	pVal, okP := asFloat64(pid)
+	wVal, okW := asFloat64(window)
+	if !okP || !okW || pVal <= 0 || wVal <= 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.sheetHostActive == nil {
+		c.sheetHostActive = map[uint32]int{}
+	}
+	c.sheetHostActive[uint32(wVal)] = int(pVal)
+	c.mu.Unlock()
+}
+
+func (c *cuaSession) clearSheetHost(window any) {
+	if c == nil {
+		return
+	}
+	wVal, okW := asFloat64(window)
+	if !okW || wVal <= 0 {
+		return
+	}
+	c.mu.Lock()
+	delete(c.sheetHostActive, uint32(wVal))
+	c.mu.Unlock()
+}
+
+func (c *cuaSession) isSheetHost(pid, window any) bool {
+	if c == nil {
+		return false
+	}
+	pVal, okP := asFloat64(pid)
+	wVal, okW := asFloat64(window)
+	if !okP || !okW || pVal <= 0 || wVal <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sheetHostActive[uint32(wVal)] == int(pVal)
+}
+
+func isMacFileSheetHotkey(toolName string, arguments map[string]any) bool {
+	if toolName != "hotkey" {
+		return false
+	}
+	rawKeys, ok := arguments["keys"].([]any)
+	if !ok || len(rawKeys) < 2 || len(rawKeys) > 3 {
+		return false
+	}
+	hasCmd := false
+	hasShift := false
+	mainKey := ""
+	for _, k := range rawKeys {
+		s, ok := k.(string)
+		if !ok {
+			return false
+		}
+		low := strings.ToLower(strings.TrimSpace(s))
+		switch low {
+		case "cmd", "command", "super", "meta":
+			hasCmd = true
+		case "shift":
+			hasShift = true
+		default:
+			if mainKey != "" {
+				return false
+			}
+			mainKey = low
+		}
+	}
+	if !hasCmd {
+		return false
+	}
+	if !hasShift {
+		return mainKey == "s" || mainKey == "o" || mainKey == "p"
+	}
+	return mainKey == "s" || mainKey == "g"
+}
+
+func isMacNewWindowHotkey(toolName string, arguments map[string]any) bool {
+	if toolName != "hotkey" {
+		return false
+	}
+	rawKeys, ok := arguments["keys"].([]any)
+	if !ok || len(rawKeys) < 2 || len(rawKeys) > 3 {
+		return false
+	}
+	hasCmd := false
+	hasN := false
+	for _, k := range rawKeys {
+		s, ok := k.(string)
+		if !ok {
+			return false
+		}
+		low := strings.ToLower(strings.TrimSpace(s))
+		if low == "cmd" || low == "command" || low == "super" || low == "meta" {
+			hasCmd = true
+		} else if low == "n" {
+			hasN = true
+		}
+	}
+	return hasCmd && hasN
 }
 
 func (c *cuaSession) notifyPiPActivity(name string, arguments map[string]any) {

@@ -160,19 +160,30 @@ describe("AccountMenu v4 popover", () => {
     expect(update.install).toHaveBeenCalledOnce();
   });
 
-  it("shows failure details and retries check when clicking Check for Updates", async () => {
-    const { update } = installDesktop({
+  it("shows friendly failure status without exposing raw errors and retries check when clicking Check for Updates", async () => {
+    const { update, push } = installDesktop({
       kind: "failed",
+      phase: "install",
+      errorCode: "unknown",
       error: "Update package does not match its checksum",
     });
     renderMenu();
     const menu = await openMenu();
-    await vi.waitFor(() =>
-      expect(menu).toHaveTextContent(
-        "Update failed: Update package does not match its checksum",
-      ),
-    );
+    await vi.waitFor(() => expect(menu).toHaveTextContent("Update failed"));
+    expect(menu).not.toHaveTextContent("checksum");
     expect(screen.queryByTestId("account-update-dot")).toBeNull();
+
+    push({
+      kind: "failed",
+      phase: "check",
+      errorCode: "network",
+      error: "net::ERR_INTERNET_DISCONNECTED",
+    });
+    await vi.waitFor(() =>
+      expect(menu).toHaveTextContent("Couldn't check for updates"),
+    );
+    expect(menu).not.toHaveTextContent("ERR_INTERNET_DISCONNECTED");
+
     fireEvent.click(
       within(menu).getByRole("menuitem", { name: /Check for Updates/ }),
     );

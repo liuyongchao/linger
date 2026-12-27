@@ -331,4 +331,33 @@ describe("module host", () => {
     expect(stopSpy).toHaveBeenCalledTimes(1);
     expect(stopSpy).toHaveBeenCalledWith("quit");
   });
+
+  it("honors a module's custom stopTimeoutMs before abandoning stop", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolved = false;
+      const host = testHost([
+        {
+          ...stubModule("SlowDaemon"),
+          stopTimeoutMs: 12_000,
+          stop: () =>
+            new Promise<void>((resolve) => {
+              setTimeout(() => {
+                resolved = true;
+                resolve();
+              }, 9_000);
+            }),
+        },
+      ]);
+      await host.start();
+      const stopping = host.stop("quit");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await stopping;
+      expect(resolved).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

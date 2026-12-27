@@ -56,12 +56,13 @@ stage ticks at most once per step per stage) and outcome, timestamped,
 redacted and capped at 512 KiB, to `<home>/installer/resume.log`, keeping the
 previous run as `resume.1.log`; Save Diagnostics collects both. Cold
 resumes on the same checkout pass `resume: true` so an already-installed runtime
-is reused after one status check, runtime/foundation preparation overlaps
+is reused after one status check. Subscription login uses the same native
+daemon discovery and account binding as resume, without invoking a Kit.
+Runtime/foundation preparation overlaps
 service startup, and inspected runtime descriptors are passed directly to
 `instanceRuntime` without a second status probe; a resume onto another checkout
 passes `reuseInstalledIfCompatible: true` (omitting `resume: true`) so an
-already-installed runtime meeting the pinned `runtimeBaselines` is reused via
-daemon probe without `harness plan/apply` while still keeping checkout
+compatible runtime is reused after a daemon probe while keeping checkout
 migrations sequential after runtime checks. It also restarts running
 services when the instance's `user.env` no longer
 matches the configuration they started with, or when `--source-repo` names
@@ -96,11 +97,7 @@ choice keep `model-source.json` untouched when it was switched to
 A failed installation records the stage that caused it, even when native
 checkout preparation and runtime setup ran in parallel. A BYOK mount failure
 belongs to runtime and keeps the redacted provider error in the job.
-A failed job's `errorCode` is the runtime's cause when it
-has one (`RUNTIME_PLAN_REFUSED`, a harness plan refused before anything
-changed, such as an unusable `SIMPLEX_PI_PATH` or a Windows runtime root too
-long for Pi without long paths; `RUNTIME_ACTION_FAILED`;
-`RUNTIME_EXTENSIONS_FAILED`), otherwise `INSTALL_FAILED`. With
+A failed job reports the runtime error code when available, otherwise `INSTALL_FAILED`. With
 `--external-computer`, a successful outcome carries `runtime`, the same instance runtime as
 `GET /api/instances/{name}/runtime` (runtime and localmodels tool paths), so
 the desktop's Computer follows them. The HTTP lookup writes one JSON line to

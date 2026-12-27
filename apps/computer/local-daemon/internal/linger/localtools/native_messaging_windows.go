@@ -4,15 +4,15 @@ package localtools
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 	"golang.org/x/sys/windows/registry"
 )
 
-// InstallNativeMessagingHost writes the Native Messaging host manifest under
-// LocalAppData and registers HKCU keys for Chrome and Edge on Windows.
+// InstallNativeMessagingHost stages the Native Messaging host binary outside
+// the application install directory under LocalAppData, writes the manifest,
+// and registers HKCU keys for Chrome and Edge on Windows.
 func InstallNativeMessagingHost(homeDir, executable string, env []string) error {
 	if executable == "" {
 		return nil
@@ -24,12 +24,16 @@ func InstallNativeMessagingHost(homeDir, executable string, env []string) error 
 	if base == "" {
 		return nil
 	}
-	manifest, err := buildNativeMessagingManifest(executable)
+	dir := filepath.Join(base, "Linger", "NativeMessagingHosts")
+	if err := privatefs.EnsureDir(dir); err != nil {
+		return err
+	}
+	stagedExecutable, err := stageWindowsNativeHostExecutable(dir, executable)
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(base, "Linger", "NativeMessagingHosts")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	manifest, err := buildNativeMessagingManifest(stagedExecutable)
+	if err != nil {
 		return err
 	}
 	manifestPath := filepath.Join(dir, NativeMessagingHostName+".json")

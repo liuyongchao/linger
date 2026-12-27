@@ -42,6 +42,8 @@ func (a *App) agentAPIRoutes() []contractRoute {
 		route(http.MethodPost, "/api/agent/v1/emoji-reactions", nil, a.sendAgentEmojiReaction),
 		route(http.MethodPost, "/api/agent/v1/knowledge/read", nil, a.readAgentKnowledge),
 		route(http.MethodPost, "/api/agent/v1/knowledge/search", nil, a.searchAgentKnowledge),
+		route(http.MethodPost, "/api/agent/v1/meetings/list", nil, a.listAgentMeetings),
+		route(http.MethodPost, "/api/agent/v1/meetings/regenerate", nil, a.regenerateAgentMeetingSummary),
 		route(http.MethodPost, "/api/agent/v1/messages/commit", nil, a.commitAgentMessage),
 		route(http.MethodPost, "/api/agent/v1/messages/read", nil, a.readAgentHistoryMessages),
 		route(http.MethodPost, "/api/agent/v1/messages/search", nil, a.searchAgentHistoryMessages),

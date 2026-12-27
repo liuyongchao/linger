@@ -1,3 +1,5 @@
+import type { LiveTool } from "@linger/service-kit/live-voice-prompt";
+
 import type { SpeechActivity } from "./voice-activity.js";
 
 /** Shared start thresholds for the live track and streaming local speech. */
@@ -25,12 +27,6 @@ export function outputStatus(output: string) {
   } catch {
     return undefined;
   }
-}
-
-export interface LiveTool {
-  name: string;
-  description: string;
-  parameters: Record<string, unknown>;
 }
 
 export interface LiveSetup {

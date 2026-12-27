@@ -880,4 +880,149 @@ describe("DesktopUpdate v12 orb and macOS sheet", () => {
     expect(dialog).toHaveTextContent("Downloading Linger 0.1.17");
     expect(dialog).not.toHaveTextContent("Downloading Linger v0.1.17");
   });
+
+  it("shows distinct friendly EN and zh-CN copy for check vs install failures without exposing raw network or HTTP errors", async () => {
+    try {
+      // 1. English: manual check network failure must never expose net::ERR_* or "Could not complete update".
+      await setLanguage("en");
+      const mock = installMockUpdater({
+        initialState: {
+          kind: "failed",
+          phase: "check",
+          errorCode: "network",
+          error: "net::ERR_INTERNET_DISCONNECTED",
+        },
+        changelog: SAMPLE_FEED,
+      });
+      const { unmount } = render(<DesktopUpdateEntry />);
+      const orb = await screen.findByTestId("desktop-update-orb");
+      expect(orb).toHaveAccessibleName(
+        "Couldn't check for updates · Click to retry",
+      );
+      fireEvent.click(orb);
+      const dialog = await screen.findByRole("dialog", {
+        name: "Linger 0.1.16",
+      });
+      expect(dialog).toHaveTextContent("Couldn't check for updates");
+      expect(dialog).not.toHaveTextContent("Could not complete update");
+      const alert = within(dialog).getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Unable to reach the update server. Check your internet connection and try again.",
+      );
+      expect(alert).not.toHaveAttribute("title");
+      expect(dialog.textContent).not.toContain("ERR_INTERNET_DISCONNECTED");
+
+      // 2. English: install failure uses install subtitle and never leaks HTTP 502.
+      mock.push({
+        kind: "failed",
+        phase: "install",
+        errorCode: "server",
+        error: "HTTP 502 Bad Gateway",
+      });
+      expect(dialog).toHaveTextContent(
+        "Could not complete update; staying on v0.1.16",
+      );
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Could not complete the update. Please try again later.",
+      );
+      expect(dialog.textContent).not.toContain("502");
+
+      // 3. Backward-compatible desktop bridge omitting phase/errorCode falls back to
+      // generic localized copy without ever parsing or leaking raw net::ERR_* strings.
+      mock.push({
+        kind: "failed",
+        error: "net::ERR_NAME_NOT_RESOLVED",
+      });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Could not complete the update. Please try again later.",
+      );
+      expect(dialog.textContent).not.toContain("ERR_NAME_NOT_RESOLVED");
+
+      // 4. zh-CN localized copy for check vs install failure.
+      await act(async () => {
+        await setLanguage("zh-CN");
+      });
+      mock.push({
+        kind: "failed",
+        phase: "check",
+        errorCode: "network",
+        error: "net::ERR_INTERNET_DISCONNECTED",
+      });
+      expect(orb).toHaveAccessibleName(zhCN.desktopUpdate.tooltipCheckFailed);
+      expect(dialog).toHaveTextContent(zhCN.desktopUpdate.subCheckFailed);
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        zhCN.desktopUpdate.checkFailedNetworkBanner,
+      );
+      expect(dialog.textContent).not.toContain("ERR_INTERNET_DISCONNECTED");
+
+      mock.push({
+        kind: "failed",
+        phase: "install",
+        errorCode: "unknown",
+        error: "EACCES permission denied",
+      });
+      expect(orb).toHaveAccessibleName(zhCN.desktopUpdate.tooltipFailed);
+      expect(dialog).toHaveTextContent(
+        zhCN.desktopUpdate.subFailed.replace("{version}", "0.1.16"),
+      );
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        zhCN.desktopUpdate.installFailedGenericBanner,
+      );
+      expect(dialog.textContent).not.toContain("EACCES");
+      unmount();
+    } finally {
+      await setLanguage("en");
+    }
+  });
+
+  it("promotes an in-flight background download when the user opens its progress sheet via the orb or AccountMenu and shows failure instead of up-to-date", async () => {
+    const mock = installMockUpdater({
+      initialState: {
+        kind: "downloading",
+        version: "0.1.17",
+        scope: "web",
+        progress: {
+          bytesDownloaded: 2 * 1024 * 1024,
+          bytesTotal: 10 * 1024 * 1024,
+          changedModules: ["web"],
+        },
+      },
+      changelog: SAMPLE_FEED,
+    });
+    render(<DesktopUpdateEntry />);
+
+    // 1. Opening via the downloading progress orb promotes the active download.
+    const orb = await screen.findByTestId("desktop-update-orb");
+    fireEvent.click(orb);
+    expect(mock.check).toHaveBeenCalledTimes(1);
+    const dialog = await screen.findByRole("dialog", { name: "Linger 0.1.17" });
+    expect(within(dialog).getByRole("progressbar")).toBeVisible();
+
+    // Closing and opening via AccountMenu while still downloading also promotes.
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => {
+      expect(openDesktopUpdatePanel()).toBe(true);
+    });
+    expect(mock.check).toHaveBeenCalledTimes(2);
+    const reopened = await screen.findByRole("dialog", {
+      name: "Linger 0.1.17",
+    });
+
+    // 2. When the promoted download fails offline, the open sheet surfaces a
+    // retryable download-interrupted banner rather than "Linger is up to date".
+    mock.push({
+      kind: "failed",
+      phase: "install",
+      errorCode: "network",
+      error: "net::ERR_INTERNET_DISCONNECTED",
+    });
+    expect(reopened).not.toHaveTextContent("Linger is up to date");
+    expect(within(reopened).getByRole("alert")).toHaveTextContent(
+      "The update download was interrupted. Check your internet connection and try again.",
+    );
+    expect(
+      within(reopened).getByRole("button", { name: "Try Again" }),
+    ).toBeVisible();
+  });
 });

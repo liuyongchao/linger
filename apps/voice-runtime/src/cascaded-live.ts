@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { asError } from "@linger/service-kit";
+import { cascadedInstructions } from "@linger/service-kit/live-voice-prompt";
 import type { ASRProvider, ASRStream } from "./asr.js";
 import type { CascadedLlmStreamFn } from "./cascaded-llm.js";
 import {
@@ -38,7 +39,7 @@ import {
   type LiveSetup,
   type LiveTimeoutNotice,
 } from "./live-session.js";
-import { cascadedInstructions, localTimeRule } from "./realtime.js";
+import { localTimeRule } from "./realtime.js";
 import {
   LocalInferenceEotDetector,
   type EndOfTurnDetector,

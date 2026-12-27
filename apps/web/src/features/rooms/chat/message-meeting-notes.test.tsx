@@ -46,7 +46,10 @@ function capture(quickNotes: QuickNotes): TeamHubVoiceCapture {
   };
 }
 
-function meeting(summaryReady: boolean): TeamHubMemoryEntry {
+function meeting(
+  summaryReady: boolean,
+  summaryStatus?: "ready" | "pending" | "unavailable",
+): TeamHubMemoryEntry {
   return {
     id: "meeting_launch",
     kind: "meeting",
@@ -64,6 +67,7 @@ function meeting(summaryReady: boolean): TeamHubMemoryEntry {
       transcript_document_id: "transcript",
       transcript_version_id: "transcript_v1",
       summary_ready: summaryReady,
+      ...(summaryStatus ? { summary_status: summaryStatus } : {}),
     },
   };
 }
@@ -75,6 +79,7 @@ function renderNotes(
     recovery?: TeamHubVoiceCapture["transcript_recovery_status"];
   },
   onCapture = () => {},
+  onMeetings = () => {},
 ) {
   const runtime = createTestTeamHubRuntime();
   runtime.server.on("GET", "/v0/voice-captures/{captureSessionId}", () => {
@@ -84,9 +89,12 @@ function renderNotes(
       transcript_recovery_status: state.recovery,
     };
   });
-  runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => ({
-    items: query.get("kind") === "meeting" ? state.meetings : [],
-  }));
+  runtime.server.on("GET", "/v0/tenants/{tenantId}/memory", ({ query }) => {
+    if (query.get("kind") === "meeting") onMeetings();
+    return {
+      items: query.get("kind") === "meeting" ? state.meetings : [],
+    };
+  });
   const router = createMemoryRouter(
     [
       {
@@ -272,5 +280,34 @@ describe("MessageMeetingNotes", () => {
       "href",
       "/t/tenant-northstar/library/meetings?entry=meeting_launch",
     );
+  });
+
+  it("stops waiting and links to the meeting when full notes are unavailable", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let meetingReads = 0;
+    renderNotes(
+      { notes: ready, meetings: [meeting(false, "unavailable")] },
+      () => {},
+      () => {
+        meetingReads += 1;
+      },
+    );
+
+    expect(
+      await screen.findByText(
+        "Full meeting notes aren’t available for this recording",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Full meeting notes in a few minutes/),
+    ).toBeNull();
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute(
+      "href",
+      "/t/tenant-northstar/library/meetings?entry=meeting_launch",
+    );
+
+    const settledReads = meetingReads;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(meetingReads).toBe(settledReads);
   });
 });

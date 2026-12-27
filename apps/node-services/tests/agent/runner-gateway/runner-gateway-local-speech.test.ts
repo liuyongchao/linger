@@ -336,6 +336,42 @@ describe("Runner Gateway local speech", () => {
     await expect(pending).rejects.toBeInstanceOf(LocalSpeechActionTimeoutError);
   });
 
+  it.each([
+    ["0.81.0", true, undefined],
+    ["0.82.0", false, false],
+    ["0.82.0", true, true],
+    ["dev", undefined, undefined],
+  ] as const)(
+    "negotiates ASR phase with Computer %s for isFinal=%s",
+    async (version, isFinal, expected) => {
+      const { gateway, connection, nextTranscribeCommand } = await connect(
+        undefined,
+        version,
+      );
+      const result = gateway.transcribeLocalAsr({
+        ...target,
+        audioWavBase64: "UklGRg==",
+        modelId: "qwen3-asr-0.6b",
+        ...(isFinal === undefined ? {} : { isFinal }),
+      });
+      const command = await nextTranscribeCommand();
+      expect(command.is_final).toBe(expected);
+      await connection.receive({
+        type: "executed",
+        kind: "local_asr_transcribe",
+        outcome: "succeeded",
+        ...identityOf(command),
+        text: "speech",
+        model: "qwen3-asr-0.6b",
+        requested_device: "cpu",
+        ...(expected === false ? { loop_detected: true } : {}),
+      });
+      expect((await result).loopDetected).toBe(
+        expected === false ? true : undefined,
+      );
+    },
+  );
+
   it("relays local_asr_transcribe success and structured failure", async () => {
     const { gateway, connection, nextTranscribeCommand } = await connect();
     const okPromise = gateway.transcribeLocalAsr({

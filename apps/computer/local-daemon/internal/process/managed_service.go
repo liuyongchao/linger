@@ -187,6 +187,21 @@ func (r *ManagedServiceRegistry) Stop(ctx context.Context, name string) (*Manage
 	return &status, nil
 }
 
+// StopAll stops every live managed service recorded in this registry.
+func (r *ManagedServiceRegistry) StopAll(ctx context.Context) error {
+	services, err := r.List(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, service := range services {
+		if _, stopErr := r.Stop(ctx, service.Name); stopErr != nil {
+			errs = append(errs, fmt.Errorf("stop managed service %s: %w", service.Name, stopErr))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (r *ManagedServiceRegistry) prepareDirectories() error {
 	for _, path := range []string{r.recordsDirectory, r.logsDirectory} {
 		if err := privatefs.EnsureDir(path); err != nil {

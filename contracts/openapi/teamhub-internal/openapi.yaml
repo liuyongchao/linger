@@ -1739,24 +1739,6 @@ components:
         text:
           type: string
           maxLength: 20000
-    VoiceLiveTool:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-        - description
-        - parameters
-      properties:
-        name:
-          type: string
-          pattern: ^[a-z][a-z0-9_]{0,63}$
-        description:
-          type: string
-          maxLength: 2000
-        parameters:
-          type: object
-          additionalProperties: true
-          description: JSON Schema object for the tool arguments.
     VoiceLiveContext:
       type: object
       additionalProperties: false
@@ -1784,7 +1766,7 @@ components:
           type: array
           maxItems: 64
           items:
-            $ref: "#/components/schemas/VoiceLiveTool"
+            $ref: "../components/voice-live.yaml#/components/schemas/VoiceLiveTool"
         client:
           type: string
           enum: [web, mobile]

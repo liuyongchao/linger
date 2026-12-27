@@ -49,6 +49,9 @@ func (d *Daemon) PublishLocalTts(snapshot wire.LocalTtsSnapshot) {
 	if stream == nil {
 		return
 	}
+	if !d.remoteAudioMetadata.Load() {
+		snapshot.Remote = nil
+	}
 	d.localTtsRevision++
 	sentAt := time.Now().UTC()
 	frame := wire.RunnerLocalTts{

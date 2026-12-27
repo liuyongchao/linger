@@ -91,3 +91,34 @@ func TestManagedServiceStartKeepsThePreviousRunLog(t *testing.T) {
 		t.Fatalf("previous run log=%q err=%v", previous, err)
 	}
 }
+
+func TestManagedServiceRegistryStopAllStopsEveryRunningService(t *testing.T) {
+	state := t.TempDir()
+	registry, err := NewManagedServiceRegistry(state, map[string]string{
+		"PATH": "/usr/bin:/bin", "HOME": state,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"svc-a", "svc-b"} {
+		if _, err := registry.Start(context.Background(), ManagedServiceStart{
+			Name:    name,
+			Command: "/bin/sh",
+			Cwd:     state,
+			Args:    []string{"-c", "trap 'exit 0' TERM; while :; do sleep 1; done"},
+		}); err != nil {
+			t.Fatalf("start %s: %v", name, err)
+		}
+	}
+	listed, err := registry.List(context.Background())
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("before StopAll list = %+v err=%v", listed, err)
+	}
+	if err := registry.StopAll(context.Background()); err != nil {
+		t.Fatalf("StopAll failed: %v", err)
+	}
+	after, err := registry.List(context.Background())
+	if err != nil || len(after) != 0 {
+		t.Fatalf("after StopAll list = %+v err=%v", after, err)
+	}
+}

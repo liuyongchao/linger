@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,34 +21,39 @@ import (
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
 )
 
+const (
+	piThinkingControlNone                = "none"
+	piThinkingControlReasoningEffortNone = "reasoning_effort_none"
+	piThinkingControlQwenChatTemplate    = "qwen_chat_template"
+)
+
 func TestValidateByokURLPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		raw     string
-		wantOK  bool
-		private bool
+		raw    string
+		wantOK bool
 	}{
-		{"https://api.openai.com/", true, false},
-		{"https://api.anthropic.com", true, false},
-		{"http://127.0.0.1:8000", true, true},
-		{"http://localhost:11434", true, true},
-		{"http://192.168.1.50:8080", true, true},
-		{"http://100.80.1.2:8080", true, true},
-		{"http://mybox.local:8080", true, true},
-		{"http://api.openai.com", false, false},
-		{"http://0.0.0.0:8080", false, false},
-		{"http://169.254.169.254", false, false},
-		{"https://metadata.google.internal", false, false},
-		{"https://user:pass@api.example.com", false, false},
-		{"https://api.example.com?key=123", false, false},
-		{"https://api.example.com#frag", false, false},
-		{"ftp://api.example.com", false, false},
+		{"https://api.openai.com/", true},
+		{"https://api.anthropic.com", true},
+		{"http://127.0.0.1:8000", true},
+		{"http://localhost:11434", true},
+		{"http://192.168.1.50:8080", true},
+		{"http://100.80.1.2:8080", true},
+		{"http://mybox.local:8080", true},
+		{"http://api.openai.com", false},
+		{"http://0.0.0.0:8080", false},
+		{"http://169.254.169.254", false},
+		{"https://metadata.google.internal", false},
+		{"https://user:pass@api.example.com", false},
+		{"https://api.example.com?key=123", false},
+		{"https://api.example.com#frag", false},
+		{"ftp://api.example.com", false},
 	} {
-		cleaned, private, err := ValidateByokURL(tc.raw)
+		cleaned, err := ValidateByokURL(tc.raw)
 		if (err == nil) != tc.wantOK {
 			t.Fatalf("ValidateByokURL(%q) err=%v, wantOK=%v", tc.raw, err, tc.wantOK)
 		}
-		if tc.wantOK && (private != tc.private || strings.HasSuffix(cleaned, "/")) {
-			t.Fatalf("ValidateByokURL(%q) = (%q, %v), want private=%v without trailing slash", tc.raw, cleaned, private, tc.private)
+		if tc.wantOK && strings.HasSuffix(cleaned, "/") {
+			t.Fatalf("ValidateByokURL(%q) = %q, want no trailing slash", tc.raw, cleaned)
 		}
 	}
 }
@@ -295,24 +301,6 @@ func TestByokListedReasoningLevels(t *testing.T) {
 		if _, got, _ := byokListedModelMetadata(rows, id); !slices.Equal(got, want) {
 			t.Errorf("%s efforts = %v, want %v", id, got, want)
 		}
-	}
-}
-
-func TestByokListedLowRequiresPrivateEndpoint(t *testing.T) {
-	dir := t.TempDir()
-	creds := ByokCredentials{
-		Protocol: "openai-chat", BaseURL: "https://example.com", Path: "/v1",
-		Endpoint: "/chat/completions", ModelID: "demo", ThinkingControl: piThinkingControlNone,
-		SupportedEfforts: []string{"none", "low"}, NativeJSONSchema: piNativeJSONSchemaSupportedStreaming,
-		ReasoningBudgetSupported: true,
-	}
-	if err := SaveByokCredentials(dir, creds); err != nil {
-		t.Fatal(err)
-	}
-	ms := NewModelSource(ModelSourceOptions{StateDirectory: dir, OneShot: true})
-	defer ms.Close()
-	if ms.SupportsByokReasoningEffortControl("", false) || ms.SupportsByokReasoningBudget("") {
-		t.Fatal("listed levels alone must not promote public calls")
 	}
 }
 
@@ -582,6 +570,28 @@ func TestResolveByokAPIKeyEnforcesSameOriginEvenWithReuseSavedKey(t *testing.T) 
 	}
 }
 
+func TestByokKeyIsOptionalOnEveryHost(t *testing.T) {
+	for _, baseURL := range []string{"http://192.168.1.50:8080", "https://models.example.com"} {
+		input := wire.ByokConfigInput{BaseURL: baseURL, Path: "/v1", Protocol: "openai-chat", Endpoint: "/chat/completions", ModelID: "demo"}
+		if ep, err := ResolveByokEndpoint(t.TempDir(), &input, true, true); err != nil || ep.APIKey != "" {
+			t.Fatalf("%s without a key: %v", baseURL, err)
+		}
+	}
+}
+
+// Connection safety is the only behavior that depends on where an endpoint runs.
+func TestByokTransportProxiesOnlyPublicHosts(t *testing.T) {
+	for raw, want := range map[string]bool{"http://192.168.1.50:8080": false, "https://mybox.local": false, "https://models.example.com": true} {
+		target, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := byokTransport(target).Proxy != nil; got != want {
+			t.Fatalf("%s uses the environment proxy = %v, want %v", raw, got, want)
+		}
+	}
+}
+
 func TestValidateByokDialAddrBlocksMetadataAndPlainHTTPPublicIP(t *testing.T) {
 	for _, tc := range []struct {
 		addr           string
@@ -846,7 +856,7 @@ func TestValidateByokURLRejectsIMDSAndMalformedDelimiters(t *testing.T) {
 		"https://api.example.com#",
 		"https://api.example.com:",
 	} {
-		if _, _, err := ValidateByokURL(bad); err == nil {
+		if _, err := ValidateByokURL(bad); err == nil {
 			t.Fatalf("ValidateByokURL(%q) succeeded, want rejection", bad)
 		}
 	}
@@ -965,6 +975,49 @@ func TestByokPathProxyGuardsHostOriginMethodAndUpstreamRedirects(t *testing.T) {
 	}
 }
 
+func TestByokSavedConcurrency(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		slots        any
+		manual, want uint64
+	}{
+		{"automatic", 4, 0, 4},
+		{"manual priority", 4, 3, 3},
+		{"invalid", -1, 0, 0},
+		{"out of range", 33, 0, 0},
+		{"malformed", "4", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := t.TempDir()
+			if err := writePrivateJSON(filepath.Join(state, byokCredentialsFileName), map[string]any{
+				"schema": byokCredentialsSchema, "protocol": "openai-chat", "base_url": "http://127.0.0.1:8080",
+				"path": "/v1", "endpoint": "/chat/completions", "model_id": "demo",
+				"probed_slots": tc.slots, "concurrency": tc.manual,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			creds, err := LoadByokCredentials(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := creds.PiCapabilities().Concurrency; got != tc.want {
+				t.Fatalf("runtime concurrency = %d, want %d", got, tc.want)
+			}
+			if got := ByokSummaryFrom(creds).Concurrency; (got == nil) != (tc.manual == 0) || got != nil && *got != tc.manual {
+				t.Fatal("summary must only expose the manual limit")
+			}
+			creds.ContextWindow = 32768
+			if err := SaveByokCredentials(state, *creds); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := LoadByokCredentials(state)
+			if err != nil || saved.EffectiveConcurrency() != tc.want {
+				t.Fatalf("metadata refresh changed the limit: %v", err)
+			}
+		})
+	}
+}
+
 func TestResolveByokEndpointConcurrencyValidationAndRoundTrip(t *testing.T) {
 	stateDir := t.TempDir()
 	u64 := func(v uint64) *uint64 { return &v }
@@ -1009,6 +1062,7 @@ func TestResolveByokEndpointConcurrencyValidationAndRoundTrip(t *testing.T) {
 		APIKey:      ep.APIKey,
 		ModelID:     ep.ModelID,
 		Concurrency: ep.Concurrency,
+		LegacySlots: 6,
 		KeySaved:    true,
 	}
 	if err := SaveByokCredentials(stateDir, creds); err != nil {
@@ -1026,6 +1080,11 @@ func TestResolveByokEndpointConcurrencyValidationAndRoundTrip(t *testing.T) {
 		t.Fatalf("ByokSummary.Concurrency = %v, want 4", summary.Concurrency)
 	}
 
+	reused, err := ResolveByokEndpoint(stateDir, nil, false, true)
+	if err != nil || reused.legacySlots != 6 {
+		t.Fatalf("reselecting a saved endpoint lost its capacity: %v", err)
+	}
+
 	// Omitting Concurrency resets it back to auto (0).
 	clearedEp, err := ResolveByokEndpoint(stateDir, &wire.ByokConfigInput{
 		BaseURL:  "http://127.0.0.1:8080",
@@ -1037,417 +1096,8 @@ func TestResolveByokEndpointConcurrencyValidationAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveByokEndpoint clear concurrency error: %v", err)
 	}
-	if clearedEp.Concurrency != 0 {
-		t.Fatalf("clearedEp.Concurrency = %d, want 0", clearedEp.Concurrency)
-	}
-}
-
-func TestFetchPolyStrataStatusGuardsAndSlots(t *testing.T) {
-	var calls int
-	var body string
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		if r.Method != http.MethodGet || r.URL.Path != "/custom/v1/status" || r.Header.Get("Authorization") != "Bearer test-key" {
-			t.Errorf("unexpected status request %s %s", r.Method, r.URL.Path)
-		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})}
-	for _, tc := range []struct {
-		baseURL string
-		private bool
-	}{
-		{"https://api.example.com/v1", false},
-		{"https://api.openai.com/v1", true},
-		{"https://openrouter.ai/api/v1", true},
-		{"https://api.openrouter.ai/v1", true},
-	} {
-		if _, ok := fetchPolyStrataStatus(t.Context(), client, tc.baseURL, "test-key", tc.private); ok || calls != 0 {
-			t.Fatalf("unexpected status probe for %s", tc.baseURL)
-		}
-	}
-	const baseURL = "https://192.168.1.2/custom/v1/"
-	for _, service := range []string{"", "mlx", "llama.cpp", "other"} {
-		body = `{"service":"` + service + `","concurrency":{"serving":3},"thinking_control":"none","structured_output":{"constrained_decoding":true,"stream_buffered":false}}`
-		if info, ok := fetchPolyStrataStatus(t.Context(), client, baseURL, "test-key", true); ok || info != (polyStrataStatusInfo{}) {
-			t.Fatalf("accepted metadata for service %q", service)
-		}
-	}
-	body = `{"service":" Strata ","concurrency":{"serving":64},"thinking_control":"qwen_chat_template","structured_output":{"constrained_decoding":true}}`
-	info, ok := fetchPolyStrataStatus(t.Context(), client, baseURL, "test-key", true)
-	if !ok || info.Engine != "polystrata" || info.ServingSlots != 32 || info.ThinkingControl != piThinkingControlQwenChatTemplate ||
-		info.nativeJSONSchemaSupport() != piNativeJSONSchemaSupportedBuffered {
-		t.Fatalf("unexpected status metadata %+v", info)
-	}
-	body = `{"service":"polystrata","structured_output":{"stream_buffered":true}}`
-	if info, ok := fetchPolyStrataStatus(t.Context(), client, baseURL, "test-key", true); !ok || info.nativeJSONSchemaSupport() != "" {
-		t.Fatal("buffering alone cannot determine schema support")
-	}
-}
-
-func TestByokStreamingStatusSkipsInapplicableBudgetProbe(t *testing.T) {
-	var calls int
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		calls++
-		return nil, errors.New("unexpected completion")
-	})}
-	endpoint := ByokEndpoint{
-		BaseURL: "http://localhost", Path: "/v1", Endpoint: "/chat/completions",
-		Protocol: "openai-chat", ModelID: "demo", Private: true,
-	}
-	schema, version, result := probeByokSchemaWithStatus(t.Context(), client, endpoint, "", piNativeJSONSchemaSupportedStreaming)
-	if schema != piNativeJSONSchemaSupportedStreaming || version != byokStreamingSchemaProbeVersion || result.budget || calls != 0 {
-		t.Fatalf("unknown control: schema %q, version %d, budget %v, calls %d", schema, version, result.budget, calls)
-	}
-	endpoint.SupportedEfforts = []string{"none", "high"}
-	schema, version, result = probeByokSchemaWithStatus(t.Context(), client, endpoint, piThinkingControlReasoningEffortNone, piNativeJSONSchemaSupportedStreaming)
-	if schema != piNativeJSONSchemaSupportedStreaming || version != byokNativeJSONSchemaProbeVersion || result.budget || calls != 0 {
-		t.Fatalf("low unavailable: schema %q, version %d, budget %v, calls %d", schema, version, result.budget, calls)
-	}
-}
-
-func TestProbeByokUpstreamPolyStrataSchemaAndBudget(t *testing.T) {
-	const streaming = `{"constrained_decoding":true,"stream_buffered":false}`
-	for _, tc := range []struct {
-		name, output string
-		budgetStatus int
-		wantSchema   string
-		wantVersion  int
-		wantBudget   bool
-	}{
-		{"pre-XGrammar", `{"constrained_decoding":false,"stream_buffered":true}`, 0, piNativeJSONSchemaUnsupported, byokNativeJSONSchemaProbeVersion, false},
-		{"buffered", `{"constrained_decoding":true,"stream_buffered":true}`, 0, piNativeJSONSchemaSupportedBuffered, byokNativeJSONSchemaProbeVersion, false},
-		{"unknown buffering", `{"constrained_decoding":true}`, 0, piNativeJSONSchemaSupportedBuffered, byokNativeJSONSchemaProbeVersion, false},
-		{"missing constrained decoding falls back to probe", `{"stream_buffered":true}`, http.StatusOK, piNativeJSONSchemaSupportedStreaming, byokNativeJSONSchemaProbeVersion, true},
-		{"budget accepted", streaming, http.StatusOK, piNativeJSONSchemaSupportedStreaming, byokNativeJSONSchemaProbeVersion, true},
-		{"budget rejected", streaming, http.StatusBadRequest, piNativeJSONSchemaSupportedStreaming, byokNativeJSONSchemaProbeVersion, false},
-		{"budget timed out", streaming, http.StatusGatewayTimeout, piNativeJSONSchemaSupportedStreaming, byokStreamingSchemaProbeVersion, false},
-		{"budget transient failure", streaming, http.StatusServiceUnavailable, piNativeJSONSchemaSupportedStreaming, byokStreamingSchemaProbeVersion, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var schemaCalls int
-			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				code, contentType := http.StatusOK, "application/json"
-				var body string
-				switch r.Method + " " + r.URL.Path {
-				case "GET /v1/models":
-					body = `{"data":[{"id":"demo"}]}`
-				case "GET /v1/status":
-					body = `{"service":"polystrata","concurrency":{"serving":6},"structured_output":` + tc.output + `}`
-				case "POST /v1/chat/completions":
-					var payload map[string]any
-					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-						return nil, err
-					}
-					if payload["response_format"] == nil {
-						body = `{"choices":[]}`
-						break
-					}
-					schemaCalls++
-					if tc.budgetStatus == 0 || payload["stream"] != true || payload["reasoning_effort"] != "low" ||
-						payload["reasoning_budget_tokens"] != float64(StreamingReasoningBudgetTokens) {
-						t.Fatalf("unexpected schema request %v", payload)
-					}
-					code, contentType = tc.budgetStatus, "text/event-stream"
-					body = `data: {"choices":[{"delta":{"content":"{\"ok\":true}"}}]}`
-				default:
-					t.Fatalf("unexpected probe %s %s", r.Method, r.URL.Path)
-				}
-				return &http.Response{
-					StatusCode: code, Header: http.Header{"Content-Type": {contentType}},
-					Body: io.NopCloser(strings.NewReader(body)),
-				}, nil
-			})}
-			creds, err := ProbeByokUpstream(t.Context(), client, ByokEndpoint{
-				BaseURL: "http://localhost", Path: "/v1", Endpoint: "/chat/completions",
-				Protocol: "openai-chat", ModelID: "demo", Private: true,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if creds.Engine != "polystrata" || creds.ProbedSlots != 6 || creds.ThinkingControl != piThinkingControlReasoningEffortNone {
-				t.Fatalf("engine %q, slots %d, thinking %q", creds.Engine, creds.ProbedSlots, creds.ThinkingControl)
-			}
-			wantCalls := 0
-			if tc.budgetStatus != 0 {
-				wantCalls = 1
-			}
-			if creds.NativeJSONSchema != tc.wantSchema || creds.NativeJSONSchemaProbeVersion != tc.wantVersion ||
-				creds.ReasoningBudgetSupported != tc.wantBudget || schemaCalls != wantCalls {
-				t.Fatalf("schema %q, version %d, budget %v, schema calls %d", creds.NativeJSONSchema,
-					creds.NativeJSONSchemaProbeVersion, creds.ReasoningBudgetSupported, schemaCalls)
-			}
-		})
-	}
-}
-
-func TestProbeByokUpstreamPrivatePropsSlots(t *testing.T) {
-	var propsHits int
-	propsBody := `{"total_slots":4,"default_generation_settings":{"n_ctx":8192}}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/chat/completions":
-			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)
-		case "/v1/models":
-			_, _ = io.WriteString(w, `{"data":[{"id":"demo","context_length":32768}]}`)
-		case "/props":
-			propsHits++
-			_, _ = io.WriteString(w, propsBody)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	stateDir := t.TempDir()
-
-	// 1. Private endpoint without manual concurrency probes llama.cpp /props.
-	ep, err := ResolveByokEndpoint(stateDir, &wire.ByokConfigInput{
-		BaseURL:  srv.URL,
-		Path:     "/v1",
-		Endpoint: "/chat/completions",
-		Protocol: "openai-chat",
-		APIKey:   "sk-private",
-		ModelID:  "demo",
-	}, true, true)
-	if err != nil {
-		t.Fatalf("ResolveByokEndpoint: %v", err)
-	}
-	creds, err := ProbeByokUpstream(t.Context(), srv.Client(), ep)
-	if err != nil {
-		t.Fatalf("ProbeByokUpstream: %v", err)
-	}
-	if propsHits != 1 {
-		t.Fatalf("propsHits = %d, want 1", propsHits)
-	}
-	if creds.Concurrency != 0 || creds.ProbedSlots != 4 || creds.EffectiveConcurrency() != 4 {
-		t.Fatalf("creds concurrency=(%d, probed=%d, effective=%d), want (0, 4, 4)", creds.Concurrency, creds.ProbedSlots, creds.EffectiveConcurrency())
-	}
-	// Summary exposes only manual overrides, never probed_slots.
-	if summary := ByokSummaryFrom(&creds); summary.Concurrency != nil {
-		t.Fatalf("ByokSummary.Concurrency = %d, want nil for probed-only slots", *summary.Concurrency)
-	}
-
-	// 2. Non-llama.cpp /props payload without discriminator keys is ignored.
-	propsBody = `{"total_slots":4,"service":"other"}`
-	creds, err = ProbeByokUpstream(t.Context(), srv.Client(), ep)
-	if err != nil {
-		t.Fatalf("ProbeByokUpstream non-llama: %v", err)
-	}
-	if creds.ProbedSlots != 0 || creds.EffectiveConcurrency() != 0 {
-		t.Fatalf("non-llama /props should be ignored, got probed=%d", creds.ProbedSlots)
-	}
-
-	// 3. Out-of-range total_slots is ignored.
-	propsBody = `{"total_slots":64,"default_generation_settings":{}}`
-	creds, err = ProbeByokUpstream(t.Context(), srv.Client(), ep)
-	if err != nil {
-		t.Fatalf("ProbeByokUpstream out-of-range: %v", err)
-	}
-	if creds.ProbedSlots != 0 {
-		t.Fatalf("out-of-range total_slots should be ignored, got probed=%d", creds.ProbedSlots)
-	}
-
-	// 4. Manual concurrency takes precedence over probed slots (and non-chat skips /props).
-	propsBody = `{"total_slots":4,"default_generation_settings":{}}`
-	manual := uint64(2)
-	manualEp, err := ResolveByokEndpoint(stateDir, &wire.ByokConfigInput{
-		BaseURL:     srv.URL,
-		Path:        "/v1",
-		Endpoint:    "/chat/completions",
-		Protocol:    "openai-chat",
-		APIKey:      "sk-private",
-		ModelID:     "demo",
-		Concurrency: &manual,
-	}, true, true)
-	if err != nil {
-		t.Fatalf("ResolveByokEndpoint manual: %v", err)
-	}
-	creds, err = ProbeByokUpstream(t.Context(), srv.Client(), manualEp)
-	if err != nil {
-		t.Fatalf("ProbeByokUpstream manual: %v", err)
-	}
-	if creds.Concurrency != 2 || creds.ProbedSlots != 0 || creds.EffectiveConcurrency() != 2 {
-		t.Fatalf("manual creds = (%d, probed=%d, effective=%d), want (2, 0, 2)", creds.Concurrency, creds.ProbedSlots, creds.EffectiveConcurrency())
-	}
-
-	// 5. Public endpoint never probes /props.
-	hitsBeforePublic := propsHits
-	publicEp := ep
-	publicEp.Private = false
-	creds, err = ProbeByokUpstream(t.Context(), srv.Client(), publicEp)
-	if err != nil {
-		t.Fatalf("ProbeByokUpstream public: %v", err)
-	}
-	if propsHits != hitsBeforePublic {
-		t.Fatalf("public endpoint must not probe /props, hits %d -> %d", hitsBeforePublic, propsHits)
-	}
-	if creds.ProbedSlots != 0 {
-		t.Fatalf("public endpoint ProbedSlots = %d, want 0", creds.ProbedSlots)
-	}
-	if creds.ThinkingControl != piThinkingControlNone {
-		t.Fatalf("public endpoint ThinkingControl = %q, want %q", creds.ThinkingControl, piThinkingControlNone)
-	}
-}
-
-func TestProbeByokUpstreamDetectsLlamaThinkingControl(t *testing.T) {
-	for _, tc := range []struct {
-		name              string
-		protocol          string
-		endpoint          string
-		manualConcurrency uint64
-		propsStatus       int
-		propsBody         string
-		wantControl       string
-		wantPropsCalls    int
-	}{
-		{
-			name:           "reasoning_effort template maps to reasoning_effort_none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusOK,
-			propsBody:      `{"chat_template":"{%- set eff = reasoning_effort if reasoning_effort is defined else 0.9 -%}"}`,
-			wantControl:    piThinkingControlReasoningEffortNone,
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "enable_thinking template maps to qwen_chat_template",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusOK,
-			propsBody:      `{"chat_template":"{%- if enable_thinking is defined and enable_thinking is false -%}"}`,
-			wantControl:    piThinkingControlQwenChatTemplate,
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "non-llama 404 props maps to none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusNotFound,
-			propsBody:      `{"error":"not found"}`,
-			wantControl:    piThinkingControlNone,
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "non-llama 501 props maps to none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusNotImplemented,
-			propsBody:      `{"error":"not implemented"}`,
-			wantControl:    piThinkingControlNone,
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "transient 503 props while loading model does not persist none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusServiceUnavailable,
-			propsBody:      `{"error":{"message":"Loading model"}}`,
-			wantControl:    "",
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "transient 502 props does not persist none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusBadGateway,
-			propsBody:      `{"error":"bad gateway"}`,
-			wantControl:    "",
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "transient 429 props does not persist none",
-			protocol:       "openai-chat",
-			endpoint:       "/chat/completions",
-			propsStatus:    http.StatusTooManyRequests,
-			propsBody:      `{"error":"rate limited"}`,
-			wantControl:    "",
-			wantPropsCalls: 1,
-		},
-		{
-			name:           "openai-responses skips thinking control even when /props runs for slots",
-			protocol:       "openai-responses",
-			endpoint:       "/responses",
-			propsStatus:    http.StatusOK,
-			propsBody:      `{"chat_template":"{%- set eff = reasoning_effort -%}"}`,
-			wantControl:    "",
-			wantPropsCalls: 1,
-		},
-		{
-			name:              "openai-responses with manual concurrency skips /props probe",
-			protocol:          "openai-responses",
-			endpoint:          "/responses",
-			manualConcurrency: 2,
-			propsStatus:       http.StatusOK,
-			propsBody:         `{"chat_template":"{%- set eff = reasoning_effort -%}"}`,
-			wantControl:       "",
-			wantPropsCalls:    0,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			propsCalls := 0
-			var seenPropsAuth string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				switch r.URL.Path {
-				case "/v1/chat/completions":
-					_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)
-				case "/v1/responses":
-					_, _ = io.WriteString(w, `{"output":[{"type":"message"}]}`)
-				case "/v1/models":
-					_, _ = io.WriteString(w, `{"data":[{"id":"demo-model","context_length":65536}]}`)
-				case "/props":
-					propsCalls++
-					seenPropsAuth = r.Header.Get("Authorization")
-					w.WriteHeader(tc.propsStatus)
-					_, _ = io.WriteString(w, tc.propsBody)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer srv.Close()
-
-			stateDir := t.TempDir()
-			input := &wire.ByokConfigInput{
-				BaseURL:  srv.URL,
-				Path:     "/v1",
-				Endpoint: tc.endpoint,
-				Protocol: tc.protocol,
-				APIKey:   "sk-llama",
-				ModelID:  "demo-model",
-			}
-			if tc.manualConcurrency > 0 {
-				c := tc.manualConcurrency
-				input.Concurrency = &c
-			}
-			ep, err := ResolveByokEndpoint(stateDir, input, true, true)
-			if err != nil {
-				t.Fatalf("ResolveByokEndpoint: %v", err)
-			}
-			creds, err := ProbeByokUpstream(t.Context(), srv.Client(), ep)
-			if err != nil {
-				t.Fatalf("ProbeByokUpstream: %v", err)
-			}
-			if creds.ThinkingControl != tc.wantControl {
-				t.Fatalf("ThinkingControl = %q, want %q", creds.ThinkingControl, tc.wantControl)
-			}
-			if propsCalls != tc.wantPropsCalls {
-				t.Fatalf("/props calls = %d, want %d", propsCalls, tc.wantPropsCalls)
-			}
-			if tc.wantPropsCalls > 0 && seenPropsAuth != "Bearer sk-llama" {
-				t.Fatalf("/props Authorization = %q, want Bearer sk-llama", seenPropsAuth)
-			}
-			if err := SaveByokCredentials(stateDir, creds); err != nil {
-				t.Fatalf("SaveByokCredentials: %v", err)
-			}
-			loaded, err := LoadByokCredentials(stateDir)
-			if err != nil {
-				t.Fatalf("LoadByokCredentials: %v", err)
-			}
-			if loaded.ThinkingControl != tc.wantControl {
-				t.Fatalf("loaded ThinkingControl = %q, want %q", loaded.ThinkingControl, tc.wantControl)
-			}
-		})
+	if clearedEp.Concurrency != 0 || clearedEp.legacySlots != 0 {
+		t.Fatal("explicit save did not clear saved limits")
 	}
 }
 
@@ -1496,24 +1146,23 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 	}, "\n")
 
 	for _, tc := range []struct {
-		name              string
-		protocol          string
-		endpoint          string
-		propsBody         string
+		name     string
+		protocol string
+		endpoint string
+
 		schemaStatus      int
 		schemaContentType string
 		schemaBody        string
 		wantNativeSchema  string
 		wantSchemaCalls   int
-		wantThinkingField string
-		onlyEffort        string
-		wantBudget        bool
+
+		onlyEffort string
 	}{
 		{
-			name:              "none-only model skips low budget",
-			protocol:          "openai-chat",
-			endpoint:          "/chat/completions",
-			propsBody:         `{"chat_template":"reasoning_effort"}`,
+			name:     "none-only model skips low budget",
+			protocol: "openai-chat",
+			endpoint: "/chat/completions",
+
 			onlyEffort:        "none",
 			schemaStatus:      http.StatusOK,
 			schemaContentType: "text/event-stream",
@@ -1522,10 +1171,10 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 			wantSchemaCalls:   1,
 		},
 		{
-			name:              "required reasoning uses declared effort for schema",
-			protocol:          "openai-chat",
-			endpoint:          "/chat/completions",
-			propsBody:         `{"chat_template":"reasoning_effort"}`,
+			name:     "required reasoning uses declared effort for schema",
+			protocol: "openai-chat",
+			endpoint: "/chat/completions",
+
 			onlyEffort:        "high",
 			schemaStatus:      http.StatusOK,
 			schemaContentType: "text/event-stream",
@@ -1534,29 +1183,26 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 			wantSchemaCalls:   1,
 		},
 		{
-			name:              "streaming schema and bounded reasoning share a single private probe",
-			protocol:          "openai-chat",
-			endpoint:          "/chat/completions",
-			propsBody:         `{"chat_template":"{%- set eff = reasoning_effort if reasoning_effort is defined else 0.9 -%}"}`,
+			name:     "streaming schema takes a single standard request",
+			protocol: "openai-chat",
+			endpoint: "/chat/completions",
+
 			schemaStatus:      http.StatusOK,
 			schemaContentType: "text/event-stream",
 			schemaBody:        sseStreaming,
 			wantNativeSchema:  piNativeJSONSchemaSupportedStreaming,
 			wantSchemaCalls:   1,
-			wantThinkingField: "reasoning_effort",
-			wantBudget:        true,
 		},
 		{
-			name:              "enforced streaming SSE json_schema forwards qwen chat_template_kwargs enable_thinking false",
-			protocol:          "openai-chat",
-			endpoint:          "/chat/completions",
-			propsBody:         `{"chat_template":"{%- if enable_thinking is defined -%}"}`,
+			name:     "enforced streaming SSE json_schema handles boolean false",
+			protocol: "openai-chat",
+			endpoint: "/chat/completions",
+
 			schemaStatus:      http.StatusOK,
 			schemaContentType: "text/event-stream",
 			schemaBody:        sseStreamingFalse,
 			wantNativeSchema:  piNativeJSONSchemaSupportedStreaming,
 			wantSchemaCalls:   1,
-			wantThinkingField: "chat_template_kwargs",
 		},
 		{
 			name:              "enforced single-chunk SSE delta json_schema maps to supported_streaming",
@@ -1723,12 +1369,6 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 						return
 					}
 					_, _ = io.WriteString(w, `{"data":[{"id":"demo-model","context_length":65536}]}`)
-				case "/props":
-					if tc.propsBody != "" {
-						_, _ = io.WriteString(w, tc.propsBody)
-					} else {
-						w.WriteHeader(http.StatusNotFound)
-					}
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
@@ -1754,17 +1394,13 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 			if creds.NativeJSONSchema != tc.wantNativeSchema {
 				t.Fatalf("NativeJSONSchema = %q, want %q", creds.NativeJSONSchema, tc.wantNativeSchema)
 			}
-			budget, present := lastSchemaPayload["reasoning_budget_tokens"]
-			if present != tc.wantBudget || (present && (budget != float64(StreamingReasoningBudgetTokens) || lastSchemaPayload["reasoning_effort"] != "low")) {
-				t.Fatalf("unexpected reasoning probe budget %v for %s", budget, tc.name)
+			for _, key := range []string{"reasoning_budget_tokens", "chat_template_kwargs"} {
+				if _, present := lastSchemaPayload[key]; present {
+					t.Fatalf("unexpected engine option %s", key)
+				}
 			}
 			if schemaCalls != tc.wantSchemaCalls {
 				t.Fatalf("schema probe calls = %d, want %d", schemaCalls, tc.wantSchemaCalls)
-			}
-			if tc.wantThinkingField != "" {
-				if _, ok := lastSchemaPayload[tc.wantThinkingField]; !ok {
-					t.Fatalf("schema probe payload missing %q: %+v", tc.wantThinkingField, lastSchemaPayload)
-				}
 			}
 			if tc.wantSchemaCalls > 0 {
 				if stream, ok := lastSchemaPayload["stream"].(bool); !ok || !stream {
@@ -1784,9 +1420,6 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadByokCredentials: %v", err)
 			}
-			if loaded.ReasoningBudgetSupported != tc.wantBudget {
-				t.Fatalf("saved reasoning budget support = %v, want %v", loaded.ReasoningBudgetSupported, tc.wantBudget)
-			}
 			if loaded.NativeJSONSchema != tc.wantNativeSchema {
 				t.Fatalf("loaded NativeJSONSchema = %q, want %q", loaded.NativeJSONSchema, tc.wantNativeSchema)
 			}
@@ -1794,55 +1427,59 @@ func TestProbeByokUpstreamDetectsNativeJSONSchema(t *testing.T) {
 	}
 }
 
-func TestByokBinaryTemplateWithListedLevels(t *testing.T) {
-	for _, field := range []string{"reasoning_levels", "supported_reasoning_levels"} {
-		t.Run(field, func(t *testing.T) {
-			dir := t.TempDir()
-			var checks, schemas int
-			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				var body string
-				switch r.URL.Path {
-				case "/v1/models":
-					body = `{"data":[{"id":"demo","` + field + `":[{"effort":"none"},{"effort":"low"}]}]}`
-				case "/props":
-					body = `{"chat_template":"{%- if enable_thinking is defined and enable_thinking is false -%}"}`
-				case "/v1/chat/completions":
-					var payload map[string]any
-					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-						return nil, err
-					}
-					if _, ok := payload["reasoning_effort"]; ok {
-						return &http.Response{StatusCode: http.StatusBadRequest, Body: http.NoBody}, nil
-					}
-					if payload["response_format"] == nil {
-						checks++
-						body = `{"choices":[]}`
-					} else {
-						schemas++
-						kwargs, _ := payload["chat_template_kwargs"].(map[string]any)
-						if kwargs["enable_thinking"] != false || payload["reasoning_budget_tokens"] != nil {
-							t.Error("schema probe ignored the binary template")
-						}
-						body = `{"choices":[{"message":{"content":"{\"ok\":true}"}}]}`
-					}
-				default:
-					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
-				}
-				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
-			})}
-			ms := NewModelSource(ModelSourceOptions{StateDirectory: dir, HTTPClient: client})
-			defer ms.Close()
-			input := wire.ByokConfigInput{BaseURL: "http://localhost", Path: "/v1", Protocol: "openai-chat", Endpoint: "/chat/completions", ModelID: "demo"}
-			if result, err := ms.TestByok(t.Context(), input); err != nil || !result.Ok {
-				t.Errorf("TestByok failed: %v", err)
+func TestByokListedContextUsesOnlyServedLimits(t *testing.T) {
+	rows := extractByokListedModels(map[string]any{"data": []any{
+		map[string]any{"id": "served", "meta": map[string]any{"n_ctx": 32768.0, "n_ctx_train": 131072.0}},
+		map[string]any{"id": "explicit", "context_length": 8192.0, "meta": map[string]any{"n_ctx": 32768.0}},
+		map[string]any{"id": "unknown", "context_length": -1.0, "meta": map[string]any{"n_ctx": 42.5, "n_ctx_train": 131072.0}},
+	}})
+	if len(rows) != 3 || rows[0].Item.ContextWindow == nil || *rows[0].Item.ContextWindow != 32768 ||
+		rows[1].Item.ContextWindow == nil || *rows[1].Item.ContextWindow != 8192 || rows[2].Item.ContextWindow != nil {
+		t.Fatal("expected per-model served windows and no training limit")
+	}
+}
+
+func TestByokDefaultEffortsAndExplicitOff(t *testing.T) {
+	c := ByokCredentials{Protocol: "openai-chat"}
+	caps := c.PiCapabilities()
+	if _, off := caps.Adapter.Levels["off"]; off || !slices.Equal(caps.Efforts, []string{"low", "medium", "high"}) {
+		t.Fatalf("implicit levels: %+v", caps)
+	}
+	c.SupportedEfforts = []string{"none"}
+	caps = c.PiCapabilities()
+	if off := caps.Adapter.Levels["off"]; off == nil || *off != "none" || !slices.Equal(caps.Efforts, []string{"none"}) {
+		t.Fatalf("explicit off: %+v", caps)
+	}
+}
+
+func TestSavedByokThinkingControlSurvivesReload(t *testing.T) {
+	for _, control := range []string{piThinkingControlQwenChatTemplate, piThinkingControlReasoningEffortNone} {
+		state := t.TempDir()
+		c := ByokCredentials{Protocol: "openai-chat", BaseURL: "http://127.0.0.1:8000", Path: "/v1", Endpoint: "/chat/completions", ModelID: "model", ThinkingControl: control}
+		if err := SaveByokCredentials(state, c); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := LoadByokCredentials(state)
+		if err != nil || saved == nil || saved.ThinkingControl != control {
+			t.Fatalf("lost %s: %v", control, err)
+		}
+		ep, err := saved.probeEndpoint()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := make(map[string]any)
+		ep.setChatEffort(body, "low")
+		adapter := saved.PiCapabilities().Adapter
+		if !adapter.CanDisable {
+			t.Fatalf("cannot disable %s", control)
+		}
+		if control == piThinkingControlQwenChatTemplate {
+			args, _ := body["chat_template_kwargs"].(map[string]bool)
+			if on, ok := args["enable_thinking"]; !ok || on || body["reasoning_effort"] != nil || adapter.Compat == nil || adapter.Compat.ThinkingFormat != "qwen-chat-template" {
+				t.Fatalf("chat template: %v", body)
 			}
-			if _, err := ms.Apply(t.Context(), ModelSourceApply{Mode: "byok", Byok: &input}); err != nil {
-				t.Fatalf("Apply failed: %v", err)
-			}
-			creds, err := LoadByokCredentials(dir)
-			if err != nil || creds == nil || creds.ThinkingControl != piThinkingControlQwenChatTemplate || checks != 2 || schemas != 1 || creds.ReasoningBudgetSupported {
-				t.Fatalf("binary template was not preserved: checks=%d schemas=%d error=%v", checks, schemas, err)
-			}
-		})
+		} else if off := adapter.Levels["off"]; off == nil || *off != "none" || body["reasoning_effort"] != "none" {
+			t.Fatalf("effort mapping: %v", body)
+		}
 	}
 }

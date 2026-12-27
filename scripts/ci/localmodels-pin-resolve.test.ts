@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -54,23 +54,6 @@ const { createRepoFixture, startFeedServer } = fixtureHarness;
 afterEach(async () => {
   await fixtureHarness.cleanup();
 });
-
-function readGoMinimumRuntimeVersions(): Record<string, string> {
-  const src = readFileSync(
-    path.join(
-      REPO_ROOT,
-      "apps/computer/local-daemon/internal/provider/native/version.go",
-    ),
-    "utf8",
-  );
-  const minimums: Record<string, string> = {};
-  for (const rt of ["claude", "codex", "pi"]) {
-    const match = new RegExp(`"${rt}"\\s*:\\s*"([^"]+)"`).exec(src);
-    if (!match?.[1]) throw new Error(`Missing ${rt} in Go MinimumVersions`);
-    minimums[rt] = match[1];
-  }
-  return minimums;
-}
 
 describe("Shared Schema v2 vectors and Ed25519 key parity", () => {
   it("matches localmodels-active.ts, kit_manifest.go, and shared fixture keys byte-for-byte", async () => {
@@ -137,7 +120,6 @@ describe("Shared Schema v2 vectors and Ed25519 key parity", () => {
           lingerVersion?: string;
           daemonVersion?: string;
           maxCatalogModelsCap?: number;
-          minimumRuntimeBaselines?: Record<string, string>;
         };
         expectOk: boolean;
         expectErrorCode?: string;
@@ -154,11 +136,9 @@ describe("Shared Schema v2 vectors and Ed25519 key parity", () => {
         parseEd25519SpkiBase64(spki),
       ]),
     );
-    const minimumRuntimeBaselines = readGoMinimumRuntimeVersions();
 
     for (const tc of fixture.manifestCases) {
       const opts = {
-        minimumRuntimeBaselines,
         ...tc.options,
         publicKeys,
       };
@@ -272,142 +252,168 @@ describe("PEP 440 a/b/rc/dev parsing and CLI flags", () => {
 });
 
 describe("Part 2A pin bump, script-body diff guard, and Linger range checks", () => {
-  it("verifies Ed25519 manifest, updates all 11 files, syncs install scripts, and is idempotent", async () => {
-    const root = await createRepoFixture(["linux-arm64"]);
-    const release = buildSyntheticRelease({
-      version: SYNTHETIC_TARGET_VERSION,
-    });
-    const { baseUrl } = await startFeedServer({
-      [SYNTHETIC_TARGET_VERSION]: release,
-    });
+  it.each(["4.0", "5.0"])(
+    "verifies signed CLI %s pins, syncs install scripts and is idempotent",
+    async (cliContract) => {
+      const root = await createRepoFixture(["linux-arm64"]);
+      const release = buildSyntheticRelease({
+        cliContract,
+        version: SYNTHETIC_TARGET_VERSION,
+      });
+      const { baseUrl } = await startFeedServer({
+        [SYNTHETIC_TARGET_VERSION]: release,
+      });
 
-    const allFixturePaths = [
-      ...PINNED_FILES,
-      "apps/desktop/distribution/linux-arm64.json",
-    ];
-    const before = await snapshotFiles(root, allFixturePaths);
+      const allFixturePaths = [
+        ...PINNED_FILES,
+        "apps/desktop/distribution/linux-arm64.json",
+      ];
+      const before = await snapshotFiles(root, allFixturePaths);
 
-    // Dry-run makes zero disk mutations.
-    const dryRes = await runResolve(
-      [
-        "--version",
-        SYNTHETIC_TARGET_VERSION,
-        "--dry-run",
-        "--feed-base-url",
-        baseUrl,
+      // Dry-run makes zero disk mutations.
+      const dryRes = await runResolve(
+        [
+          "--version",
+          SYNTHETIC_TARGET_VERSION,
+          "--dry-run",
+          "--feed-base-url",
+          baseUrl,
+          "--root",
+          root,
+        ],
+        { publicKeys: release.publicKeys },
+      );
+      expect(dryRes.exitCode).toBe(0);
+      expect(dryRes.summary?.changedFiles.length).toBe(allFixturePaths.length);
+      const afterDry = await snapshotFiles(root, allFixturePaths);
+      for (const rel of allFixturePaths) {
+        expect(Buffer.compare(before[rel], afterDry[rel])).toBe(0);
+      }
+
+      // Apply full update reusing real scripts/sync-install-stack-pin.mjs.
+      const writeRes = await runResolve(
+        [
+          "--version",
+          SYNTHETIC_TARGET_VERSION,
+          "--feed-base-url",
+          baseUrl,
+          "--root",
+          root,
+        ],
+        { publicKeys: release.publicKeys },
+      );
+      expect(writeRes.exitCode).toBe(0);
+      expect(writeRes.summary?.scriptBodyChangedFiles).toEqual([]);
+
+      for (const target of [
+        "darwin-arm64",
+        "linux-x64",
+        "win32-x64",
+        "linux-arm64",
+      ]) {
+        const updated = JSON.parse(
+          await readFile(
+            path.join(root, `apps/desktop/distribution/${target}.json`),
+            "utf8",
+          ),
+        );
+        expect(updated.localmodelsTool.version).toBe(SYNTHETIC_TARGET_VERSION);
+        if (cliContract === "5.0") {
+          expect(updated.localmodelsTool).not.toHaveProperty("runtimeVersions");
+          expect(updated.localmodelsTool).not.toHaveProperty(
+            "runtimeBaselines",
+          );
+        }
+        expect(updated.localmodelsTool.sha256).toBe(
+          release.kitShaByTarget[target],
+        );
+        expect(updated.localmodelsTool.manifestSha256).toBe(
+          release.manifestShaByTarget[target],
+        );
+        expect(updated.nativeSources.length).toBeGreaterThan(0);
+      }
+
+      const installSh = await readFile(
+        path.join(root, "scripts/install/install.sh"),
+        "utf8",
+      );
+      expect(installSh).toContain(
+        `STACK_PIN_NPM_VERSION='${SYNTHETIC_TARGET_VERSION}'`,
+      );
+      expect(installSh).toContain(
+        `STACK_PIN_SHA256='${release.stackShSha256}'`,
+      );
+
+      const installPs1 = await readFile(
+        path.join(root, "scripts/install/install.ps1"),
+        "utf8",
+      );
+      expect(installPs1).toContain(
+        `$script:StackPinNpmVersion = '${SYNTHETIC_TARGET_VERSION}'`,
+      );
+      expect(installPs1).toContain(
+        `$script:StackPinSha256 = '${release.stackPs1Sha256}'`,
+      );
+
+      if (process.platform !== "win32") {
+        expect(
+          statSync(path.join(root, "scripts/installs/stack.sh")).mode & 0o111,
+        ).not.toBe(0);
+      }
+
+      await execFileAsync(process.execPath, [
+        SYNC_SCRIPT,
+        "--check",
         "--root",
         root,
-      ],
-      { publicKeys: release.publicKeys },
-    );
-    expect(dryRes.exitCode).toBe(0);
-    expect(dryRes.summary?.changedFiles.length).toBe(allFixturePaths.length);
-    const afterDry = await snapshotFiles(root, allFixturePaths);
-    for (const rel of allFixturePaths) {
-      expect(Buffer.compare(before[rel], afterDry[rel])).toBe(0);
-    }
+      ]);
 
-    // Apply full update reusing real scripts/sync-install-stack-pin.mjs.
-    const writeRes = await runResolve(
-      [
-        "--version",
-        SYNTHETIC_TARGET_VERSION,
-        "--feed-base-url",
-        baseUrl,
-        "--root",
-        root,
-      ],
-      { publicKeys: release.publicKeys },
-    );
-    expect(writeRes.exitCode).toBe(0);
-    expect(writeRes.summary?.scriptBodyChangedFiles).toEqual([]);
-
-    for (const target of [
-      "darwin-arm64",
-      "linux-x64",
-      "win32-x64",
-      "linux-arm64",
-    ]) {
-      const updated = JSON.parse(
-        await readFile(
-          path.join(root, `apps/desktop/distribution/${target}.json`),
-          "utf8",
-        ),
+      const repeatRes = await runResolve(
+        [
+          "--version",
+          SYNTHETIC_TARGET_VERSION,
+          "--feed-base-url",
+          baseUrl,
+          "--root",
+          root,
+        ],
+        { publicKeys: release.publicKeys },
       );
-      expect(updated.localmodelsTool.version).toBe(SYNTHETIC_TARGET_VERSION);
-      expect(updated.localmodelsTool.sha256).toBe(
-        release.kitShaByTarget[target],
-      );
-      expect(updated.localmodelsTool.manifestSha256).toBe(
-        release.manifestShaByTarget[target],
-      );
-      expect(updated.nativeSources.length).toBeGreaterThan(0);
-    }
+      expect(repeatRes.exitCode).toBe(0);
+      expect(repeatRes.summary?.changedFiles).toEqual([]);
 
-    const installSh = await readFile(
-      path.join(root, "scripts/install/install.sh"),
-      "utf8",
-    );
-    expect(installSh).toContain(
-      `STACK_PIN_NPM_VERSION='${SYNTHETIC_TARGET_VERSION}'`,
-    );
-    expect(installSh).toContain(`STACK_PIN_SHA256='${release.stackShSha256}'`);
-
-    const installPs1 = await readFile(
-      path.join(root, "scripts/install/install.ps1"),
-      "utf8",
-    );
-    expect(installPs1).toContain(
-      `$script:StackPinNpmVersion = '${SYNTHETIC_TARGET_VERSION}'`,
-    );
-    expect(installPs1).toContain(
-      `$script:StackPinSha256 = '${release.stackPs1Sha256}'`,
-    );
-
-    if (process.platform !== "win32") {
+      expect((await runResolve(["--check", "--root", root])).exitCode).toBe(0);
       expect(
-        statSync(path.join(root, "scripts/installs/stack.sh")).mode & 0o111,
-      ).not.toBe(0);
-    }
+        (
+          await runResolve(
+            [
+              "--check",
+              "--version",
+              SYNTHETIC_TARGET_VERSION,
+              "--feed-base-url",
+              baseUrl,
+              "--root",
+              root,
+            ],
+            { publicKeys: release.publicKeys },
+          )
+        ).exitCode,
+      ).toBe(0);
+    },
+  );
 
-    await execFileAsync(process.execPath, [
-      SYNC_SCRIPT,
-      "--check",
-      "--root",
+  it("keeps the daemon subscription lock independent of the Kit release", async () => {
+    const root = await createRepoFixture();
+    const file = path.join(
       root,
-    ]);
-
-    const repeatRes = await runResolve(
-      [
-        "--version",
-        SYNTHETIC_TARGET_VERSION,
-        "--feed-base-url",
-        baseUrl,
-        "--root",
-        root,
-      ],
-      { publicKeys: release.publicKeys },
+      "apps/computer/local-daemon/internal/runtimesetup/subscription-lock.json",
     );
-    expect(repeatRes.exitCode).toBe(0);
-    expect(repeatRes.summary?.changedFiles).toEqual([]);
-
-    expect((await runResolve(["--check", "--root", root])).exitCode).toBe(0);
-    expect(
-      (
-        await runResolve(
-          [
-            "--check",
-            "--version",
-            SYNTHETIC_TARGET_VERSION,
-            "--feed-base-url",
-            baseUrl,
-            "--root",
-            root,
-          ],
-          { publicKeys: release.publicKeys },
-        )
-      ).exitCode,
-    ).toBe(0);
+    const pins = JSON.stringify({ versions: { codex: "9.9.9" } });
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, pins);
+    const result = await runResolve(["--check", "--root", root]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(await readFile(file, "utf8")).toBe(pins);
   });
 
   it("accepts signed PEP 440 aN and bN prereleases with --allow-prerelease and passes offline --check", async () => {
@@ -1130,7 +1136,7 @@ describe("bump-localmodels-pin.yml workflow schema, security, and CLI offline ch
     );
     expect(allRuns).toContain("LINGER_PR_BOT_TOKEN");
     expect(allRuns).toContain("Close and reopen the PR");
-    expect(allRuns).toContain("TestDesktopKitInstallsRuntimesTheDaemonAccepts");
+    expect(allRuns).toContain("TestSubscriptionLock");
 
     const pushStep = (job.steps ?? []).find((s) =>
       (s.name ?? "").includes("Push branch"),

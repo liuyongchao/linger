@@ -45,6 +45,9 @@ func (d *Daemon) PublishLocalSpeech(snapshot wire.LocalSpeechSnapshot) {
 	if !d.localSpeechForwardCompat.Load() {
 		snapshot = downgradeLocalSpeechSnapshot(snapshot)
 	}
+	if !d.remoteAudioMetadata.Load() {
+		snapshot.Remote = nil
+	}
 	d.localSpeechRevision++
 	sentAt := time.Now().UTC()
 	frame := wire.RunnerLocalSpeech{
@@ -265,6 +268,7 @@ func (d *Daemon) handleLocalAsrTranscribeCommand(ctx context.Context, stream tra
 		UseGPU:            request.UseGpu,
 		KeepLoadedSeconds: request.KeepLoadedSeconds,
 		AudioWavBase64:    request.AudioWavBase64,
+		IsFinal:           request.IsFinal,
 	})
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) && !expiresAt.After(time.Now()) {
@@ -295,6 +299,10 @@ func (d *Daemon) handleLocalAsrTranscribeCommand(ctx context.Context, stream tra
 		EffectiveDevice: result.EffectiveDevice,
 		FallbackReason:  result.FallbackReason,
 		Segments:        result.Segments,
+	}
+	// A legacy Agent has a strict envelope decoder and never sends is_final.
+	if request.IsFinal != nil && !*request.IsFinal && result.LoopDetected {
+		frame.LoopDetected = &result.LoopDetected
 	}
 	payload, err := json.Marshal(frame)
 	if err != nil {

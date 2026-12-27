@@ -1,10 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseEnv } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { composeProject, instanceRoot, type Instance } from "./instance.js";
+import { readDocumentPreviewSettings } from "./native-document-preview.js";
+import { freePort } from "./ports.js";
 import {
   inspectNativeProcess,
   startNativeProcess,
@@ -17,6 +21,8 @@ import {
 } from "./native-runtime.js";
 import {
   planBundleNativeCommand,
+  resolveBundleReleaseDescriptor,
+  resolveColdStartTeamHubEnv,
   restoreBaselineNativeRelease,
   switchNativeRelease,
 } from "./native-source.js";
@@ -594,6 +600,341 @@ setInterval(() => {}, 60_000);
       await stopNativeProcess(root, "web").catch(() => undefined);
       await stopNativeProcess(root, "node-services").catch(() => undefined);
       await stopNativeProcess(root, "postgres").catch(() => undefined);
+    }
+  }, 15_000);
+
+  it("switchNativeRelease falls back TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN to Web origin when rolling back to an older TeamHub binary with new-format native.env", async () => {
+    if (process.platform === "win32") return;
+    const home = await mkdtemp(path.join(tmpdir(), "linger-switch-rollback-"));
+    tempDirs.push(home);
+    const root = instanceRoot({ name: "desktop", home });
+    const repo = path.join(home, "repo");
+    const oldBackendDir = path.join(home, "store", "backend", "backend-old");
+    const newBackendDir = path.join(home, "store", "backend", "backend-new");
+    const webDir = path.join(home, "store", "web", "web-1");
+    await mkdir(path.join(oldBackendDir, "teamhub"), { recursive: true });
+    await mkdir(path.join(newBackendDir, "teamhub"), { recursive: true });
+    await mkdir(webDir, { recursive: true });
+    await mkdir(root, { recursive: true });
+
+    const observedFile = path.join(home, "observed-teamhub.json");
+    const nodePath = process.execPath;
+    const makeFakeTeamhub = (withDedicatedSupport: boolean) => `#!/bin/sh
+# ${withDedicatedSupport ? "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS" : "legacy-teamhub"}
+exec "${nodePath}" -e '
+const fs = require("node:fs");
+const addrKey = "TEAMHUB_DOCUMENT_" + "PREVIEW_HTTP_ADDRESS";
+const originKey = "TEAMHUB_DOCUMENT_" + "PREVIEW_PUBLIC_ORIGIN";
+fs.writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({
+  addr: process.env[addrKey] ?? null,
+  origin: process.env[originKey] ?? null,
+}));
+setInterval(() => {}, 60000);
+'
+`;
+    const oldBin = path.join(oldBackendDir, "teamhub", "teamhub");
+    const newBin = path.join(newBackendDir, "teamhub", "teamhub");
+    await writeFile(oldBin, makeFakeTeamhub(false), { mode: 0o755 });
+    await writeFile(newBin, makeFakeTeamhub(true), { mode: 0o755 });
+
+    const initialPreviewPort = await freePort(
+      new Set([3100, 3101, 3102, 3103, 3104]),
+    );
+    await writeFile(
+      path.join(root, "native.env"),
+      [
+        "WEB_PUBLIC_ORIGIN=http://localhost:3100",
+        `TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS=127.0.0.1:${initialPreviewPort}`,
+        `TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN=http://127.0.0.1:${initialPreviewPort}`,
+      ].join("\n") + "\n",
+      { mode: 0o600 },
+    );
+
+    const makeDescriptor = (
+      appVersion: string,
+      artifactId: string,
+      relPath: string,
+    ): LocalReleaseDescriptor => ({
+      schema: 1,
+      appVersion,
+      channel: "stable",
+      installedAt: "2026-12-23T10:00:00Z",
+      source: "incremental-update",
+      compat: {
+        minShellVersion: "0.2.8",
+        minNativeDepsHash: `sha256:${"a".repeat(64)}`,
+        runnerGatewayProtocol: 1,
+        dbSchemaEpoch: 933,
+        rollbackSafe: true,
+      },
+      infra: {
+        node: "infra/node/v26",
+        postgres: "infra/postgres/pg17",
+        voiceTools: "infra/voice-tools/lk1",
+        nodeDeps: "infra/node-deps/nd-aaaaaaaaaaaaaaaa",
+      },
+      modules: {
+        web: {
+          artifactId: "web-1",
+          originAppVersion: appVersion,
+          sha256: "2".repeat(64),
+          path: "store/web/web-1",
+        },
+        backend: {
+          artifactId,
+          originAppVersion: appVersion,
+          sha256: "1".repeat(64),
+          path: relPath,
+        },
+      },
+    });
+    await writeJsonAtomic(
+      path.join(home, "releases", "0.2.7", "release.json"),
+      makeDescriptor("0.2.7", "backend-old", "store/backend/backend-old"),
+    );
+    await writeJsonAtomic(
+      path.join(home, "releases", "0.2.8", "release.json"),
+      makeDescriptor("0.2.8", "backend-new", "store/backend/backend-new"),
+    );
+
+    const instance: Instance = {
+      schemaVersion: 1,
+      name: "desktop",
+      mode: "source-native",
+      root,
+      project: composeProject(root, "desktop"),
+      origin: "http://localhost:3100",
+      port: 3100,
+      releaseDir: repo,
+      computerConfig: path.join(root, "computer.json"),
+      computerExecutable: "/bin/true",
+      source: {
+        repo,
+        ports: {
+          web: 3100,
+          teamhub: 3101,
+          nodeServices: 3102,
+          document: 3103,
+          postgres: 3104,
+        },
+      },
+    };
+
+    try {
+      // Newer backend receives both dedicated preview listener address and isolated origin.
+      await switchNativeRelease(instance, {
+        home,
+        appVersion: "0.2.8",
+        services: ["teamhub"],
+      });
+      await vi.waitFor(
+        async () => {
+          expect(JSON.parse(await readFile(observedFile, "utf8"))).toEqual({
+            addr: `127.0.0.1:${initialPreviewPort}`,
+            origin: `http://127.0.0.1:${initialPreviewPort}`,
+          });
+        },
+        { timeout: 3_000 },
+      );
+
+      // Rollback to older backend omits TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS
+      // and restores TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN to the Web origin.
+      await rm(observedFile, { force: true });
+      await switchNativeRelease(instance, {
+        home,
+        appVersion: "0.2.7",
+        services: ["teamhub"],
+      });
+      await vi.waitFor(
+        async () => {
+          expect(JSON.parse(await readFile(observedFile, "utf8"))).toEqual({
+            addr: null,
+            origin: "http://localhost:3100",
+          });
+        },
+        { timeout: 3_000 },
+      );
+
+      // While rolled back to legacy 0.2.7, occupy the dynamically allocated
+      // preview port. Switching back to supporting 0.2.8 must detect the
+      // conflict, relocate to a free port, and persist both `document-preview.env`
+      // and `native.env`.
+      const blocker = net.createServer((socket) => socket.end());
+      const blockedPort = initialPreviewPort;
+      await new Promise<void>((resolve, reject) => {
+        blocker.once("error", reject);
+        blocker.listen({ port: blockedPort, host: "127.0.0.1" }, resolve);
+      });
+      try {
+        await rm(observedFile, { force: true });
+        await switchNativeRelease(instance, {
+          home,
+          appVersion: "0.2.8",
+          services: ["teamhub"],
+        });
+        await vi.waitFor(
+          async () => {
+            const observed = JSON.parse(
+              await readFile(observedFile, "utf8"),
+            ) as { addr: string | null; origin: string | null };
+            expect(observed.addr).toMatch(/^127\.0\.0\.1:\d+$/);
+            expect(observed.addr).not.toBe(`127.0.0.1:${blockedPort}`);
+            expect(observed.origin).toBe(`http://${observed.addr}`);
+          },
+          { timeout: 3_000 },
+        );
+        const relocated = await readDocumentPreviewSettings(root);
+        expect(relocated?.httpPort).toBeTypeOf("number");
+        expect(relocated!.httpPort).not.toBe(blockedPort);
+        const updatedNativeEnv = parseEnv(
+          await readFile(path.join(root, "native.env"), "utf8"),
+        );
+        expect(updatedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+          `127.0.0.1:${relocated!.httpPort}`,
+        );
+        expect(updatedNativeEnv.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+          `http://127.0.0.1:${relocated!.httpPort}`,
+        );
+      } finally {
+        await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      }
+
+      // Cold startup/resume after rollback (when state/current.json points to
+      // the older 0.2.7 bundle) preserves the fallback against new native.env.
+      await writeJsonAtomic(path.join(home, "state", "current.json"), {
+        appVersion: "0.2.7",
+        releaseFile: "releases/0.2.7/release.json",
+        updatedAt: "2026-12-23T10:05:00Z",
+      });
+      const rolledBackRelease = await resolveBundleReleaseDescriptor(home);
+      const parsedNativeEnv = {
+        WEB_PUBLIC_ORIGIN: "http://localhost:3100",
+        TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS: "127.0.0.1:41234",
+        TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN: "http://127.0.0.1:41234",
+      };
+      const coldStart = await resolveColdStartTeamHubEnv({
+        home,
+        activeBundleRelease: rolledBackRelease,
+        repo,
+        origin: instance.origin,
+        baseEnv: { ...parsedNativeEnv },
+        parsedNativeEnv,
+      });
+      expect(coldStart.supportsDedicatedPreview).toBe(false);
+      expect(coldStart.previewOrigin).toBe("http://localhost:3100");
+      expect(
+        coldStart.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS,
+      ).toBeUndefined();
+      expect(coldStart.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+        "http://localhost:3100",
+      );
+
+      // Source-based baseline fallback sets LOCAL_ENV_FILE explicitly (exercising
+      // the real `scripts/with-local-env.mjs` loader without a checkout `.env`)
+      // and inspects `config.go` instead of assuming dedicated listener support.
+      const realWithLocalEnv = path.resolve(
+        import.meta.dirname,
+        "../../../scripts/with-local-env.mjs",
+      );
+      await mkdir(path.join(repo, "scripts"), { recursive: true });
+      await writeFile(
+        path.join(repo, ".env.example"),
+        "WEB_PUBLIC_ORIGIN=\nTEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS=\nTEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN=\n",
+        "utf8",
+      );
+      await writeFile(
+        path.join(repo, "scripts", "env-inventory.json"),
+        JSON.stringify({ indirect: {}, unlisted: {} }),
+        "utf8",
+      );
+      await mkdir(path.join(repo, "apps", "teamhub", "internal", "config"), {
+        recursive: true,
+      });
+      await writeFile(
+        path.join(repo, "apps", "teamhub", "internal", "config", "config.go"),
+        'package config\nconst origin = "TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN"\n',
+        "utf8",
+      );
+      await writeFile(
+        path.join(repo, "scripts", "source-native.mjs"),
+        `import { writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const { localEnvironment } = await import(pathToFileURL(${JSON.stringify(realWithLocalEnv)}).href);
+const loaded = localEnvironment(${JSON.stringify(repo)});
+writeFileSync(${JSON.stringify(observedFile)}, JSON.stringify({
+  localEnvFile: loaded.LOCAL_ENV_FILE,
+  addr: loaded["TEAMHUB_DOCUMENT_" + "PREVIEW_HTTP_ADDRESS"] || null,
+  origin: loaded.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN ?? null,
+}));
+setInterval(() => {}, 60_000);
+`,
+        "utf8",
+      );
+      await rm(observedFile, { force: true });
+      await restoreBaselineNativeRelease(instance, {
+        home,
+        services: ["teamhub"],
+      });
+      await vi.waitFor(
+        async () => {
+          expect(JSON.parse(await readFile(observedFile, "utf8"))).toEqual({
+            localEnvFile: path.join(root, "native.env"),
+            addr: null,
+            origin: "http://localhost:3100",
+          });
+        },
+        { timeout: 3_000 },
+      );
+
+      // Source cold startup against a legacy checkout blanks
+      // TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS so `scripts/with-local-env.mjs`
+      // does not re-inject the saved address from `native.env`.
+      const sourceColdStart = await resolveColdStartTeamHubEnv({
+        home,
+        repo,
+        origin: instance.origin,
+        baseEnv: {
+          ...parsedNativeEnv,
+          LOCAL_ENV_FILE: path.join(root, "native.env"),
+        },
+        parsedNativeEnv,
+      });
+      expect(sourceColdStart.supportsDedicatedPreview).toBe(false);
+      expect(sourceColdStart.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe(
+        "",
+      );
+      expect(sourceColdStart.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+        "http://localhost:3100",
+      );
+      const { localEnvironment } = (await import(
+        path.resolve(import.meta.dirname, "../../../scripts/with-local-env.mjs")
+      )) as {
+        localEnvironment: (dir: string) => Record<string, string | undefined>;
+      };
+      const prevEnv = { ...process.env };
+      try {
+        process.env.LOCAL_ENV_FILE = path.join(root, "native.env");
+        process.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS =
+          sourceColdStart.env.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS;
+        process.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN =
+          sourceColdStart.env.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN;
+        const merged = localEnvironment(repo);
+        expect(merged.TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS).toBe("");
+        expect(merged.TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN).toBe(
+          "http://localhost:3100",
+        );
+      } finally {
+        for (const key of [
+          "LOCAL_ENV_FILE",
+          "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS",
+          "TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN",
+        ]) {
+          if (prevEnv[key] === undefined) delete process.env[key];
+          else process.env[key] = prevEnv[key];
+        }
+      }
+    } finally {
+      await stopNativeProcess(root, "teamhub").catch(() => undefined);
     }
   }, 15_000);
 });

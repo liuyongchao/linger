@@ -98,7 +98,9 @@ Progress and outcomes travel back only as snapshots:
    from `localmodels.library-status/v1`: after `runner.hello`, after every
    library change, and at most every 2 seconds while a download or load runs.
    A Computer without the tool reports `available: false` with
-   `TOOL_NOT_INSTALLED`. Each `LocalModel` may also carry optional model-card
+   `TOOL_NOT_INSTALLED`. An installed but idle Kit reports `TOOL_INACTIVE` when
+   the service advertises `local_models_inactive`, otherwise it keeps the
+   legacy unavailable code. Each `LocalModel` may also carry optional model-card
    metadata (`family`, `publisher`, `architecture`, `parameters`,
    `active_parameters`, `capabilities`, `license`, `source_url`,
    `prompt_tokens_per_second`). Extended diagnostic reasons (`GPU_UNSUPPORTED`,

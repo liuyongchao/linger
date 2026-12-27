@@ -96,13 +96,19 @@ export const voiceSettingsMessages = defineMessages("voiceSettings", {
   unavailableOfflineBody:
     "Reconnect {name} in <link>Settings → Computers</link> to download or manage local speech models, or switch to Cloud.",
   unavailableToolNotInstalled:
-    "Local speech tools are not installed on this Computer yet. Check <link>Settings → Computers</link> or switch to Cloud.",
+    "Choose Set up local models in <link>Settings → Models</link> on this Computer, or switch to Cloud.",
   unavailableSpeechUnsupported:
     "This Computer's local models tool does not support local speech yet. Update it in <link>Settings → Computers</link> or switch to Cloud.",
   unavailableToolFailed:
     "The local speech runtime reported an error on this Computer. Try refreshing or switch to Cloud.",
   unavailableNotReported:
     "Waiting for this Computer to report its local speech status. Try refreshing or switch to Cloud.",
+  remoteUnavailable:
+    "The remote Kit could not provide this service. Check the deployment or try refreshing.",
+  remoteTranscription:
+    "Recordings are sent to the remote Kit for transcription. Manage models on its host.",
+  remoteSynthesis:
+    "Text is sent to the remote Kit for speech synthesis. Manage models on its host.",
   unavailableReadOnly:
     "Only this Computer's owner can download or remove local speech models.",
   loadFailedTitle: "Could not load local speech models",
@@ -178,7 +184,7 @@ export const voiceSettingsMessages = defineMessages("voiceSettings", {
   ttsUnavailableUnsupportedBody:
     "This Computer's local models tool does not include local TTS yet. Update it in <link>Settings → Computers</link>.",
   ttsUnavailableToolNotInstalled:
-    "Local models tools are not installed on this Computer yet. Check <link>Settings → Computers</link>.",
+    "Choose Set up local models in <link>Settings → Models</link> on this Computer.",
   ttsUnavailableToolFailed:
     "The local TTS runtime reported an error on this Computer. Try refreshing.",
   ttsUnavailableNotReported:

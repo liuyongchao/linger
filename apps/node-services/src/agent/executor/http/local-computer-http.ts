@@ -417,7 +417,9 @@ export const createLocalComputerRouteHandlers = (options: {
       await options.readJsonBody(context, LOCAL_ASR_MAX_BODY_BYTES),
     );
     try {
+      const phase = context.req.header("X-Linger-ASR-Final");
       const result = await management.transcribeLocalAsr({
+        ...(phase === "0" || phase === "1" ? { isFinal: phase === "1" } : {}),
         tenantId: body.tenant_id,
         ownerActorId: body.owner_actor_id,
         computerId: body.computer_id,
@@ -431,6 +433,9 @@ export const createLocalComputerRouteHandlers = (options: {
         signal: context.req.raw.signal,
       });
       return writeJson(context, 200, {
+        ...(phase === "0" && result.loopDetected
+          ? { loop_detected: true }
+          : {}),
         text: result.text,
         ...(result.language === undefined ? {} : { language: result.language }),
         ...(result.duration === undefined ? {} : { duration: result.duration }),

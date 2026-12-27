@@ -843,13 +843,13 @@ describe("desktop-release.yml manifest-only localmodels_version override", () =>
 
     // Daemon MinimumVersions check runs in prepare BEFORE fan-out when overridden.
     const daemonTestStep = prepareSteps.find((s) =>
-      (s.run ?? "").includes("TestDesktopKitInstallsRuntimesTheDaemonAccepts"),
+      (s.run ?? "").includes("TestSubscriptionLock"),
     );
     expect(daemonTestStep?.if).toBe(
       "steps.version.outputs.localmodels_version != ''",
     );
     expect(daemonTestStep?.run).toContain(
-      "go test ./internal/provider/native -run TestDesktopKitInstallsRuntimesTheDaemonAccepts -count=1",
+      "go test ./internal/runtimesetup -run TestSubscriptionLock -count=1",
     );
 
     const uploadStep = prepareSteps.find(

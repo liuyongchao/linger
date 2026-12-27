@@ -1,6 +1,8 @@
 package app
 
 import (
+	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -155,5 +157,147 @@ func TestCORSRejectsUnconfiguredPrivateNetworkOrigins(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestCORSExcludesIsolatedDocumentPreviewOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name           string
+		webOrigin      string
+		previewOrigin  string
+		allowedOrigins []string
+	}{
+		{
+			name:           "local loopback preview port is never allowed",
+			webOrigin:      "http://localhost:3000",
+			previewOrigin:  "http://127.0.0.1:41234",
+			allowedOrigins: []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:41234"},
+		},
+		{
+			name:           "remote isolated preview origin is stripped even if listed",
+			webOrigin:      "https://app.example.test",
+			previewOrigin:  "https://preview.example-usercontent.test",
+			allowedOrigins: []string{"https://app.example.test", "https://preview.example-usercontent.test"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &App{cfg: config.ForTest(func(c *config.Config) {
+				c.PublicWebURL = tc.webOrigin
+				c.DocumentPreviewPublicOrigin = tc.previewOrigin
+				c.CORSAllowedOrigins = tc.allowedOrigins
+			})}
+			engine := gin.New()
+			engine.Use(a.cors())
+			engine.GET("/v0/session", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			for _, method := range []string{http.MethodGet, http.MethodOptions} {
+				request := httptest.NewRequest(method, "/v0/session", nil)
+				request.Header.Set("Origin", tc.previewOrigin)
+				if method == http.MethodOptions {
+					request.Header.Set("Access-Control-Request-Method", http.MethodGet)
+				}
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				for _, header := range []string{"Access-Control-Allow-Origin", "Access-Control-Allow-Credentials"} {
+					if value := response.Header().Get(header); value != "" {
+						t.Fatalf("%s from preview origin %q received %s=%q", method, tc.previewOrigin, header, value)
+					}
+				}
+			}
+
+			// Main Web origin must remain allowed.
+			webRequest := httptest.NewRequest(http.MethodGet, "/v0/session", nil)
+			webRequest.Header.Set("Origin", tc.webOrigin)
+			webResponse := httptest.NewRecorder()
+			engine.ServeHTTP(webResponse, webRequest)
+			if got := webResponse.Header().Get("Access-Control-Allow-Origin"); got != tc.webOrigin {
+				t.Fatalf("main Web origin Access-Control-Allow-Origin = %q, want %q", got, tc.webOrigin)
+			}
+		})
+	}
+}
+
+func TestCORSBlocksAuthenticatedMutationsFromIsolatedAndOpaqueOrigins(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	a := &App{
+		cfg: config.ForTest(func(c *config.Config) {
+			c.PublicWebURL = "https://app.example.test:443"
+			c.DocumentPreviewPublicOrigin = "https://preview.example.test"
+			c.CORSAllowedOrigins = []string{"https://app.example.test:443", "https://preview.example.test"}
+		}),
+		logger: slog.New(slog.DiscardHandler),
+	}
+	engine := gin.New()
+	engine.Use(a.requestContext(), a.cors())
+	mutated := false
+	engine.POST("/v0/auth/logout", func(c *gin.Context) {
+		mutated = true
+		c.Status(http.StatusNoContent)
+	})
+
+	// Reject explicit isolated preview origin, opaque `Origin: null` (emitted
+	// by same-site form POSTs under `Referrer-Policy: no-referrer` or
+	// sandboxed frames), and untrusted sibling origins when carrying a session
+	// cookie, returning the standard Product API error envelope.
+	for _, blockedOrigin := range []string{
+		"https://preview.example.test",
+		"null",
+		"https://sibling.example.test",
+	} {
+		mutated = false
+		req := httptest.NewRequest(http.MethodPost, "/v0/auth/logout", nil)
+		req.Host = "app.example.test"
+		req.Header.Set("Origin", blockedOrigin)
+		req.AddCookie(&http.Cookie{Name: a.cfg.CookieName, Value: "session-token"})
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("POST from origin %q status = %d, want 403", blockedOrigin, rec.Code)
+		}
+		if mutated {
+			t.Fatalf("mutating handler executed despite blocked Origin %q", blockedOrigin)
+		}
+		var envelope struct {
+			Error struct {
+				Code      string `json:"code"`
+				Message   string `json:"message"`
+				RequestID string `json:"request_id"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("POST from origin %q did not return JSON error envelope: %v (%s)", blockedOrigin, err, rec.Body.String())
+		}
+		if envelope.Error.Code != "FORBIDDEN" || envelope.Error.RequestID == "" {
+			t.Fatalf("POST from origin %q envelope = %+v, want FORBIDDEN with request_id", blockedOrigin, envelope.Error)
+		}
+	}
+
+	// Main Web origin configured with explicit default port `:443` still accepts
+	// browser requests sending `Origin: https://app.example.test`, including
+	// when a reverse proxy rewrites Host to upstream TeamHub (`127.0.0.1:7797`).
+	mutated = false
+	webReq := httptest.NewRequest(http.MethodPost, "/v0/auth/logout", nil)
+	webReq.Host = "127.0.0.1:7797"
+	webReq.Header.Set("Origin", "https://app.example.test")
+	webReq.AddCookie(&http.Cookie{Name: a.cfg.CookieName, Value: "session-token"})
+	webRec := httptest.NewRecorder()
+	engine.ServeHTTP(webRec, webReq)
+	if webRec.Code != http.StatusNoContent || !mutated {
+		t.Fatalf("proxied POST from main Web origin status = %d mutated = %v, want 204/true", webRec.Code, mutated)
+	}
+
+	// Same-origin local requests whose Host matches Origin still succeed even
+	// when not explicitly listed in CORSAllowedOrigins.
+	mutated = false
+	sameOriginReq := httptest.NewRequest(http.MethodPost, "/v0/auth/logout", nil)
+	sameOriginReq.Host = "127.0.0.1:7797"
+	sameOriginReq.Header.Set("Origin", "http://127.0.0.1:7797")
+	sameOriginReq.AddCookie(&http.Cookie{Name: a.cfg.CookieName, Value: "session-token"})
+	sameOriginRec := httptest.NewRecorder()
+	engine.ServeHTTP(sameOriginRec, sameOriginReq)
+	if sameOriginRec.Code != http.StatusNoContent || !mutated {
+		t.Fatalf("same-origin POST status = %d mutated = %v, want 204/true", sameOriginRec.Code, mutated)
 	}
 }

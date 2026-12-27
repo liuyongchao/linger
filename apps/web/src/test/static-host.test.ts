@@ -660,6 +660,21 @@ describe("Web service proxy", () => {
       socket.destroy();
       expect(text.startsWith("HTTP/1.1 101 ")).toBe(true);
       expect(text).toContain("echo:/v0/events:hello");
+
+      // Document preview paths proxied through /v0 rewrite Host to TeamHub's
+      // upstream authority; TeamHub's main listener keeps them sandboxed so
+      // proxied previews on the authenticated Web origin never run unsandboxed.
+      const proxiedPreview = await fetch(
+        `http://127.0.0.1:${port}/v0/document-previews/tok/index.html`,
+        { headers: { connection: "close" } },
+      );
+      expect(proxiedPreview.status).toBe(200);
+      expect(await proxiedPreview.json()).toEqual({
+        body: "",
+        host: `127.0.0.1:${upstreamPort}`,
+        method: "GET",
+        url: "/v0/document-previews/tok/index.html",
+      });
     } finally {
       host.closeAllConnections();
       upstream.closeAllConnections();

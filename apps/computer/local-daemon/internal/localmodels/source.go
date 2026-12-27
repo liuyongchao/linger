@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/redact"
 	localworkspace "github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/workspace"
 	wire "github.com/simplexai-labs/linger/contracts-go/runnergateway"
@@ -56,6 +58,8 @@ type ModelSourceApply struct {
 	Mode         string
 	Runtime      string
 	LocalModelID string
+	RemoteKit    *KitClient
+	RemoteAudio  bool
 	Byok         *wire.ByokConfigInput
 	// RuntimePaths carries optional caller-observed runtime executable paths
 	// (e.g. setup descriptors) to merge and persist atomically into
@@ -66,6 +70,7 @@ type ModelSourceApply struct {
 // OverlayState is the active model-source profile persisted in
 // <state_dir>/model-source.json.
 type OverlayState struct {
+	RemoteAudio  bool
 	Mode         string
 	Runtime      string
 	RuntimeModel string
@@ -85,6 +90,8 @@ type storedModelSourceFile struct {
 	Mode         string            `json:"mode"`
 	Runtime      string            `json:"runtime"`
 	RuntimeModel string            `json:"runtime_model"`
+	RemoteKit    bool              `json:"remote_kit,omitempty"`
+	RemoteAudio  bool              `json:"remote_audio,omitempty"`
 	ModelLabel   string            `json:"model_label,omitempty"`
 	GatewayURL   *string           `json:"gateway_url"`
 	Environment  map[string]string `json:"environment"`
@@ -98,6 +105,11 @@ type storedModelSourceFile struct {
 var stripManagedOverlayEnvKeys = []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR"}
 
 var managedProfileHomes = []string{"pi-home", "byok-home", "gateway-home"}
+
+// isSupportedModelSourceMode reports whether mode is one of the valid modes.
+func isSupportedModelSourceMode(mode string) bool {
+	return slices.Contains([]string{"local", "subscription", "byok"}, mode)
+}
 
 // ReadOverlay reads the persisted model-source.json from stateDir, returning
 // nil when absent or invalid so callers preserve existing behavior. Only
@@ -133,8 +145,8 @@ func ReadOverlay(stateDir string) *OverlayState {
 		return nil
 	}
 	if doc.Schema != modelSourceSchema ||
-		!slices.Contains([]string{"local", "subscription", "byok"}, doc.Mode) ||
-		!slices.Contains(managedRuntimeNames, doc.Runtime) {
+		!isSupportedModelSourceMode(doc.Mode) ||
+		!slices.Contains(provider.AllRuntimeTypes(), doc.Runtime) {
 		overlayFileCache.invalidate(path)
 		return nil
 	}
@@ -143,7 +155,7 @@ func ReadOverlay(stateDir string) *OverlayState {
 		env["PI_CODING_AGENT_DIR"] = filepath.Clean(value)
 	}
 	paths := make(map[string]string)
-	for _, rt := range []string{"claude", "codex", "pi", "antigravity"} {
+	for _, rt := range provider.AllRuntimeTypes() {
 		if value := strings.TrimSpace(doc.RuntimePaths[rt]); value != "" && filepath.IsAbs(value) {
 			paths[rt] = filepath.Clean(value)
 		}
@@ -170,6 +182,7 @@ func ReadOverlay(stateDir string) *OverlayState {
 		}
 	}
 	overlay := &OverlayState{
+		RemoteAudio:  doc.RemoteAudio && doc.Mode == "local" && IsRemoteKitModel(doc.RuntimeModel),
 		Mode:         doc.Mode,
 		Runtime:      runtimeName,
 		RuntimeModel: strings.TrimSpace(doc.RuntimeModel),
@@ -185,16 +198,6 @@ func ReadOverlay(stateDir string) *OverlayState {
 		}
 	}
 	return overlay
-}
-
-func pathWithin(prefix, candidate string) bool {
-	cleanPrefix := filepath.Clean(prefix)
-	cleanCandidate := filepath.Clean(candidate)
-	if runtime.GOOS == "windows" {
-		cleanPrefix = strings.ToLower(cleanPrefix)
-		cleanCandidate = strings.ToLower(cleanCandidate)
-	}
-	return cleanCandidate == cleanPrefix || strings.HasPrefix(cleanCandidate, cleanPrefix+string(filepath.Separator))
 }
 
 func hasManagedProfileSuffix(cleaned string, homes ...string) bool {
@@ -236,7 +239,7 @@ func isManagedProfilePath(stateDir, candidate string, homes ...string) bool {
 				continue
 			}
 			for _, sub := range homes {
-				if pathWithin(filepath.Join(root, sub), cleaned) {
+				if privatefs.Within(filepath.Join(root, sub), cleaned) {
 					return true
 				}
 			}
@@ -373,451 +376,6 @@ func OverlayEnvironment(base map[string]string, stateDir string) map[string]stri
 	return result
 }
 
-var managedRuntimeNames = []string{"claude", "codex", "pi", "antigravity"}
-
-// RuntimePathLayers separates explicit configured Runtime paths (checked
-// before user PATH) from harness-managed fallback paths (checked after
-// user PATH and before bundled runtimes).
-type RuntimePathLayers struct {
-	Configured map[string]string
-	Managed    map[string]string
-}
-
-// OverlayRuntimePaths supplements configured Runtime executable paths with
-// managed Runtimes recorded in model-source.json, under <home>/runtime/harness/bin,
-// or under <home>/runtime/harness/tools/<runtime>/<version>.
-func OverlayRuntimePaths(configured map[string]string, stateDir string) map[string]string {
-	layers := ResolveRuntimePathsWithBundled(configured, stateDir, "")
-	result := layers.Configured
-	for rt, exe := range layers.Managed {
-		if !isExecutableFile(result[rt]) {
-			result[rt] = exe
-		}
-	}
-	return result
-}
-
-// ResolveRuntimePathsWithBundled separates explicit configured Runtime paths
-// from harness-managed paths for all supported Runtimes (claude, codex, pi,
-// antigravity). Harness-managed installs stay in Managed (checked after user
-// PATH and before BundledPaths) so user-installed compatible CLIs on PATH
-// automatically win while missing or incompatible PATH binaries fall back to
-// Linger's managed copy. Harness-managed Pi installs are included only when
-// their version directory is strictly newer than a valid bundledPiVersion.
-// Any bundled Pi paths passed via bundledPiPaths (such as the app-bundled
-// computer-tools Pi executable) are also stripped from Configured so they fall
-// through cleanly to BundledPaths.
-func ResolveRuntimePathsWithBundled(configured map[string]string, stateDir, bundledPiVersion string, bundledPiPaths ...string) RuntimePathLayers {
-	configuredOut := maps.Clone(configured)
-	if configuredOut == nil {
-		configuredOut = make(map[string]string)
-	}
-	managedOut := make(map[string]string)
-	harness := HarnessRoot(stateDir)
-	var bundledPiRoot string
-	if stateDir != "" && filepath.IsAbs(stateDir) {
-		bundledPiRoot = filepath.Join(filepath.Dir(filepath.Dir(filepath.Clean(stateDir))), "bundled-pi")
-	}
-	bundledPiValid := bundledPiVersion != "" && parseVersionName(bundledPiVersion).isVersion
-	isBundledPiPath := func(exe string) bool {
-		if !bundledPiValid || exe == "" {
-			return false
-		}
-		if bundledPiRoot != "" && pathWithin(bundledPiRoot, exe) {
-			return true
-		}
-		for _, candidate := range bundledPiPaths {
-			if candidate != "" && pathWithin(candidate, exe) {
-				return true
-			}
-		}
-		return false
-	}
-
-	for _, rt := range managedRuntimeNames {
-		exe := configuredOut[rt]
-		if exe == "" {
-			continue
-		}
-		if harness != "" && pathWithin(harness, exe) {
-			delete(configuredOut, rt)
-			if rt == "pi" && isSupersededHarnessPiPath(exe, harness, bundledPiVersion) {
-				continue
-			}
-			if isExecutableFile(exe) {
-				managedOut[rt] = exe
-			}
-		} else if rt == "pi" && isBundledPiPath(exe) {
-			delete(configuredOut, rt)
-		}
-	}
-
-	if overlay := ReadOverlay(stateDir); overlay != nil {
-		for rt, exe := range overlay.RuntimePaths {
-			if rt == "pi" {
-				if harness != "" && pathWithin(harness, exe) {
-					if !isSupersededHarnessPiPath(exe, harness, bundledPiVersion) && !isExecutableFile(managedOut["pi"]) && isExecutableFile(exe) {
-						managedOut["pi"] = exe
-					}
-				}
-				continue
-			}
-			if harness != "" && pathWithin(harness, exe) {
-				if !isExecutableFile(managedOut[rt]) && isExecutableFile(exe) {
-					managedOut[rt] = exe
-				}
-				continue
-			}
-			if !isExecutableFile(configuredOut[rt]) && isExecutableFile(exe) {
-				configuredOut[rt] = exe
-			}
-		}
-	}
-
-	if harness != "" {
-		// Always prefer the active/newest discovered harness binary over any
-		// stale harness-owned path previously recorded in computer.json or
-		// model-source.json so in-place managed upgrades take effect even when
-		// older version directories remain executable on disk.
-		for rt, exe := range discoverHarnessRuntimePaths(harness, bundledPiVersion) {
-			managedOut[rt] = exe
-		}
-	}
-
-	return RuntimePathLayers{Configured: configuredOut, Managed: managedOut}
-}
-
-// ResolveHarnessPaths scans harnessRoot for installed managed Runtimes
-// (claude, codex, pi, antigravity) and returns any executable found per
-// Runtime, filtering out harness-managed Pi versions that are not strictly
-// newer than bundledPiVersion.
-func ResolveHarnessPaths(harnessRoot, bundledPiVersion string) map[string]string {
-	if strings.TrimSpace(harnessRoot) == "" {
-		return nil
-	}
-	return discoverHarnessRuntimePaths(filepath.Clean(harnessRoot), bundledPiVersion)
-}
-
-// FilterManagedPiPath drops a harness-managed Pi executable when a valid
-// bundledPiVersion is at least as new as that harness version, returning exe
-// unchanged otherwise.
-func FilterManagedPiPath(exe, stateDir, bundledPiVersion string) string {
-	if exe == "" || isSupersededHarnessPiPath(exe, HarnessRoot(stateDir), bundledPiVersion) {
-		return ""
-	}
-	return exe
-}
-
-func isSupersededHarnessPiPath(exe, harness, bundledPiVersion string) bool {
-	if exe == "" || harness == "" || bundledPiVersion == "" || !parseVersionName(bundledPiVersion).isVersion {
-		return false
-	}
-	if !pathWithin(harness, exe) {
-		return false
-	}
-	toolsPiDir := filepath.Join(harness, "tools", "pi")
-	if !pathWithin(toolsPiDir, exe) {
-		return true
-	}
-	rel, err := filepath.Rel(toolsPiDir, filepath.Clean(exe))
-	if err != nil {
-		return true
-	}
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	if len(parts) < 2 {
-		return true
-	}
-	version := parts[0]
-	return !parseVersionName(version).isVersion || compareVersionNames(version, bundledPiVersion) <= 0
-}
-
-func executableNames(name string) []string {
-	if runtime.GOOS != "windows" || filepath.Ext(name) != "" {
-		return []string{name}
-	}
-	return []string{name + ".exe", name + ".com", name + ".cmd", name + ".bat", name + ".ps1"}
-}
-
-func isExecutableFile(candidate string) bool {
-	if candidate == "" || !filepath.IsAbs(candidate) {
-		return false
-	}
-	info, err := os.Stat(candidate)
-	if err != nil {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		// Windows Store / MSIX App Execution Aliases report ModeIrregular.
-		return !info.IsDir() && (info.Mode().IsRegular() || info.Mode()&os.ModeIrregular != 0)
-	}
-	return info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
-}
-
-func runtimeBinaryName(rt string) string {
-	if rt == "antigravity" {
-		return "agy"
-	}
-	return rt
-}
-
-func harnessExecutableInDir(dir, rt string) string {
-	primary := runtimeBinaryName(rt)
-	for _, name := range executableNames(primary) {
-		candidate := filepath.Join(dir, name)
-		if isExecutableFile(candidate) {
-			return candidate
-		}
-	}
-	if primary != rt {
-		for _, name := range executableNames(rt) {
-			candidate := filepath.Join(dir, name)
-			if isExecutableFile(candidate) {
-				return candidate
-			}
-		}
-	}
-	return ""
-}
-
-func harnessVersionExecutable(versionDir, rt string) string {
-	if exe := harnessExecutableInDir(versionDir, rt); exe != "" {
-		return exe
-	}
-	if exe := harnessExecutableInDir(filepath.Join(versionDir, "bin"), rt); exe != "" {
-		return exe
-	}
-	if rt == "codex" {
-		// localmodels harness unpacks @openai/codex platform tarballs under
-		// package/vendor/<target-triple>/bin/codex(.exe).
-		vendorDir := filepath.Join(versionDir, "package", "vendor")
-		entries, err := os.ReadDir(vendorDir)
-		if err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-					continue
-				}
-				if exe := harnessExecutableInDir(filepath.Join(vendorDir, entry.Name(), "bin"), rt); exe != "" {
-					return exe
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func harnessToolsExecutable(harness, rt string) (string, string) {
-	toolsRTDir := filepath.Join(harness, "tools", rt)
-	entries, err := os.ReadDir(toolsRTDir)
-	if err != nil {
-		return "", ""
-	}
-	bestVersion := ""
-	bestExecutable := ""
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		versionDir := filepath.Join(toolsRTDir, name)
-		info, err := os.Stat(versionDir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		candidate := harnessVersionExecutable(versionDir, rt)
-		if candidate == "" {
-			continue
-		}
-		if bestExecutable == "" || compareVersionNames(name, bestVersion) > 0 {
-			bestVersion = name
-			bestExecutable = candidate
-		}
-	}
-	return bestVersion, bestExecutable
-}
-
-func discoverHarnessRuntimePaths(harness, bundledPiVersion string) map[string]string {
-	paths := make(map[string]string)
-	if harness == "" {
-		return paths
-	}
-	bundledPiValid := bundledPiVersion != "" && parseVersionName(bundledPiVersion).isVersion
-	binDir := filepath.Join(harness, "bin")
-	for _, rt := range managedRuntimeNames {
-		if rt == "pi" && bundledPiValid {
-			if bestVer, exe := harnessToolsExecutable(harness, rt); exe != "" &&
-				parseVersionName(bestVer).isVersion && compareVersionNames(bestVer, bundledPiVersion) > 0 {
-				paths[rt] = exe
-			}
-			continue
-		}
-		if exe := harnessExecutableInDir(binDir, rt); exe != "" {
-			paths[rt] = exe
-			continue
-		}
-		if _, exe := harnessToolsExecutable(harness, rt); exe != "" {
-			paths[rt] = exe
-		}
-	}
-	return paths
-}
-
-func isASCIIAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func trimLeadingZeros(s string) string {
-	trimmed := strings.TrimLeft(s, "0")
-	if trimmed == "" {
-		return "0"
-	}
-	return trimmed
-}
-
-func compareNumericTokens(a, b string) int {
-	a, b = trimLeadingZeros(a), trimLeadingZeros(b)
-	if len(a) != len(b) {
-		return cmp.Compare(len(a), len(b))
-	}
-	return strings.Compare(a, b)
-}
-
-type parsedVersion struct {
-	isVersion bool
-	core      []string
-	hasPre    bool
-	pre       []string
-}
-
-func parseVersionName(raw string) parsedVersion {
-	s := raw
-	if idx := strings.IndexByte(s, '+'); idx >= 0 {
-		s = s[:idx]
-	}
-	if len(s) >= 2 && (s[0] == 'v' || s[0] == 'V') && s[1] >= '0' && s[1] <= '9' {
-		s = s[1:]
-	}
-	coreStr, preStr, hasPre := strings.Cut(s, "-")
-	if hasPre && preStr == "" {
-		return parsedVersion{}
-	}
-	parts := strings.Split(coreStr, ".")
-	if len(parts) == 0 {
-		return parsedVersion{}
-	}
-	for _, part := range parts {
-		if !isASCIIAllDigits(part) {
-			return parsedVersion{}
-		}
-	}
-	var pre []string
-	if hasPre {
-		pre = strings.Split(preStr, ".")
-	}
-	return parsedVersion{isVersion: true, core: parts, hasPre: hasPre, pre: pre}
-}
-
-func splitNaturalChunks(s string) []string {
-	var chunks []string
-	for i := 0; i < len(s); {
-		digit := s[i] >= '0' && s[i] <= '9'
-		j := i + 1
-		for j < len(s) && (s[j] >= '0' && s[j] <= '9') == digit {
-			j++
-		}
-		chunks = append(chunks, s[i:j])
-		i = j
-	}
-	return chunks
-}
-
-func compareNaturalNames(a, b string) int {
-	ca, cb := splitNaturalChunks(a), splitNaturalChunks(b)
-	for i := range min(len(ca), len(cb)) {
-		da, db := isASCIIAllDigits(ca[i]), isASCIIAllDigits(cb[i])
-		var c int
-		if da && db {
-			c = compareNumericTokens(ca[i], cb[i])
-		} else {
-			c = strings.Compare(ca[i], cb[i])
-		}
-		if c != 0 {
-			return c
-		}
-	}
-	if len(ca) != len(cb) {
-		return cmp.Compare(len(ca), len(cb))
-	}
-	return strings.Compare(a, b)
-}
-
-func compareVersionNames(a, b string) int {
-	va, vb := parseVersionName(a), parseVersionName(b)
-	if va.isVersion != vb.isVersion {
-		if va.isVersion {
-			return 1
-		}
-		return -1
-	}
-	if !va.isVersion {
-		return compareNaturalNames(a, b)
-	}
-	for i := range max(len(va.core), len(vb.core)) {
-		segA, segB := "0", "0"
-		if i < len(va.core) {
-			segA = va.core[i]
-		}
-		if i < len(vb.core) {
-			segB = vb.core[i]
-		}
-		if c := compareNumericTokens(segA, segB); c != 0 {
-			return c
-		}
-	}
-	if va.hasPre != vb.hasPre {
-		if !va.hasPre {
-			return 1
-		}
-		return -1
-	}
-	if va.hasPre {
-		for i := range min(len(va.pre), len(vb.pre)) {
-			pa, pb := va.pre[i], vb.pre[i]
-			da, db := isASCIIAllDigits(pa), isASCIIAllDigits(pb)
-			var c int
-			switch {
-			case da && db:
-				c = compareNumericTokens(pa, pb)
-			case da != db:
-				if da {
-					c = -1
-				} else {
-					c = 1
-				}
-			default:
-				c = strings.Compare(pa, pb)
-			}
-			if c != 0 {
-				return c
-			}
-		}
-		if len(va.pre) != len(vb.pre) {
-			return cmp.Compare(len(va.pre), len(vb.pre))
-		}
-	}
-	if len(va.core) != len(vb.core) {
-		return cmp.Compare(len(va.core), len(vb.core))
-	}
-	return strings.Compare(a, b)
-}
-
 // ModelSourceOptions configures a ModelSource controller.
 type ModelSourceOptions struct {
 	// StateDirectory holds model-source.json, byok.json, and pi-home.
@@ -859,34 +417,24 @@ type RuntimeModelOption struct {
 // (subscription runtimes, direct-Pi BYOK, or direct-Pi local models) without
 // Bifrost or Python for subscription and BYOK flows.
 type ModelSource struct {
-	stateDir                  string
-	toolHandle                *ToolHandle
-	library                   *Library
-	librarySnapshot           func() *wire.LocalModelsSnapshot
-	environment               map[string]string
-	jobDirectory              string
-	httpClient                *http.Client
-	oneShot                   bool
-	statusTimeout             time.Duration
-	testTimeout               time.Duration
-	applyTimeout              time.Duration
-	onApplied                 func(context.Context) map[string][]RuntimeModelOption
-	mu                        sync.Mutex
-	closed                    bool
-	bgCtx                     context.Context
-	bgCancel                  context.CancelFunc
-	bgWG                      sync.WaitGroup
-	byokGeneration            uint64
-	byokThinkingProbedKey     string
-	byokThinkingInFlight      map[string]chan struct{}
-	byokNativeSchemaProbedKey string
-	byokNativeSchemaInFlight  map[string]chan struct{}
-	byokBackfillActive        map[string]uint64
-	byokBackfillCooldown      map[string]byokBackfillBackoff
-	now                       func() time.Time
-	settingsSyncMu            sync.RWMutex
-	settingsSyncMissed        atomic.Bool
-	byokProxy                 *byokPathProxy
+	stateDir           string
+	toolHandle         *ToolHandle
+	library            *Library
+	librarySnapshot    func() *wire.LocalModelsSnapshot
+	environment        map[string]string
+	jobDirectory       string
+	httpClient         *http.Client
+	oneShot            bool
+	statusTimeout      time.Duration
+	testTimeout        time.Duration
+	applyTimeout       time.Duration
+	onApplied          func(context.Context) map[string][]RuntimeModelOption
+	mu                 sync.Mutex
+	closed             bool
+	byokGeneration     uint64
+	settingsSyncMu     sync.RWMutex
+	settingsSyncMissed atomic.Bool
+	byokProxy          *byokPathProxy
 	// waiting, when set, runs once a Run has noted when it started waiting
 	// for mu, so a test can release the lock after every Run waits on it.
 	waiting func()
@@ -926,7 +474,6 @@ func NewModelSource(options ModelSourceOptions) *ModelSource {
 	if librarySnapshot == nil && options.Library != nil {
 		librarySnapshot = options.Library.Snapshot
 	}
-	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &ModelSource{
 		stateDir:        stateDir,
 		toolHandle:      handle,
@@ -940,8 +487,6 @@ func NewModelSource(options ModelSourceOptions) *ModelSource {
 		testTimeout:     testTimeout,
 		applyTimeout:    applyTimeout,
 		onApplied:       options.OnApplied,
-		bgCtx:           bgCtx,
-		bgCancel:        bgCancel,
 	}
 }
 
@@ -952,31 +497,19 @@ func (m *ModelSource) currentTool() *Tool {
 	return m.toolHandle.Current()
 }
 
-// Close shuts down any in-process custom-path BYOK proxy server and cancels
-// background BYOK metadata backfill goroutines.
+// Close shuts down any in-process custom-path BYOK proxy server.
 func (m *ModelSource) Close() {
 	m.mu.Lock()
 	m.closed = true
 	m.resetByokProbeStateLocked()
-	cancel := m.bgCancel
 	proxy := m.byokProxy
 	m.byokProxy = nil
 	m.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	m.bgWG.Wait()
 	proxy.Close()
 }
 
 func (m *ModelSource) resetByokProbeStateLocked() {
 	m.byokGeneration++
-	m.byokThinkingProbedKey = ""
-	m.byokNativeSchemaProbedKey = ""
-	clear(m.byokThinkingInFlight)
-	clear(m.byokNativeSchemaInFlight)
-	clear(m.byokBackfillActive)
-	clear(m.byokBackfillCooldown)
 	invalidateModelSourceFileCaches(m.stateDir)
 }
 
@@ -1034,8 +567,8 @@ func (m *ModelSource) TestByok(ctx context.Context, input wire.ByokConfigInput) 
 	}
 	runCtx, cancel := context.WithTimeout(ctx, m.testTimeout)
 	defer cancel()
-	// Skip capability probes (/props and openai-chat response_format) because
-	// TestByok discards them and must not incur extra billed chat requests.
+	// Skip the structured-output probe because TestByok discards its result and
+	// must not incur an extra billed chat request.
 	creds, err := probeByokUpstream(runCtx, m.httpClient, endpoint, false)
 	if err != nil {
 		return wire.ByokTestResult{}, err
@@ -1080,115 +613,6 @@ func (m *ModelSource) WithPiSettingsSync(fn func()) {
 	fn()
 }
 
-// ManagedPiDirFor returns this ModelSource's managed Pi profile directory when
-// piModel names a configured BYOK model (`localmodels-byok/*`) on this
-// Computer, independent of whether the localmodels library kit is installed.
-func (m *ModelSource) ManagedPiDirFor(piModel string) string {
-	if m == nil || m.stateDir == "" || !IsByokRuntimeModel(piModel) {
-		return ""
-	}
-	if creds, err := LoadByokCredentials(m.stateDir); err == nil && creds != nil {
-		return ManagedPiDir(m.stateDir)
-	}
-	return ""
-}
-
-// SupportsByokNativeJSONSchema reports whether the saved BYOK credentials for
-// piModel (or the active BYOK model when piModel is empty) target an
-// openai-chat endpoint verified to enforce response_format json_schema. When
-// streaming is true, only endpoints verified to stream incremental SSE deltas
-// under response_format ("supported_streaming") qualify, so buffered servers
-// do not stall streaming voice turns until EOS.
-func (m *ModelSource) SupportsByokNativeJSONSchema(piModel string, streaming bool) bool {
-	creds := m.byokChatCredentials(piModel)
-	if creds == nil {
-		return false
-	}
-	if creds.NativeJSONSchema == piNativeJSONSchemaSupportedStreaming {
-		return true
-	}
-	return !streaming && (creds.NativeJSONSchema == piNativeJSONSchemaSupportedBuffered ||
-		creds.NativeJSONSchema == piNativeJSONSchemaLegacySupported)
-}
-
-// SupportsByokReasoningBudget reports whether the selected private model
-// accepted a bounded reasoning prelude while streaming a structured response.
-func (m *ModelSource) SupportsByokReasoningBudget(piModel string) bool {
-	creds := m.byokChatCredentials(piModel)
-	return creds != nil && creds.ReasoningBudgetSupported
-}
-
-// ByokEngineForModel returns the detected engine for the saved BYOK model.
-// An empty selector uses the configured default.
-func (m *ModelSource) ByokEngineForModel(piModel string) string {
-	if creds := m.byokCredentialsForModel(piModel); creds != nil {
-		return creds.Engine
-	}
-	return ""
-}
-
-func (m *ModelSource) byokChatCredentials(piModel string) *ByokCredentials {
-	creds := m.byokCredentialsForModel(piModel)
-	if creds == nil || creds.Protocol != "openai-chat" {
-		return nil
-	}
-	return creds
-}
-
-func (m *ModelSource) byokCredentialsForModel(piModel string) *ByokCredentials {
-	if m == nil || m.stateDir == "" {
-		return nil
-	}
-	trimmed := strings.TrimSpace(piModel)
-	if trimmed != "" && !IsByokRuntimeModel(trimmed) {
-		return nil
-	}
-	creds, err := LoadByokCredentials(m.stateDir)
-	if err != nil || creds == nil {
-		return nil
-	}
-	if trimmed != "" && trimmed != byokPiProviderID && !strings.HasSuffix(trimmed, "/"+byokPiProviderID) && trimmed != byokPiProviderID+"/"+creds.ModelID {
-		return nil
-	}
-	return creds
-}
-
-// SupportsByokReasoningEffortControl reports whether streaming calls may
-// request low effort on an endpoint with graduated reasoning control.
-func (m *ModelSource) SupportsByokReasoningEffortControl(piModel string, nativeStructured bool) bool {
-	creds := m.byokChatCredentials(piModel)
-	if creds == nil {
-		return false
-	}
-	thinking := creds.schemaThinking()
-	if !thinking.budget || (nativeStructured && thinking.verifyLow && !creds.StreamingLowSupported) {
-		return false
-	}
-	if creds.ThinkingControl == piThinkingControlReasoningEffortNone {
-		return true
-	}
-	// A public model listing alone must not opt callers into extra reasoning.
-	_, private, err := ValidateByokURL(creds.BaseURL)
-	return err == nil && private
-}
-
-// SupportsByokThinkingDisable reports whether the saved BYOK credentials for
-// piModel (or the active BYOK model when piModel is empty) target a probed
-// llama.cpp-compatible openai-chat endpoint whose thinking mode can be disabled
-// explicitly via reasoning_effort="none" or Qwen chat-template kwargs.
-func (m *ModelSource) SupportsByokThinkingDisable(piModel string) bool {
-	creds := m.byokChatCredentials(piModel)
-	if creds == nil || !byokAllowsEffort(creds.SupportedEfforts, "none") {
-		return false
-	}
-	switch creds.ThinkingControl {
-	case piThinkingControlReasoningEffortNone, piThinkingControlQwenChatTemplate:
-		return true
-	default:
-		return false
-	}
-}
-
 func (m *ModelSource) withSettingsSyncWriteLocked(fn func() (wire.ModelSourceStatus, error)) (wire.ModelSourceStatus, error) {
 	m.settingsSyncMu.Lock()
 	defer func() {
@@ -1215,7 +639,7 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 			Message: "Unsupported model source mode.",
 		}
 	}
-	if apply.Runtime != "" && !slices.Contains(managedRuntimeNames, apply.Runtime) {
+	if apply.Runtime != "" && !slices.Contains(provider.AllRuntimeTypes(), apply.Runtime) {
 		return wire.ModelSourceStatus{}, &ModelSourceError{
 			Code:    "MODEL_SOURCE_INVALID",
 			Message: "Unsupported AI runtime.",
@@ -1234,10 +658,17 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 		}
 	}
 
+	if (apply.RemoteAudio && apply.RemoteKit == nil) || apply.RemoteKit != nil && (apply.Mode != "local" || apply.LocalModelID == "" || apply.Byok != nil || apply.Runtime != "" && apply.Runtime != "pi") {
+		return wire.ModelSourceStatus{}, &ModelSourceError{Code: "MODEL_SOURCE_INVALID", Message: "A remote Kit requires a local model ID and Pi."}
+	}
+	if apply.Mode == "local" && apply.RemoteKit == nil {
+		if err := m.toolHandle.activate(ctx, true); err != nil {
+			return wire.ModelSourceStatus{}, &ModelSourceError{Code: CodeToolFailed, Message: "Could not prepare the LocalModels Kit."}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	previousPaths := m.readExecutableRuntimePaths()
-	persistedPaths := mergePersistedRuntimePaths(m.stateDir, previousPaths, apply.RuntimePaths)
+	persistedPaths := provider.PersistedRuntimePaths(m.stateDir, SavedRuntimePaths(m.stateDir), apply.RuntimePaths)
 
 	applyDeadline := time.Now().Add(m.applyTimeout)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(applyDeadline) {
@@ -1258,6 +689,15 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 		case "byok":
 			return m.applyByokLocked(runCtx, apply.Byok, persistedPaths)
 		case "local":
+			if apply.RemoteKit != nil {
+				spec, err := apply.RemoteKit.remoteSpec(runCtx, apply.LocalModelID, apply.RemoteAudio, true)
+				if err != nil {
+					return wire.ModelSourceStatus{}, &ModelSourceError{Code: CodeToolFailed, Message: "Kit did not offer this loaded chat model.", Retryable: true}
+				}
+				return m.withSettingsSyncWriteLocked(func() (wire.ModelSourceStatus, error) {
+					return m.saveRemoteLocked(spec, persistedPaths, apply.RemoteAudio)
+				})
+			}
 			return m.withSettingsSyncWriteLocked(func() (wire.ModelSourceStatus, error) {
 				return m.applyLocalLocked(runCtx, apply.LocalModelID, persistedPaths)
 			})
@@ -1285,7 +725,13 @@ func (m *ModelSource) Apply(ctx context.Context, apply ModelSourceApply) (wire.M
 	}
 	explicitLocalTarget := apply.Mode == "local" && apply.LocalModelID != ""
 	returnedModel := strings.TrimSpace(status.RuntimeModel)
-	expectedPiModel, snapshotMismatch := m.verifyLocalModelTarget(apply.LocalModelID, returnedModel)
+	var expectedPiModel string
+	var snapshotMismatch bool
+	if apply.RemoteKit != nil {
+		expectedPiModel = apply.RemoteKit.remoteProvider(apply.LocalModelID) + "/" + apply.LocalModelID
+	} else {
+		expectedPiModel, snapshotMismatch = m.verifyLocalModelTarget(apply.LocalModelID, returnedModel)
+	}
 	resolvedModel, resolvedEffort := agentRuntimeModel(status.Mode, status.Runtime, returnedModel, catalogs[status.Runtime], explicitLocalTarget)
 	if explicitLocalTarget {
 		if status.Mode != "local" || !isLocalRuntimeModel(returnedModel) || snapshotMismatch ||
@@ -1361,7 +807,9 @@ func (m *ModelSource) unloadLocalModelsLocked(ctx context.Context) {
 	if tool == nil || !tool.installed() {
 		return
 	}
-	stdout, exitCode, err := m.runToolOnce(ctx, Action{Name: ActionRefresh})
+	session := oneShotLibrary(tool, m.environment, m.jobDirectory)
+	defer session.Close()
+	stdout, exitCode, err := session.runOnce(ctx, Action{Name: ActionRefresh})
 	if err != nil || exitCode != 0 {
 		return
 	}
@@ -1371,7 +819,7 @@ func (m *ModelSource) unloadLocalModelsLocked(ctx context.Context) {
 	}
 	for _, row := range snapshot.Models {
 		if row.State == "loaded" {
-			_, _, _ = m.runToolOnce(ctx, Action{Name: ActionUnload, Model: row.ID})
+			_, _, _ = session.runOnce(ctx, Action{Name: ActionUnload, Model: row.ID})
 		}
 	}
 	_, _, _ = SyncLocalPiProfile(m.stateDir, nil, "")
@@ -1428,15 +876,6 @@ func (m *ModelSource) applyByokLocked(ctx context.Context, input *wire.ByokConfi
 	creds, err := ProbeByokUpstream(ctx, m.httpClient, endpoint)
 	if err != nil {
 		return wire.ModelSourceStatus{}, err
-	}
-	// A timeout during the optional budget check should not erase a working
-	// stream when saving the same endpoint. Leave the probe pending.
-	if endpoint.Private && creds.Protocol == "openai-chat" && creds.NativeJSONSchema == "" {
-		previous, _ := LoadByokCredentials(m.stateDir)
-		if endpoint.matches(previous) && previous.NativeJSONSchema == piNativeJSONSchemaSupportedStreaming &&
-			previous.schemaThinking() == creds.schemaThinking() {
-			creds.NativeJSONSchema = previous.NativeJSONSchema
-		}
 	}
 	return m.withSettingsSyncWriteLocked(func() (wire.ModelSourceStatus, error) {
 		m.resetByokProbeStateLocked()
@@ -1540,22 +979,27 @@ func (m *ModelSource) applyLocalLocked(ctx context.Context, localModelID string,
 			m.settingsSyncMissed.Store(false)
 		}
 	} else {
+		session := oneShotLibrary(tool, m.environment, m.jobDirectory)
+		defer session.Close()
 		var readErr error
-		snapshot, specs, readErr = m.readOneShotLocalStatusLocked(ctx)
+		snapshot, specs, readErr = m.readOneShotLocalStatusLocked(ctx, session)
 		if readErr != nil {
 			return wire.ModelSourceStatus{}, readErr
 		}
 		if localModelID != "" && !snapshotHasLoadedModel(snapshot, localModelID) {
-			if err := m.loadLocalModelOneShotLocked(ctx, localModelID); err != nil {
+			if err := loadLocalModelOneShotLocked(ctx, session, localModelID); err != nil {
 				return wire.ModelSourceStatus{}, err
 			}
-			snapshot, specs, readErr = m.readOneShotLocalStatusLocked(ctx)
+			snapshot, specs, readErr = m.readOneShotLocalStatusLocked(ctx, session)
 			if readErr != nil {
 				return wire.ModelSourceStatus{}, readErr
 			}
 		}
 	}
 
+	if m.oneShot && tool.hasModelServer() {
+		specs = kitChatSpecs(specs, snapshot.Models)
+	}
 	if localModelID != "" && preferredPiModel == "" {
 		for _, row := range snapshot.Models {
 			if row.ID == localModelID && row.PiModel != "" {
@@ -1564,13 +1008,33 @@ func (m *ModelSource) applyLocalLocked(ctx context.Context, localModelID string,
 			}
 		}
 	}
+	if localModelID != "" && preferredPiModel == "" {
+		return wire.ModelSourceStatus{}, &ModelSourceError{Code: CodeToolFailed, Message: "This model has no compatible Kit chat endpoint."}
+	}
+	if m.oneShot && tool.hasModelServer() {
+		// Only the resident Daemon can publish a live supervised endpoint.
+		// Persist the selection without seeding Pi with an engine credential.
+		if preferredPiModel == "" && len(specs) > 0 {
+			preferredPiModel = slices.MinFunc(specs, func(a, b DirectPiModelSpec) int { return cmp.Compare(a.PiModel, b.PiModel) }).PiModel
+		}
+		creds, _ := LoadByokCredentials(m.stateDir)
+		return m.persistLocalLocked(ManagedPiDir(m.stateDir), preferredPiModel, previousPaths, creds, false)
+	}
+	if preferredPiModel == "" && len(specs) > 0 && IsRemoteKitModel(readManagedPiSettings(ManagedPiDir(m.stateDir)).DefaultProvider) {
+		preferredPiModel = specs[0].PiModel
+	}
+
+	return m.saveLocalLocked(specs, preferredPiModel, previousPaths, false)
+}
+
+func (m *ModelSource) saveLocalLocked(specs []DirectPiModelSpec, preferredPiModel string, previousPaths map[string]string, remoteAudio bool) (wire.ModelSourceStatus, error) {
 	creds, _ := LoadByokCredentials(m.stateDir)
 	if creds != nil {
 		if piBaseURL, piAPI, _, targetErr := m.ensureByokTargetLocked(*creds); targetErr == nil {
 			_, _, _ = SyncByokProviderOnly(m.stateDir, *creds, piBaseURL, piAPI)
 		}
 	}
-	piDir, activePiModel, err := syncLocalPiProfileWithMode(m.stateDir, specs, preferredPiModel, false)
+	piDir, activePiModel, err := syncLocalPiProfileInternal(m.stateDir, specs, preferredPiModel, false, !IsRemoteKitModel(preferredPiModel))
 	if err != nil {
 		return wire.ModelSourceStatus{}, &ModelSourceError{
 			Code:      CodeToolFailed,
@@ -1581,11 +1045,16 @@ func (m *ModelSource) applyLocalLocked(ctx context.Context, localModelID string,
 	if activePiModel == "" && preferredPiModel != "" {
 		activePiModel = preferredPiModel
 	}
+	return m.persistLocalLocked(piDir, activePiModel, previousPaths, creds, remoteAudio)
+}
+
+func (m *ModelSource) persistLocalLocked(piDir, activePiModel string, previousPaths map[string]string, creds *ByokCredentials, remoteAudio bool) (wire.ModelSourceStatus, error) {
 	if err := WriteModelSourceState(m.stateDir, storedModelSourceFile{
 		Schema:       modelSourceSchema,
 		Mode:         "local",
 		Runtime:      "pi",
 		RuntimeModel: activePiModel,
+		RemoteAudio:  remoteAudio,
 		GatewayURL:   nil,
 		Environment:  map[string]string{"PI_CODING_AGENT_DIR": piDir},
 		RuntimePaths: previousPaths,
@@ -1609,8 +1078,8 @@ func snapshotHasLoadedModel(snapshot wire.LocalModelsSnapshot, modelID string) b
 	return false
 }
 
-func (m *ModelSource) readOneShotLocalStatusLocked(ctx context.Context) (wire.LocalModelsSnapshot, []DirectPiModelSpec, error) {
-	stdout, exitCode, err := m.runToolOnce(ctx, Action{Name: ActionRefresh})
+func (m *ModelSource) readOneShotLocalStatusLocked(ctx context.Context, session *Library) (wire.LocalModelsSnapshot, []DirectPiModelSpec, error) {
+	stdout, exitCode, err := session.runOnce(ctx, Action{Name: ActionRefresh})
 	if err != nil || exitCode != 0 {
 		return wire.LocalModelsSnapshot{}, nil, &ModelSourceError{
 			Code:      CodeToolFailed,
@@ -1629,8 +1098,8 @@ func (m *ModelSource) readOneShotLocalStatusLocked(ctx context.Context) (wire.Lo
 	return snapshot, specsFromSnapshot(m.stateDir, snapshot, parsedSpecs), nil
 }
 
-func (m *ModelSource) loadLocalModelOneShotLocked(ctx context.Context, modelID string) error {
-	stdout, exitCode, err := m.runToolOnce(ctx, Action{Name: ActionLoad, Model: modelID})
+func loadLocalModelOneShotLocked(ctx context.Context, session *Library, modelID string) error {
+	stdout, exitCode, err := session.runOnce(ctx, Action{Name: ActionLoad, Model: modelID})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return &ModelSourceError{Code: "MODEL_SOURCE_TIMEOUT", Message: "Timed out loading the local model.", Retryable: true}
@@ -1650,23 +1119,6 @@ func (m *ModelSource) loadLocalModelOneShotLocked(ctx context.Context, modelID s
 		return &ModelSourceError{Code: CodeToolFailed, Message: "Could not load the local model on this Computer.", Retryable: true}
 	}
 	return nil
-}
-
-func (m *ModelSource) runToolOnce(ctx context.Context, action Action) ([]byte, int, error) {
-	tool := m.currentTool()
-	if tool == nil {
-		return nil, -1, errors.New("localmodels tool is not configured")
-	}
-	dir := m.jobDirectory
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	var limit int64 = maxEventLine
-	if action.Name == ActionRefresh {
-		limit = maxStatusOutputBytes
-	}
-	stdout, _, exitCode, err := tool.runBuffered(ctx, m.environment, dir, "model-source", limit, tool.arguments(action), nil)
-	return stdout, exitCode, err
 }
 
 func mapLocalLoadError(err error) error {
@@ -1703,6 +1155,16 @@ func IsByokRuntimeModel(id string) bool {
 	return id == "localmodels-byok" ||
 		strings.HasSuffix(id, "/localmodels-byok") ||
 		strings.HasPrefix(id, "localmodels-byok/")
+}
+
+// An explicit server URL is independent, including a loopback URL.
+func (s *OverlayState) usesIndependentKit() bool {
+	return s != nil && s.Mode == "local" && IsRemoteKitModel(s.RuntimeModel)
+}
+
+// UsesLocalKit reports whether startup must prepare an on-device deployment.
+func (s *OverlayState) UsesLocalKit() bool {
+	return s != nil && s.Mode == "local" && !IsRemoteKitModel(s.RuntimeModel)
 }
 
 // IsLocalRuntimeModel reports whether id names a Daemon-managed local model.
@@ -1802,58 +1264,17 @@ func agentRuntimeModel(mode, runtime, target string, catalog []RuntimeModelOptio
 	return model.ID, ResolveLocalDefaultEffort(model.AllowedReasoningEffort, model.DefaultReasoningEffort)
 }
 
+// Only carry live paths when repairing profiles written by older installers.
 func (m *ModelSource) readExecutableRuntimePaths() map[string]string {
-	if m.stateDir == "" {
-		return nil
-	}
-	overlay := ReadOverlay(m.stateDir)
-	if overlay == nil || len(overlay.RuntimePaths) == 0 {
-		return nil
-	}
-	paths := make(map[string]string, len(overlay.RuntimePaths))
-	for rt, exe := range overlay.RuntimePaths {
-		if slices.Contains(managedRuntimeNames, rt) && isExecutableFile(exe) {
-			paths[rt] = exe
-		}
-	}
-	return paths
+	return provider.ExecutableRuntimePaths(SavedRuntimePaths(m.stateDir))
 }
 
-func mergePersistedRuntimePaths(stateDir string, previous, incoming map[string]string) map[string]string {
-	harnessRoot := HarnessRoot(stateDir)
-	shouldPersist := func(rt, raw string) string {
-		if rt == "pi" {
-			// Pi is always discovered from Linger's bundled or harness .runtime
-			// paths; never persist external Pi paths into model-source.json.
-			return ""
-		}
-		trimmed := strings.TrimSpace(raw)
-		if !isExecutableFile(trimmed) {
-			return ""
-		}
-		cleaned := filepath.Clean(trimmed)
-		if harnessRoot != "" && pathWithin(harnessRoot, cleaned) {
-			return ""
-		}
-		return cleaned
+// SavedRuntimePaths reads existing path hints without resolving or probing executables.
+func SavedRuntimePaths(stateDir string) map[string]string {
+	if overlay := ReadOverlay(stateDir); overlay != nil {
+		return overlay.RuntimePaths
 	}
-
-	merged := make(map[string]string, len(managedRuntimeNames))
-	for _, rt := range managedRuntimeNames {
-		if rawIncoming, present := incoming[rt]; present && isExecutableFile(strings.TrimSpace(rawIncoming)) {
-			if chosen := shouldPersist(rt, rawIncoming); chosen != "" {
-				merged[rt] = chosen
-			}
-			continue
-		}
-		if chosen := shouldPersist(rt, previous[rt]); chosen != "" {
-			merged[rt] = chosen
-		}
-	}
-	if len(merged) == 0 {
-		return nil
-	}
-	return merged
+	return nil
 }
 
 // lastJSONDocument extracts the final JSON object from stdout, tolerating

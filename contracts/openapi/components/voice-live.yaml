@@ -1,0 +1,41 @@
+components:
+  schemas:
+    VoiceLiveTool:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+        - description
+        - parameters
+      properties:
+        name:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{0,63}$
+        description:
+          type: string
+          maxLength: 2000
+        parameters:
+          type: object
+          additionalProperties: true
+          description: JSON Schema object for the tool arguments.
+    VoiceLivePrefix:
+      type: object
+      additionalProperties: false
+      required: [instructions, anchor, tools]
+      description: >-
+        What every Standard (Cascaded) Live call of this deployment starts
+        with, so a Computer can prefill it before the first call.
+      properties:
+        instructions:
+          type: string
+          maxLength: 20000
+        anchor:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Where the call-specific part of the instructions begins.
+        tools:
+          type: array
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/VoiceLiveTool"

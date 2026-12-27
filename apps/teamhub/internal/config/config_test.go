@@ -25,6 +25,7 @@ var teamhubEnvironment = []string{
 	"AGENT_RUNNER_PUBLIC_GATEWAY_URL",
 	"LINGER_SECRET_SEED",
 	"TEAMHUB_ARTIFACT_STORAGE_ROOT",
+	"TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS",
 	"TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN",
 	"COMPOSIO_API_KEY",
 	"TEAMHUB_LOCAL_IDENTITY_KEY",
@@ -469,6 +470,9 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 		{name: "Node Services URL requires secret environment", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_NODE_SERVICES_URL": "https://node-services.example.test"}},
 		{name: "Node Services URL cannot contain path", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_NODE_SERVICES_URL": "https://node-services.example.test/v1", "LINGER_SECRET_SEED": testSecretSeed}},
 		{name: "Document preview URL must be an origin", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN": "https://preview.example.test/private"}},
+		{name: "Document preview listen address must include host and port", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS": "127.0.0.1"}},
+		{name: "Document preview listen address must use valid numeric port", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS": "127.0.0.1:70000"}},
+		{name: "Document preview listen address must differ from main HTTP address", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_HTTP_ADDRESS": "127.0.0.1:8080", "TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS": "127.0.0.1:8080"}},
 		{name: "public URL must be an origin", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "WEB_PUBLIC_ORIGIN": "https://user@app.example.test/path"}},
 		{name: "Artifact storage root required", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_ARTIFACT_STORAGE_ROOT": " "}},
 		{name: "invalid Composio environment key", env: map[string]string{"TEAMHUB_DATABASE_URL": "postgres://example", "TEAMHUB_COMPOSIO_ENVIRONMENT_KEY": "Shared:Env"}},
@@ -665,6 +669,79 @@ func TestForTestStartsFromDefaults(t *testing.T) {
 	if cfg.ArtifactStorageRoot == Default().ArtifactStorageRoot || cfg.DocumentPreviewPublicOrigin != "http://localhost:3000" ||
 		cfg.Jobs.PollInterval >= Default().Jobs.PollInterval {
 		t.Fatalf("ForTest root=%q origin=%q poll=%s", cfg.ArtifactStorageRoot, cfg.DocumentPreviewPublicOrigin, cfg.Jobs.PollInterval)
+	}
+}
+
+func TestDocumentPreviewOriginIsolationAndListenerConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		web      string
+		preview  string
+		isolated bool
+	}{
+		{"same localhost origin", "http://localhost:3000", "http://localhost:3000", false},
+		{"same localhost hostname different port shares cookies", "http://localhost:3000", "http://localhost:41234", false},
+		{"same localhost hostname with trailing DNS dot shares cookies", "http://localhost:3000", "http://localhost.:41234", false},
+		{"same IPv4 loopback hostname different port shares cookies", "http://127.0.0.1:3000", "http://127.0.0.1:41234", false},
+		{"localhost vs IPv4 loopback same port shares web proxy", "http://localhost:3000", "http://127.0.0.1:3000", false},
+		{"localhost vs IPv4 loopback trailing dot same port shares web proxy", "http://localhost:3000", "http://127.0.0.1.:3000", false},
+		{"localhost vs IPv4 loopback distinct port is isolated", "http://localhost:3000", "http://127.0.0.1:41234", true},
+		{"IPv4 loopback vs localhost distinct port is isolated", "http://127.0.0.1:3000", "http://localhost:41234", true},
+		{"remote same host", "https://app.example.test", "https://app.example.test", false},
+		{"remote same host with trailing DNS dot", "https://app.example.test", "https://app.example.test.", false},
+		{"remote same host different port shares cookies", "https://app.example.test", "https://app.example.test:8443", false},
+		{"remote distinct preview host is isolated", "https://app.example.test", "https://preview.example-usercontent.test", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{PublicWebURL: tt.web, DocumentPreviewPublicOrigin: tt.preview}
+			if got := cfg.DocumentPreviewOriginIsIsolated(); got != tt.isolated {
+				t.Fatalf("DocumentPreviewOriginIsIsolated() = %v, want %v", got, tt.isolated)
+			}
+		})
+	}
+
+	clearTeamHubEnvironment(t)
+	t.Setenv("TEAMHUB_DATABASE_URL", "postgres://environment.example/teamhub")
+	t.Setenv("WEB_PUBLIC_ORIGIN", "http://localhost:3000")
+	t.Setenv("TEAMHUB_DOCUMENT_PREVIEW_HTTP_ADDRESS", "127.0.0.1:41234")
+	t.Setenv("TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN", "http://127.0.0.1:41234")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DocumentPreviewHTTPAddress != "127.0.0.1:41234" {
+		t.Fatalf("DocumentPreviewHTTPAddress = %q", cfg.DocumentPreviewHTTPAddress)
+	}
+	if !cfg.DocumentPreviewOriginIsIsolated() {
+		t.Fatal("expected local 127.0.0.1 preview origin to be isolated from localhost web origin")
+	}
+	if slices.Contains(cfg.CORSAllowedOrigins, cfg.DocumentPreviewPublicOrigin) {
+		t.Fatalf("CORSAllowedOrigins unexpectedly included preview origin: %v", cfg.CORSAllowedOrigins)
+	}
+
+	// Explicit default ports normalize away so browser Origin headers and
+	// dedicated preview Host matching stay consistent.
+	t.Setenv("WEB_PUBLIC_ORIGIN", "https://app.example.test:443")
+	t.Setenv("TEAMHUB_DOCUMENT_PREVIEW_PUBLIC_ORIGIN", "https://preview.example.test:443")
+	httpsCfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() with explicit :443 error = %v", err)
+	}
+	if httpsCfg.PublicWebURL != "https://app.example.test" {
+		t.Fatalf("PublicWebURL = %q, want https://app.example.test", httpsCfg.PublicWebURL)
+	}
+	if httpsCfg.DocumentPreviewPublicOrigin != "https://preview.example.test" {
+		t.Fatalf("DocumentPreviewPublicOrigin = %q, want https://preview.example.test", httpsCfg.DocumentPreviewPublicOrigin)
+	}
+
+	normalized, err := ParseCORSAllowedOrigins("https://app.example.test:443,http://localhost:80,https://app.example.test:8443")
+	if err != nil {
+		t.Fatalf("ParseCORSAllowedOrigins() error = %v", err)
+	}
+	wantNormalized := []string{"https://app.example.test", "http://localhost", "https://app.example.test:8443"}
+	if !slices.Equal(normalized, wantNormalized) {
+		t.Fatalf("ParseCORSAllowedOrigins() = %v, want %v", normalized, wantNormalized)
 	}
 }
 

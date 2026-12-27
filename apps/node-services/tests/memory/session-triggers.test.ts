@@ -514,4 +514,179 @@ describe("source-triggered Sessionly", () => {
     await restarted.poll(new Date("2026-09-20T10:00:00+08:00"));
     expect(load.mock.calls[0]?.[1]).toBe(at("10:00:00").toISOString());
   });
+
+  it("enqueues a recording explicitly, resetting exhausted attempts and bypassing discovery age", async () => {
+    const capture: SessionTriggerTarget = {
+      ...target("10:00"),
+      date: "2026-09-01",
+      recordingId: "capture_old",
+      version: "ver_1:hash_1",
+      messageCreatedAt: "2026-09-01T10:00:00+08:00",
+      lastActivityAt: "2026-09-01T10:00:00+08:00",
+    };
+    let now = at("10:00:00");
+    let shouldFail = true;
+    const run = vi.fn(async () => {
+      if (shouldFail) throw new Error("temporary failure");
+      await complete(capture);
+    });
+    const monitor = new SessionTriggerMonitor(
+      root,
+      store,
+      run,
+      async () => [],
+      () => now,
+    );
+    await monitor.enqueueRecording(capture, now);
+    // Exhaust all attempts on the first run.
+    for (const time of [
+      "10:00:00",
+      "10:01:00",
+      "10:03:00",
+      "10:07:00",
+      "10:15:00",
+      "11:00:00",
+    ]) {
+      now = at(time);
+      await monitor.poll(now);
+      await monitor.idle();
+    }
+    expect(run).toHaveBeenCalledTimes(MAX_SESSION_TRIGGER_ATTEMPTS);
+
+    // Explicit re-enqueue resets attempts to 0 and runs immediately on next poll.
+    shouldFail = false;
+    now = at("12:00:00");
+    await monitor.enqueueRecording(capture, now);
+    await monitor.poll(now);
+    await monitor.idle();
+    expect(run).toHaveBeenCalledTimes(MAX_SESSION_TRIGGER_ATTEMPTS + 1);
+    expect(store.pending.size).toBe(0);
+    expect(await readSessionlyCheckpoint(root, capture)).toMatchObject({
+      recordingId: "capture_old",
+      sourceVersion: "ver_1:hash_1",
+    });
+  });
+
+  it("ignores explicit enqueue while the same recording is already running and skips prepare", async () => {
+    const capture: SessionTriggerTarget = {
+      ...target("10:00"),
+      recordingId: "capture_busy",
+      version: "ver_1:hash_1",
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const onStart = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const run = vi.fn(async () => {
+      started();
+      await gate;
+      await complete(capture);
+    });
+    const monitor = new SessionTriggerMonitor(root, store, run, async () => []);
+    await expect(
+      monitor.enqueueRecording(capture, at("10:00:00")),
+    ).resolves.toBe("enqueued");
+    await monitor.poll(at("10:00:00"));
+    await onStart;
+    const prepare = vi.fn(async () => "enqueue" as const);
+    await expect(
+      monitor.enqueueRecording(capture, at("10:00:05"), prepare),
+    ).resolves.toBe("running");
+    expect(prepare).not.toHaveBeenCalled();
+    release();
+    await monitor.idle();
+    await monitor.poll(at("10:00:10"));
+    await monitor.idle();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(store.pending.size).toBe(0);
+  });
+
+  it("aborts enqueue without persisting when prepare reports summary already ready", async () => {
+    const capture: SessionTriggerTarget = {
+      ...target("10:00"),
+      recordingId: "capture_done",
+      version: "ver_1:hash_1",
+    };
+    const monitor = new SessionTriggerMonitor(
+      root,
+      store,
+      vi.fn(),
+      async () => [],
+    );
+    await expect(
+      monitor.enqueueRecording(capture, at("10:00:00"), async () => "ready"),
+    ).resolves.toBe("ready");
+    expect(store.pending.size).toBe(0);
+  });
+
+  it("deduplicates concurrent initial load and prevents stale exhausted cleanup from deleting a fresh enqueue", async () => {
+    const capture: SessionTriggerTarget = {
+      ...target("10:00"),
+      date: "2026-09-01",
+      recordingId: "capture_raced",
+      version: "ver_1:hash_1",
+      messageCreatedAt: "2026-09-01T10:00:00+08:00",
+      lastActivityAt: "2026-09-01T10:00:00+08:00",
+    };
+    const key = (
+      await import("../../src/memory/session-triggers.js")
+    ).sessionTriggerTargetKey(capture);
+    store.cursor = {
+      activatedAt: "2026-09-01T00:00:00.000Z",
+      scannedAt: "2026-09-14T00:00:00.000Z",
+    };
+    store.pending.set(key, {
+      target: capture,
+      attempts: MAX_SESSION_TRIGGER_ATTEMPTS,
+      nextAttemptAt: "2026-09-01T12:00:00.000Z",
+      started: true,
+    });
+
+    const loadCursorSpy = vi.spyOn(store, "loadCursor");
+    const loadPendingSpy = vi.spyOn(store, "loadPending");
+    let releaseRemove!: () => void;
+    const removeGate = new Promise<void>((resolve) => {
+      releaseRemove = resolve;
+    });
+    let removeStarted!: () => void;
+    const onRemoveStarted = new Promise<void>((resolve) => {
+      removeStarted = resolve;
+    });
+    const originalRemove = store.removePending.bind(store);
+    let delayFirstRemove = true;
+    vi.spyOn(store, "removePending").mockImplementation(async (k) => {
+      if (delayFirstRemove) {
+        delayFirstRemove = false;
+        removeStarted();
+        await removeGate;
+      }
+      await originalRemove(k);
+    });
+
+    const run = vi.fn(async () => complete(capture));
+    const monitor = new SessionTriggerMonitor(root, store, run, async () => []);
+
+    // Start poll() which loads the exhausted >48h entry and begins removing it.
+    const pollPromise = monitor.poll(at("10:00:00"));
+    await onRemoveStarted;
+
+    // While poll() is mid-removePending on the same key, enqueueRecording() arrives.
+    const enqueuePromise = monitor.enqueueRecording(capture, at("10:00:05"));
+    releaseRemove();
+    await Promise.all([pollPromise, enqueuePromise]);
+
+    // Initial load ran only once, and the fresh enqueue survived the stale cleanup.
+    expect(loadCursorSpy).toHaveBeenCalledTimes(1);
+    expect(loadPendingSpy).toHaveBeenCalledTimes(1);
+    expect(store.pending.get(key)?.attempts).toBe(0);
+
+    await monitor.poll(at("10:00:10"));
+    await monitor.idle();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(store.pending.size).toBe(0);
+  });
 });

@@ -36,10 +36,10 @@ self-host it; see `README.md`.
   channel, so memory per splice stays bounded; the only buffer is the phone's
   pre-splice hold.
 - Limits are constants in `internal/relay/relay.go` and must match
-  `docs/mobile.md`: 70,000 bytes per message, 256 KiB pre-splice hold, 16 phone
-  links per host, 30 phone dials and 10 host dials per minute per client
-  address, 20-second pings, 60-second silence timeout, 10-second hello and open
-  timeouts.
+  `docs/mobile.md`: 70,000 bytes per message, 256 KiB pre-splice hold, 32 phone
+  links per host, 60 phone dials and 20 host dials per minute per client
+  address, 10-second pings, 25-second silence timeout, 10-second hello timeout,
+  4-second open timeout, and 3-second active control probe timeout.
 - The Push Service stores nothing either: a grant carries the Expo token,
   Host ID and expiry sealed under the service key, and quotas live in memory.
   Alert text names only the event kind. Never log tokens or grants.

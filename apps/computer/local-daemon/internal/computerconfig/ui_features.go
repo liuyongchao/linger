@@ -14,33 +14,35 @@ const UIFeaturesEnvKey = "LINGER_COMPUTER_UI_FEATURES"
 // "all"; setting LINGER_COMPUTER_UI_FEATURES to "off" restores baseline
 // behavior, and "-<flag>" disables individual slices without reverting others.
 type UIFeatures struct {
-	GuideV2     bool `json:"guide_v2"`
-	SettleV2    bool `json:"settle_v2"`
-	SaveV2      bool `json:"save_v2"`
-	AXBoost     bool `json:"ax_boost"`
-	BrowserFast bool `json:"browser_fast"`
-	Mask        bool `json:"mask"`
-	ThinkGears  bool `json:"think_gears"`
-	MicroPrefix bool `json:"micro_prefix"`
-	AppHints    bool `json:"app_hints"`
-	PiP         bool `json:"pip"`
-	HumanPageBG bool `json:"human_page_bg"`
+	GuideV2       bool `json:"guide_v2"`
+	SettleV2      bool `json:"settle_v2"`
+	SaveV2        bool `json:"save_v2"`
+	AXBoost       bool `json:"ax_boost"`
+	BrowserFast   bool `json:"browser_fast"`
+	Mask          bool `json:"mask"`
+	ThinkGears    bool `json:"think_gears"`
+	MicroPrefix   bool `json:"micro_prefix"`
+	AppHints      bool `json:"app_hints"`
+	PiP           bool `json:"pip"`
+	HumanPageBG   bool `json:"human_page_bg"`
+	WindowBinding bool `json:"window_binding"`
 }
 
 // DefaultUIFeatures returns the default toggle set with every slice enabled.
 func DefaultUIFeatures() UIFeatures {
 	return UIFeatures{
-		GuideV2:     true,
-		SettleV2:    true,
-		SaveV2:      true,
-		AXBoost:     true,
-		BrowserFast: true,
-		Mask:        true,
-		ThinkGears:  true,
-		MicroPrefix: true,
-		AppHints:    true,
-		PiP:         true,
-		HumanPageBG: true,
+		GuideV2:       true,
+		SettleV2:      true,
+		SaveV2:        true,
+		AXBoost:       true,
+		BrowserFast:   true,
+		Mask:          true,
+		ThinkGears:    true,
+		MicroPrefix:   true,
+		AppHints:      true,
+		PiP:           true,
+		HumanPageBG:   true,
+		WindowBinding: true,
 	}
 }
 
@@ -142,6 +144,8 @@ func ParseUIFeatures(raw string) UIFeatures {
 			features.PiP = enable
 		case "human_page_bg":
 			features.HumanPageBG = enable
+		case "window_binding":
+			features.WindowBinding = enable
 		}
 	}
 	return features
@@ -166,7 +170,7 @@ func (f UIFeatures) Encode() string {
 	if !f.Any() {
 		return "off"
 	}
-	enabled := make([]string, 0, 11)
+	enabled := make([]string, 0, 12)
 	if f.GuideV2 {
 		enabled = append(enabled, "guide_v2")
 	}
@@ -199,6 +203,9 @@ func (f UIFeatures) Encode() string {
 	}
 	if f.HumanPageBG {
 		enabled = append(enabled, "human_page_bg")
+	}
+	if f.WindowBinding {
+		enabled = append(enabled, "window_binding")
 	}
 	return strings.Join(enabled, ",")
 }

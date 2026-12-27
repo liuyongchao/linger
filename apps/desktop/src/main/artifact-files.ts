@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { renameRetrying } from "@linger/local-installation/fs-retry";
 import { sleep } from "@linger/service-kit";
+import { readBoundedBytes } from "@linger/service-kit/channel-bridge";
+import { parseDocumentPreviewUrl } from "@linger/service-kit/document-preview-url";
 import {
   isBlockedExecutableFile,
   parseContentDispositionFilename,
@@ -28,9 +30,36 @@ export { isBlockedExecutableFile };
 
 const ARTIFACT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_ARTIFACT_FILE_BYTES = 512 * 1024 * 1024;
+const MAX_PREVIEW_METADATA_BYTES = 1024 * 1024;
 const DEFAULT_FETCH_TIMEOUT_MS = 120_000;
 const MAX_ACCEPTED_RETRIES = 5;
 const COMPLETE_MARKER = ".complete.json";
+
+function isHtmlFilename(filename: string): boolean {
+  const ext = path.extname(filename).toLowerCase();
+  return ext === ".html" || ext === ".htm";
+}
+
+function isHtmlArtifact(filename: string, mediaType?: string): boolean {
+  if (!isHtmlFilename(filename)) return false;
+  const normalized = mediaType?.toLowerCase().split(";", 1)[0]?.trim() ?? "";
+  return (
+    normalized === "" ||
+    normalized === "text/html" ||
+    normalized === "application/octet-stream"
+  );
+}
+
+async function readBoundedJson(
+  response: Response,
+  maxBytes: number,
+): Promise<unknown> {
+  const bytes = await readBoundedBytes(response, maxBytes);
+  if (!bytes) {
+    throw new Error("METADATA_TOO_LARGE");
+  }
+  return JSON.parse(Buffer.from(bytes).toString("utf8"));
+}
 
 export interface ArtifactFilesHost {
   openWithDefaultApp(
@@ -50,8 +79,13 @@ export interface ArtifactFilesOptions {
   readonly downloadsDir: string;
   readonly platform?: NodeJS.Platform;
   readonly resolveServerUrl: () => string | undefined;
-  readonly fetchFile: (url: string, signal: AbortSignal) => Promise<Response>;
+  readonly fetchFile: (
+    url: string,
+    signal: AbortSignal,
+    init?: { readonly method?: "GET" | "POST" },
+  ) => Promise<Response>;
   readonly openPath: (filePath: string) => Promise<string>;
+  readonly openExternal?: (url: string) => Promise<void>;
   readonly openWithXdg?: (filePath: string) => Promise<void>;
   readonly showItemInFolder: (targetPath: string) => void;
   readonly fetchTimeoutMs?: number;
@@ -109,8 +143,13 @@ export class ArtifactFiles implements ArtifactFilesHost {
   readonly #downloadsDir: string;
   readonly #platform: NodeJS.Platform;
   readonly #resolveServerUrl: () => string | undefined;
-  readonly #fetchFile: (url: string, signal: AbortSignal) => Promise<Response>;
+  readonly #fetchFile: (
+    url: string,
+    signal: AbortSignal,
+    init?: { readonly method?: "GET" | "POST" },
+  ) => Promise<Response>;
   readonly #openPath: (filePath: string) => Promise<string>;
+  readonly #openExternal?: (url: string) => Promise<void>;
   readonly #openWithXdg?: (filePath: string) => Promise<void>;
   readonly #showItemInFolder: (targetPath: string) => void;
   readonly #fetchTimeoutMs: number;
@@ -134,6 +173,7 @@ export class ArtifactFiles implements ArtifactFilesHost {
     this.#resolveServerUrl = options.resolveServerUrl;
     this.#fetchFile = options.fetchFile;
     this.#openPath = options.openPath;
+    this.#openExternal = options.openExternal;
     this.#openWithXdg = options.openWithXdg;
     this.#showItemInFolder = options.showItemInFolder;
     this.#fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
@@ -260,6 +300,18 @@ export class ArtifactFiles implements ArtifactFilesHost {
   async #openDefaultImpl(
     validated: ValidatedArtifactFileRequest,
   ): Promise<ArtifactFileActionResult> {
+    // Always validate authoritative server version metadata (`document_id`,
+    // `filename`, `media_type`) before choosing between the HTTP preview
+    // browser path and the local download/cache default-app path so neither
+    // stale attachment MIME nor an alternate non-HTML filename can bypass
+    // document-ID verification or launch a downloaded HTML artifact via file://.
+    if (this.#openExternal) {
+      const browserResult = await this.#openHtmlInBrowser(validated);
+      if (browserResult !== null) {
+        return browserResult;
+      }
+    }
+
     const isImmutableVersion = Boolean(validated.versionId);
 
     // 1. For immutable document versions, prefer an existing verified user
@@ -663,11 +715,249 @@ export class ArtifactFiles implements ArtifactFilesHost {
     }
   }
 
+  async #openHtmlInBrowser(
+    validated: ValidatedArtifactFileRequest,
+  ): Promise<ArtifactFileActionResult | null> {
+    const serverUrl = this.#resolveServerUrl();
+    if (!serverUrl || !this.#openExternal) {
+      return { ok: false, code: "NOT_AVAILABLE" };
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.#fetchTimeoutMs);
+    this.#controllers.add(controller);
+
+    try {
+      let resolvedVersionId = validated.versionId;
+      let effectiveMediaType = validated.mediaType;
+
+      if (!resolvedVersionId) {
+        const docUrl = new URL(
+          `/v0/documents/${encodeURIComponent(validated.documentId)}`,
+          serverUrl,
+        );
+        const docResponse = await this.#fetchFile(
+          docUrl.href,
+          controller.signal,
+          { method: "GET" },
+        );
+        if (docResponse.status === 404) {
+          await docResponse.body?.cancel();
+          return { ok: false, code: "NOT_FOUND" };
+        }
+        if (!docResponse.ok) {
+          await docResponse.body?.cancel();
+          return {
+            ok: false,
+            code: "DOWNLOAD_FAILED",
+            message: `HTTP ${docResponse.status}`,
+          };
+        }
+        const docPayload = (await readBoundedJson(
+          docResponse,
+          MAX_PREVIEW_METADATA_BYTES,
+        )) as {
+          current_version?: {
+            id?: unknown;
+          } | null;
+        };
+        const currentId = docPayload?.current_version?.id;
+        if (
+          typeof currentId !== "string" ||
+          !ARTIFACT_ID_PATTERN.test(currentId)
+        ) {
+          return { ok: false, code: "NOT_FOUND" };
+        }
+        resolvedVersionId = currentId;
+      }
+
+      // Always fetch authoritative version metadata (`document_id`, `filename`,
+      // `media_type`) from `/v0/document-versions/{id}` rather than trusting
+      // renderer-supplied fields or `GET /v0/documents/{id}` (whose
+      // `current_version` only serializes `id`, `version_number`, and `sha256`).
+      const versionUrl = new URL(
+        `/v0/document-versions/${encodeURIComponent(resolvedVersionId)}`,
+        serverUrl,
+      );
+      const versionResponse = await this.#fetchFile(
+        versionUrl.href,
+        controller.signal,
+        { method: "GET" },
+      );
+      if (versionResponse.status === 404) {
+        await versionResponse.body?.cancel();
+        return { ok: false, code: "NOT_FOUND" };
+      }
+      if (!versionResponse.ok) {
+        await versionResponse.body?.cancel();
+        return {
+          ok: false,
+          code: "DOWNLOAD_FAILED",
+          message: `HTTP ${versionResponse.status}`,
+        };
+      }
+      const versionPayload = (await readBoundedJson(
+        versionResponse,
+        MAX_PREVIEW_METADATA_BYTES,
+      )) as {
+        document_id?: unknown;
+        filename?: unknown;
+        media_type?: unknown;
+      };
+      if (
+        typeof versionPayload?.document_id !== "string" ||
+        versionPayload.document_id !== validated.documentId
+      ) {
+        return { ok: false, code: "NOT_FOUND" };
+      }
+      const serverFilename =
+        typeof versionPayload.filename === "string"
+          ? versionPayload.filename
+          : "";
+      const serverMediaType =
+        typeof versionPayload.media_type === "string"
+          ? versionPayload.media_type
+          : undefined;
+      if (!serverFilename) {
+        return null;
+      }
+      effectiveMediaType = serverMediaType;
+      if (
+        isBlockedExecutableFile(
+          serverFilename,
+          effectiveMediaType,
+          this.#platform,
+        )
+      ) {
+        return { ok: false, code: "EXECUTABLE_BLOCKED" };
+      }
+      if (!isHtmlArtifact(serverFilename, effectiveMediaType)) {
+        // Never allow an `.html`/`.htm` file to fall through to local file://
+        // launch when its authoritative media type is not HTML; users can still
+        // download the file explicitly.
+        if (isHtmlFilename(serverFilename)) {
+          return {
+            ok: false,
+            code: "OPEN_FAILED",
+            message: "HTML files must be opened through the preview server",
+          };
+        }
+        return null;
+      }
+
+      const sessionUrl = new URL(
+        `/v0/document-versions/${encodeURIComponent(resolvedVersionId)}/preview-sessions`,
+        serverUrl,
+      );
+      const sessionResponse = await this.#fetchFile(
+        sessionUrl.href,
+        controller.signal,
+        { method: "POST" },
+      );
+      if (sessionResponse.status === 404) {
+        await sessionResponse.body?.cancel();
+        return { ok: false, code: "NOT_FOUND" };
+      }
+      if (sessionResponse.status === 409) {
+        await sessionResponse.body?.cancel();
+        // Never fall back to launching an authoritative HTML artifact via
+        // local file:// when TeamHub rejects the preview path; users can still
+        // download the file explicitly.
+        return {
+          ok: false,
+          code: "OPEN_FAILED",
+          message: "Unsupported HTML preview path",
+        };
+      }
+      if (!sessionResponse.ok) {
+        await sessionResponse.body?.cancel();
+        return {
+          ok: false,
+          code: "DOWNLOAD_FAILED",
+          message: `HTTP ${sessionResponse.status}`,
+        };
+      }
+      const sessionPayload = (await readBoundedJson(
+        sessionResponse,
+        MAX_PREVIEW_METADATA_BYTES,
+      )) as { preview_url?: unknown };
+      const parsedPreview = parseDocumentPreviewUrl(
+        sessionPayload?.preview_url,
+      );
+      if (!parsedPreview) {
+        return {
+          ok: false,
+          code: "OPEN_FAILED",
+          message: "Invalid preview URL",
+        };
+      }
+      if (
+        isBlockedExecutableFile(
+          parsedPreview.leafFilename,
+          effectiveMediaType,
+          this.#platform,
+        )
+      ) {
+        return { ok: false, code: "EXECUTABLE_BLOCKED" };
+      }
+      if (!isHtmlArtifact(parsedPreview.leafFilename, effectiveMediaType)) {
+        return null;
+      }
+      if (this.#disposed) {
+        return { ok: false, code: "CANCELLED" };
+      }
+      try {
+        await this.#openExternal(parsedPreview.href);
+        return { ok: true, path: parsedPreview.href };
+      } catch (error) {
+        return {
+          ok: false,
+          code: "OPEN_FAILED",
+          message: error instanceof Error ? error.message : String(error),
+          path: parsedPreview.href,
+        };
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        if (timedOut) {
+          return {
+            ok: false,
+            code: "DOWNLOAD_FAILED",
+            message: "File download timed out",
+          };
+        }
+        return { ok: false, code: "CANCELLED" };
+      }
+      return {
+        ok: false,
+        code: "DOWNLOAD_FAILED",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      clearTimeout(timer);
+      this.#controllers.delete(controller);
+    }
+  }
+
   async #launchDefaultApp(
     realFilePath: string,
     cached: boolean,
   ): Promise<ArtifactFileActionResult> {
     const cleanTarget = normalizePlatformPath(realFilePath, this.#platform);
+    // Final local-launch boundary: never launch an HTML file via file:// when
+    // an external browser preview launcher is configured.
+    if (this.#openExternal && isHtmlFilename(path.basename(cleanTarget))) {
+      return {
+        ok: false,
+        code: "OPEN_FAILED",
+        message: "HTML files must be opened through the preview server",
+        path: cleanTarget,
+      };
+    }
     try {
       if (this.#platform === "linux" && this.#openWithXdg) {
         await this.#openWithXdg(cleanTarget);

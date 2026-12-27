@@ -61,6 +61,7 @@ var localTtsErrorStatuses = map[httpapi.LocalTtsErrorCode]int{
 }
 
 type storedLocalTtsSnapshot struct {
+	Remote      *bool                                  `json:"remote"`
 	Available   bool                                   `json:"available"`
 	Reason      *httpapi.LocalTtsViewUnavailableReason `json:"reason"`
 	ObservedAt  *time.Time                             `json:"observed_at"`
@@ -137,6 +138,7 @@ func localTtsView(record agentruntimestate.LocalTtsRecord, viewerID string, now 
 		return httpapi.LocalTtsView{}, err
 	}
 	view.Available = snapshot.Available
+	view.Remote = snapshot.Remote
 	view.Reason = snapshot.Reason
 	view.ObservedAt = snapshot.ObservedAt
 	view.ToolVersion = snapshot.ToolVersion

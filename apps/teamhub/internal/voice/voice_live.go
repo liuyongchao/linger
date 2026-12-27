@@ -24,6 +24,7 @@ import (
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/idempotency"
 	idgen "github.com/simplexai-labs/linger/apps/teamhub/internal/ids"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/reminder"
+	"github.com/simplexai-labs/linger/apps/teamhub/internal/roomagent"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/roomcreation"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/store"
 	"github.com/simplexai-labs/linger/apps/teamhub/internal/taskexecution"
@@ -1082,10 +1083,28 @@ func (s *Service) LiveContext(ctx context.Context, voiceSessionID string, connec
 		Name: user.DisplayName, Markdown: user.Markdown, OwnAddresses: ownAddresses, SentTo: sentTo,
 	}
 	response := buildLiveContextBase(session, roomLabel, userMemory, documents, history)
-	tools := voicelive.Tools
-	if _, _, ok, err := s.voiceLiveBrowserTarget(ctx, session); err != nil {
+	_, _, browser, err := s.voiceLiveBrowserTarget(ctx, session)
+	if err != nil {
 		return teamhubinternal.VoiceLiveContext{}, fmt.Errorf("read live local browser: %w", err)
-	} else if ok {
+	}
+	response.Tools = voiceLiveToolsForEngine(voiceLiveTools(browser, connectedApps), session.LiveEngine)
+	return response, nil
+}
+
+// LivePrefix is what every Standard (Cascaded) Live call starts with while the
+// Human's Computer is online, with nothing about one call before its anchor.
+func (s *Service) LivePrefix(connectedApps bool) teamhubinternal.VoiceLivePrefix {
+	_, browser := s.localComputers.(roomagent.LocalBrowserTool)
+	return teamhubinternal.VoiceLivePrefix{
+		Instructions: voicelive.CascadedInstructions("", "", voicelive.UserMemory{}),
+		Anchor:       voicelive.CallContextHeading,
+		Tools:        voiceLiveToolsForEngine(voiceLiveTools(browser, connectedApps), voicemedia.LiveEngineCascaded),
+	}
+}
+
+func voiceLiveTools(browser, connectedApps bool) []voicelive.Tool {
+	tools := voicelive.Tools
+	if browser {
 		tools = append(slices.Clip(tools), voicelive.BrowserTool)
 	}
 	// Mail, Slack and calendar need connected apps, which a deployment may
@@ -1093,8 +1112,7 @@ func (s *Service) LiveContext(ctx context.Context, voiceSessionID string, connec
 	if connectedApps {
 		tools = append(slices.Clip(tools), voicelive.AppTools...)
 	}
-	response.Tools = voiceLiveToolsForEngine(tools, session.LiveEngine)
-	return response, nil
+	return tools
 }
 
 func voiceLiveToolsForEngine(tools []voicelive.Tool, liveEngine string) []teamhubinternal.VoiceLiveTool {

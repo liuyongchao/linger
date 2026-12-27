@@ -78,19 +78,18 @@ describe("agentStepSchema", () => {
     const schema = agentStepSchema(task) as {
       properties: {
         actions: {
-          anyOf: [
-            { maxItems: number; items: { anyOf: { required: string[] }[] } },
-            { type: string },
-          ];
+          type: string;
+          maxItems: number;
+          items: { anyOf: { required: string[] }[] };
         };
       };
       required: string[];
     };
-    const [list, text] = schema.properties.actions.anyOf;
+    const actions = schema.properties.actions;
     expect(schema.required).toEqual(["actions"]);
-    expect(list.maxItems).toBe(5);
-    expect(text.type).toBe("string");
-    expect(list.items.anyOf.map((branch) => branch.required)).toEqual([
+    expect(actions.type).toBe("array");
+    expect(actions.maxItems).toBe(5);
+    expect(actions.items.anyOf.map((branch) => branch.required)).toEqual([
       ["tool", "arguments"],
       ["tool", "object", "target", "payload"],
       ["tool", "summary"],
@@ -314,7 +313,7 @@ describe("runAgentTask", () => {
     expect(result).toMatchObject({ finished: true, summary: "read both" });
   });
 
-  it("rejects actions text that is not a JSON array so the call corrects it", async () => {
+  it("isolates stringified actions tolerance to the Claude wire schema and rejects invalid text", async () => {
     const call = vi.fn().mockResolvedValue({
       output: { actions: [{ tool: "finish", summary: "ok" }] },
       model: "test",
@@ -326,10 +325,26 @@ describe("runAgentTask", () => {
       input: "",
       environment: environment(),
     });
-    const { normalize, formatSchemaError, validate } = call.mock
-      .calls[0]![0] as ModelChainCallRequest;
+    const { outputSchema, wireOutputSchema, normalize, formatSchemaError } =
+      call.mock.calls[0]![0] as ModelChainCallRequest;
+    expect(
+      (outputSchema.properties as Record<string, unknown>).actions,
+    ).toMatchObject({
+      type: "array",
+    });
+    expect(wireOutputSchema!("pi")).toBeUndefined();
+    expect(wireOutputSchema!("codex")).toBeUndefined();
+    expect(wireOutputSchema!("antigravity")).toBeUndefined();
+    const claudeWire = wireOutputSchema!("claude") as {
+      properties: { actions: { anyOf: unknown[] } };
+    };
+    expect(claudeWire.properties.actions.anyOf).toHaveLength(2);
+    expect(claudeWire.properties.actions.anyOf[1]).toEqual({ type: "string" });
+
     const broken = normalize!({ actions: '[{"tool":"finish"}}]' });
-    expect(validate!(broken)).toContain("not a JSON array");
+    expect(formatSchemaError!(broken, "schema error")).toContain(
+      "not a JSON array",
+    );
     // Valid JSON-array text normalizes into an array and gets branch diagnostics.
     const unknownObject = normalize!({
       actions: '[{"tool":"propose","object":"unknown"}]',
@@ -340,8 +355,8 @@ describe("runAgentTask", () => {
     const validText = normalize!({
       actions: '[{"tool":"finish","summary":"ok"}]',
     });
-    expect(validate!(validText)).toBeUndefined();
-    expect(validate!({ actions: [] })).toBeUndefined();
+    expect(formatSchemaError!(validText, "schema error")).toBeUndefined();
+    expect(formatSchemaError!({ actions: [] }, "schema error")).toBeUndefined();
   });
 
   it("sends each step once with its cap in a session of its own", async () => {

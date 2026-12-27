@@ -426,11 +426,6 @@ echo '{"type":"control_response","response":{"subtype":"success","request_id":"l
         {
           daemonExecutable: daemonExe,
           probeRuntimes: probeRuntimesWithDaemon,
-          localmodels: vi.fn(async () => ({
-            code: 1,
-            stdout: "",
-            stderr: "harness status removed",
-          })),
         },
       );
       expect(outcome).toMatchObject({ code: 0, state: "ready" });

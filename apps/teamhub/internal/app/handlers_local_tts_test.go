@@ -188,13 +188,14 @@ func TestLocalTtsViewRedactsHostStoragePathsForNonOwners(t *testing.T) {
 		LastSeenAt:  &seen,
 		Owner:       agentruntimestate.LocalComputerOwner{TenantID: "tenant_1", OwnerActorID: "actor_owner"},
 		Host:        json.RawMessage(hostJSON),
+		Snapshot:    json.RawMessage(`{"remote":true}`),
 	}
 
 	ownerView, err := localTtsView(record, "actor_owner", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ownerView.ViewerIsOwner || ownerView.Computer.Host == nil || ownerView.Computer.Host.ModelsDir == nil || *ownerView.Computer.Host.ModelsDir != modelsDir {
+	if ownerView.Remote == nil || !*ownerView.Remote || !ownerView.ViewerIsOwner || ownerView.Computer.Host == nil || ownerView.Computer.Host.ModelsDir == nil || *ownerView.Computer.Host.ModelsDir != modelsDir {
 		t.Fatalf("owner view lost host storage fields: %+v", ownerView.Computer.Host)
 	}
 

@@ -3,6 +3,10 @@ package localmodels
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +14,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/kitfixture"
 )
+
+func useTestKit(t *testing.T) {
+	t.Helper()
+	kitfixture.Activate(t, PrepareInferenceKit)
+}
 
 // The test binary doubles as a fake localmodels tool: a Library under test
 // runs os.Args[0] as its "python" with LOCALMODELS_FAKE_TOOL=1. The fake
@@ -48,6 +59,15 @@ type fakeLine struct {
 
 func runFakeTool(args []string) int {
 	state := os.Getenv("LOCALMODELS_STATE")
+	if len(args) > 4 && args[4] == "localmodels.model_server" {
+		raw, err := os.ReadFile(filepath.Join(state, "handshake.json"))
+		if err != nil {
+			return 1
+		}
+		fmt.Println(string(raw))
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		return 0
+	}
 	if len(args) >= 6 && strings.Join(args[:5], " ") == "-P -s -m localmodels speech" {
 		return runFakeSpeechTool(state, args[5:])
 	}
@@ -736,4 +756,33 @@ func resultLine(id string) json.RawMessage {
 
 func errorLine(id, code, extra string) json.RawMessage {
 	return json.RawMessage(fmt.Sprintf(`{"schema":"localmodels.library-event/v1","event":"error","ok":false,"code":%q,"detail":"refused by the fake","model":%q%s}`, code, id, extra))
+}
+
+// serveRuntime uses the normal supervised handshake with an in-process HTTP fixture.
+func (f *fakeTool) serveRuntime(handler http.HandlerFunc) {
+	f.t.Helper()
+	dir := filepath.Join(f.tool.ModuleDirectory, "localmodels")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "model_server.py"), nil, 0600); err != nil {
+		f.t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("x", 40) {
+			f.t.Error("missing Kit token")
+		}
+		if r.URL.Path == "/v1/library/status" {
+			data, err := os.ReadFile(filepath.Join(f.state, "status.json"))
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(data)
+			return
+		}
+		handler(w, r)
+	}))
+	f.t.Cleanup(server.Close)
+	f.write("handshake.json", map[string]any{"schema": "localmodels.model-server/v1", "token": strings.Repeat("x", 40), "capacity": true, "port": server.Listener.Addr().(*net.TCPAddr).Port})
 }

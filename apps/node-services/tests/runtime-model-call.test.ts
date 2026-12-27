@@ -2966,4 +2966,152 @@ describe("Model call usage accounting", () => {
       actions: [{ tool: "finish", summary: "extracted" }],
     });
   });
+
+  it("applies wireOutputSchema only to the matching runtime while keeping canonical local validation", async () => {
+    const strictStepSchema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["actions"],
+      properties: {
+        actions: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["tool", "summary"],
+            properties: {
+              tool: { type: "string", enum: ["finish"] },
+              summary: { type: "string" },
+            },
+          },
+        },
+      },
+    };
+    const claudeWireSchema = {
+      ...strictStepSchema,
+      properties: {
+        actions: {
+          anyOf: [strictStepSchema.properties.actions, { type: "string" }],
+        },
+      },
+    };
+    const piPlacement: ModelPlacement = {
+      ...alice,
+      ownerActorId: "carol",
+      agentId: "agent_carol",
+      computerId: "computer_carol",
+      runtimeType: "pi",
+      agentActorId: "another_me_carol",
+    };
+    const wireOutputSchema = (runtimeType: string) =>
+      runtimeType === "claude" ? claudeWireSchema : undefined;
+    const normalize = (raw: Record<string, unknown>) => {
+      if (typeof raw.actions !== "string") return raw;
+      try {
+        const parsed: unknown = JSON.parse(raw.actions);
+        return Array.isArray(parsed) ? { ...raw, actions: parsed } : raw;
+      } catch {
+        return raw;
+      }
+    };
+
+    const { modelCall, invokeModel } = setup({
+      placements: [bob, piPlacement],
+      outcomes: [
+        completed(
+          JSON.stringify({
+            actions: JSON.stringify([
+              { tool: "finish", summary: "from-claude" },
+            ]),
+          }),
+        ),
+        completed(
+          JSON.stringify({
+            actions: [{ tool: "finish", summary: "from-pi" }],
+          }),
+        ),
+      ],
+    });
+
+    const claudeResult = await modelCall.call({
+      ...work,
+      key: "wire-schema-claude",
+      owner: { tenantId: "tenant_1", ownerActorId: "bob" },
+      input: "finish",
+      schemaName: "step",
+      outputSchema: strictStepSchema,
+      wireOutputSchema,
+      normalize,
+    });
+    expect(claudeResult.output).toEqual({
+      actions: [{ tool: "finish", summary: "from-claude" }],
+    });
+    expect(invokeModel.mock.calls[0]![1].outputSchema).toEqual(
+      claudeWireSchema,
+    );
+
+    const piResult = await modelCall.call({
+      ...work,
+      key: "wire-schema-pi",
+      owner: { tenantId: "tenant_1", ownerActorId: "carol" },
+      input: "finish",
+      schemaName: "step",
+      outputSchema: strictStepSchema,
+      wireOutputSchema,
+      normalize,
+    });
+    expect(piResult.output).toEqual({
+      actions: [{ tool: "finish", summary: "from-pi" }],
+    });
+    expect(invokeModel.mock.calls[1]![1].outputSchema).toEqual(
+      strictStepSchema,
+    );
+
+    // Chained calls forward wireOutputSchema and keep canonical rejection +
+    // retry when Claude returns a string that is not a valid JSON array.
+    const chainSetup = setup({
+      placements: [bob],
+      outcomes: [
+        completed(JSON.stringify({ actions: "not-json" })),
+        completed(
+          JSON.stringify({
+            actions: JSON.stringify([{ tool: "finish", summary: "repaired" }]),
+          }),
+        ),
+      ],
+    });
+    const chained = await chainSetup.modelCall.chain(
+      {
+        kind: "wiki",
+        key: "wire-schema-chain",
+        owner: { tenantId: "tenant_1", ownerActorId: "bob" },
+      },
+      (chain) =>
+        chain.call({
+          step: "1",
+          input: "finish",
+          schemaName: "step",
+          outputSchema: strictStepSchema,
+          wireOutputSchema,
+          normalize,
+          formatSchemaError: (raw) =>
+            typeof raw.actions === "string"
+              ? "`actions` is text that is not a JSON array"
+              : undefined,
+        }),
+    );
+    expect(chained.output).toEqual({
+      actions: [{ tool: "finish", summary: "repaired" }],
+    });
+    expect(chainSetup.invokeModel).toHaveBeenCalledTimes(2);
+    expect(chainSetup.invokeModel.mock.calls[0]![1].outputSchema).toEqual(
+      claudeWireSchema,
+    );
+    expect(chainSetup.invokeModel.mock.calls[1]![1].outputSchema).toEqual(
+      claudeWireSchema,
+    );
+    expect(chainSetup.invokeModel.mock.calls[1]![1].input).toContain(
+      "`actions` is text that is not a JSON array",
+    );
+  });
 });

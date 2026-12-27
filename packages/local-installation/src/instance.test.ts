@@ -280,3 +280,71 @@ it("counts a Computer name in code points, the unit its contract states", async 
     }),
   ).rejects.toThrow("Invalid Computer name");
 });
+
+it("keeps instance.json strictly 5-port for older installers while reserving sibling document-preview.env ports", async () => {
+  const root = await home();
+  const repo = path.join(root, "repo");
+  const instance = await initializeInstance({
+    name: "legacy",
+    home: root,
+    releaseDir: repo,
+  });
+  const file = path.join(instance.root, "instance.json");
+  const basePorts = {
+    web: instance.port,
+    teamhub: 18080,
+    nodeServices: 18081,
+    document: 18082,
+    postgres: 18083,
+  };
+  await atomicPrivate(
+    file,
+    JSON.stringify(
+      { ...instance, source: { repo, ports: basePorts } },
+      null,
+      2,
+    ) + "\n",
+  );
+  await atomicPrivate(
+    path.join(instance.root, "document-preview.env"),
+    "TEAMHUB_DOCUMENT_PREVIEW_PORT=18084\n",
+  );
+
+  const loadedLegacy = await loadInstance({ name: "legacy", home: root });
+  expect(loadedLegacy?.source?.ports).toEqual(basePorts);
+  expect(Object.keys(loadedLegacy!.source!.ports).sort()).toEqual([
+    "document",
+    "nodeServices",
+    "postgres",
+    "teamhub",
+    "web",
+  ]);
+
+  // Sibling instance initialization must keep document-preview.env's port reserved.
+  await expect(
+    initializeInstance({
+      name: "sibling",
+      home: root,
+      port: 18084,
+    }),
+  ).rejects.toThrow("Port is reserved by another instance");
+
+  // Extra port keys in instance.json remain rejected for strict schema compatibility.
+  await atomicPrivate(
+    file,
+    JSON.stringify(
+      {
+        ...instance,
+        source: {
+          repo,
+          ports: { ...basePorts, documentPreview: 18084 },
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  await expect(loadInstance({ name: "legacy", home: root })).rejects.toThrow(
+    "Invalid instance settings",
+  );
+});

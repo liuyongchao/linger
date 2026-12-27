@@ -1,5 +1,9 @@
 import type { InstallerEvent } from "./events.js";
-import { resolveDaemonExecutable } from "./daemon-executable.js";
+import {
+  resolveDaemonExecutable,
+  resolveSourceDaemonExecutable,
+} from "./daemon-executable.js";
+import { instanceRoot } from "./instance.js";
 import {
   ensureLocalmodelsTool,
   localmodelsBaseDirectory,
@@ -68,7 +72,13 @@ export async function runDaemonSetup(
     ? (options.daemonExecutable ??
       env.LINGER_COMPUTER_DAEMON ??
       "linger-computer-daemon")
-    : resolveDaemonExecutable(env, options.daemonExecutable, platform);
+    : options.daemonExecutable
+      ? resolveDaemonExecutable(env, options.daemonExecutable, platform)
+      : resolveSourceDaemonExecutable(
+          { root: instanceRoot({ home: options.home, name: "default" }) },
+          env,
+          platform,
+        );
   if (!daemon) return undefined;
   let tool = options.tool;
   if (!options.run && !tool) {

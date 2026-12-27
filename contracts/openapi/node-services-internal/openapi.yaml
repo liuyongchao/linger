@@ -1182,6 +1182,43 @@ paths:
           $ref: "#/components/responses/MemoryError"
       security:
         - memoryBearer: []
+  /internal/v1/memory/meetings/{capture_session_id}/regenerate:
+    post:
+      operationId: regenerateMeetingSummary
+      summary: Queue regeneration for one authorized Human owner's unavailable meeting summary.
+      x-deadline-ms: 10000
+      x-max-request-body-bytes: 16384
+      parameters:
+        - name: capture_session_id
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/AgentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeetingSummaryRegenerateRequest"
+      responses:
+        "200":
+          description: Current or newly queued meeting summary status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeetingSummaryRegenerateResult"
+        "400":
+          $ref: "#/components/responses/MemoryError"
+        "401":
+          $ref: "#/components/responses/MemoryError"
+        "404":
+          $ref: "#/components/responses/MemoryError"
+        "409":
+          $ref: "#/components/responses/MemoryError"
+        "503":
+          $ref: "#/components/responses/MemoryError"
+      security:
+        - memoryBearer: []
   /internal/v1/personal-knowledge-graph-visualization:
     post:
       operationId: getPersonalKnowledgeGraphVisualization
@@ -1789,7 +1826,9 @@ paths:
       description:
         Voice Runtime calls this internal endpoint on node-services to transcribe
         a 16 kHz mono PCM WAV segment over the Runner Gateway WebSocket without
-        direct container-to-host networking.
+        direct container-to-host networking. Voice Runtime may supply the
+        X-Linger-ASR-Final header (1 for final, 0 for preview) to opt into
+        final-only recovery and preview loop feedback.
       operationId: transcribeLocalAsr
       requestBody:
         required: true
@@ -2366,6 +2405,19 @@ components:
         - meeting
     MeetingFiles:
       $ref: ../components/memory-browser.yaml#/components/schemas/MeetingFiles
+    MeetingSummaryRegenerateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - tenant_id
+        - owner_actor_id
+      properties:
+        tenant_id:
+          $ref: "#/components/schemas/AgentId"
+        owner_actor_id:
+          $ref: "#/components/schemas/AgentId"
+    MeetingSummaryRegenerateResult:
+      $ref: ../components/memory-browser.yaml#/components/schemas/MeetingSummaryRegenerateResult
     MemoryEntry:
       type: object
       additionalProperties: false

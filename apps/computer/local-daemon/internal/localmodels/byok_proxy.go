@@ -11,24 +11,12 @@ import (
 	"time"
 )
 
-// piAPIForByokProtocol maps a BYOK wire protocol to Pi's native provider API.
-func piAPIForByokProtocol(protocol string) string {
-	switch protocol {
-	case "openai-responses":
-		return "openai-responses"
-	case "anthropic":
-		return "anthropic-messages"
-	default:
-		return "openai-completions"
-	}
-}
-
 // DirectPiByokTarget determines whether Pi can call creds directly without an
 // intermediate path-rewriting proxy. Standard OpenAI and Anthropic paths map
 // directly; non-standard custom endpoints (for example a custom chat path or
 // an Anthropic endpoint without /v1 before /messages) return direct=false.
 func DirectPiByokTarget(creds ByokCredentials) (baseURL, api string, direct bool) {
-	api = piAPIForByokProtocol(creds.Protocol)
+	api = piAPIForProtocol(creds.Protocol)
 	switch creds.Protocol {
 	case "openai-chat":
 		if creds.Endpoint == "/chat/completions" {
@@ -71,19 +59,13 @@ func startByokPathProxy(creds ByokCredentials, transport http.RoundTripper) (*by
 	if err != nil || modelsURL.Scheme == "" || modelsURL.Host == "" {
 		return nil, &ModelSourceError{Code: "BYOK_INVALID_CONFIG", Message: "Endpoint URL format is invalid."}
 	}
-	_, private, err := ValidateByokURL(creds.BaseURL)
-	if err != nil {
+	if _, err := ValidateByokURL(creds.BaseURL); err != nil {
 		return nil, err
 	}
 	var ownedTransport *http.Transport
 	if transport == nil {
-		t := http.DefaultTransport.(*http.Transport).Clone()
-		if private {
-			t.Proxy = nil
-		}
-		t.DialContext = byokDialContext(strings.EqualFold(reqURL.Scheme, "http"))
-		ownedTransport = t
-		transport = t
+		ownedTransport = byokTransport(reqURL)
+		transport = ownedTransport
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

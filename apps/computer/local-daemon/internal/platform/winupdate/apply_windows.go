@@ -54,16 +54,17 @@ type Request struct {
 }
 
 type applyDeps struct {
-	renameFn          func(oldpath, newpath string) error
-	chdirFn           func(dir string) error
-	relaunchFn        func(exePath, dir string) error
-	nowFn             func() time.Time
-	parentWaitTimeout time.Duration
-	preserveTimeout   time.Duration
-	rename1Timeout    time.Duration
-	rename2Timeout    time.Duration
-	rollbackTimeout   time.Duration
-	retryInterval     time.Duration
+	renameFn               func(oldpath, newpath string) error
+	chdirFn                func(dir string) error
+	relaunchFn             func(exePath, dir string) error
+	findLockingProcessesFn func(paths []string) ([]LockingProcess, error)
+	nowFn                  func() time.Time
+	parentWaitTimeout      time.Duration
+	preserveTimeout        time.Duration
+	rename1Timeout         time.Duration
+	rename2Timeout         time.Duration
+	rollbackTimeout        time.Duration
+	retryInterval          time.Duration
 	// workDir is this helper's cwd and the relaunched app's; it lies outside
 	// installDir because Windows refuses to rename a directory that is any
 	// process's cwd.
@@ -74,16 +75,17 @@ type applyDeps struct {
 
 func defaultApplyDeps() applyDeps {
 	return applyDeps{
-		renameFn:          os.Rename,
-		chdirFn:           os.Chdir,
-		relaunchFn:        launchDetached,
-		nowFn:             time.Now,
-		parentWaitTimeout: 15 * time.Second,
-		preserveTimeout:   5 * time.Second,
-		rename1Timeout:    10 * time.Second,
-		rename2Timeout:    15 * time.Second,
-		rollbackTimeout:   15 * time.Second,
-		retryInterval:     200 * time.Millisecond,
+		renameFn:               os.Rename,
+		chdirFn:                os.Chdir,
+		relaunchFn:             launchDetached,
+		findLockingProcessesFn: FindLockingProcesses,
+		nowFn:                  time.Now,
+		parentWaitTimeout:      15 * time.Second,
+		preserveTimeout:        5 * time.Second,
+		rename1Timeout:         10 * time.Second,
+		rename2Timeout:         15 * time.Second,
+		rollbackTimeout:        15 * time.Second,
+		retryInterval:          200 * time.Millisecond,
 	}
 }
 
@@ -166,6 +168,7 @@ func apply(ctx context.Context, req Request, deps applyDeps) error {
 	for _, rel := range []string{UninstallerFileName, StopMarkerRelPath} {
 		if err := preserveMetadataFile(ctx, validated.installDir, validated.stagedDir, rel, deps.preserveTimeout, deps.retryInterval, logger); err != nil {
 			logger.printf("preserve metadata %s failed: %v", rel, err)
+			logLockingProcesses(logger, deps.findLockingProcessesFn, "preserve metadata", []string{filepath.Join(validated.installDir, rel)})
 			if waitErr := waitForParentExit(ctx, req.ParentPID, deps.parentWaitTimeout, logger); waitErr == nil {
 				relaunchExisting("metadata preservation failure")
 			}
@@ -188,6 +191,7 @@ func apply(ctx context.Context, req Request, deps applyDeps) error {
 	// Move current installDir aside so stagedDir can take its place.
 	if err := renameWithRetry(ctx, deps.renameFn, validated.installDir, oldDir, deps.rename1Timeout, deps.retryInterval); err != nil {
 		logger.printf("rename installDir -> oldDir failed: %v", err)
+		logLockingProcesses(logger, deps.findLockingProcessesFn, "rename1", collectLockProbeFiles(validated.installDir, defaultMaxLockProbeFiles))
 		relaunchExisting("rename1 failure")
 		return fmt.Errorf("move existing installation aside: %w", err)
 	}
@@ -195,6 +199,7 @@ func apply(ctx context.Context, req Request, deps applyDeps) error {
 	// Promote stagedDir into installDir; roll back immediately on error.
 	if err := renameWithRetry(ctx, deps.renameFn, validated.stagedDir, validated.installDir, deps.rename2Timeout, deps.retryInterval); err != nil {
 		logger.printf("rename stagedDir -> installDir failed: %v; rolling back", err)
+		logLockingProcesses(logger, deps.findLockingProcessesFn, "rename2", collectLockProbeFiles(validated.stagedDir, defaultMaxLockProbeFiles))
 		rollbackErr := renameWithRetry(context.Background(), deps.renameFn, oldDir, validated.installDir, deps.rollbackTimeout, deps.retryInterval)
 		if rollbackErr != nil {
 			logger.printf("rollback oldDir -> installDir failed: %v", rollbackErr)
@@ -832,4 +837,21 @@ func (l *applyLogger) close() {
 	}
 	_ = l.file.Close()
 	l.file = nil
+}
+
+func logLockingProcesses(
+	logger *applyLogger,
+	findFn func([]string) ([]LockingProcess, error),
+	stage string,
+	probeFiles []string,
+) {
+	if findFn == nil || len(probeFiles) == 0 {
+		return
+	}
+	holders, err := findFn(probeFiles)
+	if err != nil {
+		logger.printf("%s restart manager query failed: %v", stage, err)
+		return
+	}
+	logger.printf("%s locking processes (probed=%d): %s", stage, len(probeFiles), FormatLockingProcesses(holders))
 }

@@ -121,6 +121,9 @@ func (c *cuaSession) closeAndPool() error {
 	if c.isPooled() {
 		return nil
 	}
+	c.mu.Lock()
+	hadUnknown := c.unknown != nil
+	c.mu.Unlock()
 	err := c.drain()
 	if err != nil {
 		return err
@@ -130,7 +133,7 @@ func (c *cuaSession) closeAndPool() error {
 		c.mu.Unlock()
 		return nil
 	}
-	poolable := !c.lost && c.unknown == nil && c.op != nil && c.op.manager != nil && c.op.manager.openCuaSession == nil && !c.op.cuaUnconfirmed
+	poolable := !hadUnknown && !c.lost && c.unknown == nil && c.op != nil && c.op.manager != nil && c.op.manager.openCuaSession == nil && !c.op.cuaUnconfirmed
 	permitted := c.permitted
 	permittedAt := c.permittedAt
 	servicePID := c.servicePID

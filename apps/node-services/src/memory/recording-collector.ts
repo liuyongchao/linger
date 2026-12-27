@@ -128,7 +128,7 @@ export function recordingSourceVersion(
 
 /** Read metadata only. Transcript bytes remain behind the TeamHub workload API. */
 export async function loadRecordingCandidates(
-  subject: AnotherMeSubject,
+  subject: Pick<AnotherMeSubject, "agentManagementId">,
   since: string,
   captureId?: string,
 ): Promise<RecordingCandidate[]> {

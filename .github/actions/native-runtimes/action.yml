@@ -1,5 +1,5 @@
 name: Native Runtimes
-description: Install the native linux-x64 Codex and Claude Code builds the localmodels kit installs, at given versions, for the Daemon's native compatibility tests.
+description: Install the requested linux-x64 Codex and Claude Code versions for the Daemon's native compatibility tests.
 
 inputs:
   codex:

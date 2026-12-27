@@ -234,6 +234,23 @@ func (f *fakeDesktop) request(t *testing.T) map[string]any {
 	}
 }
 
+func TestDesktopBundledKitRequest(t *testing.T) {
+	f := startFakeDesktop(t, time.Second)
+	if tool, err := f.channel.prepareBundledKit(t.Context()); tool != nil || err != nil {
+		t.Fatal("older Desktop should use signed channel")
+	}
+	f.channel.receive(desktopLine{Type: "hello", Features: []string{"localmodels.prepare.v1"}})
+	go func() {
+		line := <-f.lines
+		f.channel.receive(desktopLine{Type: "localmodels.prepared", ID: line["id"].(string), OK: line["type"] == "localmodels.prepare", Python: "python", ModuleDirectory: "module"})
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if tool, err := f.channel.prepareBundledKit(ctx); err != nil || tool == nil || tool.Python != "python" || tool.ModuleDirectory != "module" {
+		t.Fatalf("tool=%v err=%v", tool, err)
+	}
+}
+
 func TestDesktopChannelWithoutHelloReportsUnavailable(t *testing.T) {
 	desktop := startFakeDesktop(t, time.Second)
 	if _, err := desktop.channel.LingerPermissions(t.Context(), "status", ""); !errors.Is(err, localtools.ErrLingerBridgeUnavailable) {
@@ -461,4 +478,44 @@ func TestDesktopChannelCancelsApplyUnifiedContextAtEOF(t *testing.T) {
 		t.Fatal("stdin EOF did not cancel in-flight ApplyUnified context")
 	}
 	<-desktop.done
+}
+
+func TestDesktopChannelDispatchesPrepareShutdownBeforeEOF(t *testing.T) {
+	reader, writer := io.Pipe()
+	channel := newDesktopChannel(io.Discard)
+	var events []string
+	var mu sync.Mutex
+	done := make(chan struct{})
+	channel.onPrepareShutdown = func(stopManaged bool) {
+		mu.Lock()
+		if stopManaged {
+			events = append(events, "prepare:stop_managed")
+		} else {
+			events = append(events, "prepare:keep_managed")
+		}
+		mu.Unlock()
+	}
+	go channel.read(reader, func() {
+		mu.Lock()
+		events = append(events, "shutdown")
+		mu.Unlock()
+		close(done)
+	})
+
+	if _, err := writer.Write([]byte(`{"type":"shutdown","stop_managed_services":true}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for desktop channel shutdown")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 2 || events[0] != "prepare:stop_managed" || events[1] != "shutdown" {
+		t.Fatalf("events = %v, want [prepare:stop_managed shutdown]", events)
+	}
 }
